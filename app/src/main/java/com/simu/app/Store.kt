@@ -139,6 +139,7 @@ open class App : Application() {
     lateinit var drive: DriveSync
     lateinit var account: AccountStore
     lateinit var updater: Updater
+    lateinit var music: Music
     val accountsReady get() = BuildConfig.GOOGLE_CLIENT.isNotEmpty() && BuildConfig.OWN_KEY.isNotEmpty()
 
     /** Tests replace these. */
@@ -157,6 +158,7 @@ open class App : Application() {
         val (a, o) = projects()
         account = AccountStore(this, store, a, o)
         updater = Updater(this, ::download)
+        music = Music(this, store)
         runCatching {
             getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) { updater.check() }
@@ -166,8 +168,14 @@ open class App : Application() {
 
     private var refreshed = 0L
 
+    /** Simu went off screen: the moment to put in an update without getting in anyone's way. Not while a game runs or files are moving. */
+    fun left() {
+        if (store.settings["session"].isEmpty() && FtpService.address.value == null && !drive.state.value.busy && store.settings.on("update.auto", true)) updater.installQuietly()
+    }
+
     /** Coming back to Simu, from a game or anything else. */
     fun resumed() {
+        updater.check()
         val played = emulators.ended()
         val now = System.currentTimeMillis()
         if (!played && now - refreshed < 10 * 60_000) return

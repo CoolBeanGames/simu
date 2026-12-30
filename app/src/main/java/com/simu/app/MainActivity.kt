@@ -36,6 +36,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.android.gms.auth.api.identity.Identity
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Where the person is. Pages lie on top of the four tabs. */
 sealed interface Page { val key: String }
@@ -83,8 +84,20 @@ class MainActivity : ComponentActivity() {
         setContent { CompositionLocalProvider(LocalPads provides pads) { Root(this) } }
     }
 
+    private val songPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) app.store.scope.launch {
+            val ok = app.music.choose(uri)
+            runOnUiThread { if (ok) app.music.update(again = true) else app.store.toast.value = "Android can't play that file." }
+        }
+    }
+    fun pickSong() { runCatching { songPicker.launch(arrayOf("audio/*")) }.onFailure { app.store.toast.value = "This device has no file picker." } }
+
+    override fun onPause() { super.onPause(); app.music.hide() }
+    override fun onStop() { super.onStop(); if (!isChangingConfigurations) app.left() }
+
     override fun onResume() {
         super.onResume()
+        app.music.show()
         files.value = hasFiles(this)
         app.emulators.refresh()
         app.resumed()
@@ -168,6 +181,14 @@ class MainActivity : ComponentActivity() {
                     Box(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp, vertical = 8.dp).graphicsLayer { alpha = show.value; translationX = (1 - show.value) * 60 * density }) {
                         if (page == null) Dashboard(a) else PageView(a, page)
                     }
+                }
+                val update by a.app.updater.state.collectAsStateWithLifecycle()
+                LaunchedEffect(update.ready) {
+                    val v = update.ready ?: return@LaunchedEffect
+                    // Where Android allows it, the update goes in by itself when Simu is left. Otherwise ask, once per version.
+                    if (settings["update.auto"] == "0" || settings["update.asked"] == v || a.app.updater.canInstallQuietly() || nav.ask != null) return@LaunchedEffect
+                    a.app.store.settings["update.asked"] = v
+                    nav.ask = Choose("Simu $v is ready", "Android asks you to confirm this first update. Later ones go in by themselves when you leave Simu.", listOf(Item("Update now") { a.app.updater.install() }, Item("Later") {}))
                 }
                 val toast by a.app.store.toast.collectAsStateWithLifecycle()
                 toast?.let { t ->

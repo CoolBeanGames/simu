@@ -2,7 +2,7 @@
 
 python tools/release.py "What is new"      commit first: the current commit is tagged and pushed to the private code repo
 """
-import os, re, shutil, subprocess, sys
+import os, re, shutil, subprocess, sys, zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,6 +27,8 @@ subprocess.run([sys.executable, str(ROOT / "tools/test.py")], cwd=ROOT, check=Tr
 subprocess.run([str(ROOT / "gradlew.bat"), "--console=plain", "-q", "assembleRelease"], cwd=ROOT, env=env, check=True)      # after the tests: together they are slower
 apk = ROOT / f"app/build/outputs/Simu-{version}.apk"
 shutil.copyfile(ROOT / "app/build/outputs/apk/release/app-release.apk", apk)
+if "assets/music" in zipfile.ZipFile(apk).namelist():
+    raise SystemExit("this APK has a song in it: it must not be published")
 subprocess.run(["git", "tag", "-f", f"v{version}"], cwd=ROOT, check=True)      # -f: an earlier attempt may have stopped before the push
 subprocess.run(["git", "push", "--atomic", "origin", "HEAD", f"refs/tags/v{version}"], cwd=ROOT, check=True)
 subprocess.run(["gh", "release", "create", f"v{version}", str(apk), "--repo", repo, "--title", f"Simu {version}", "--notes", sys.argv[1]], cwd=ROOT, check=True)

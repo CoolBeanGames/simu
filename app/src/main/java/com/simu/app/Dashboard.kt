@@ -214,7 +214,7 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
         t("Save sync", if (!app.drive.on) "Off" else if (drive.busy) "Syncing" else "Google Drive is on", 0xFF1F72C4, Icons.Default.CloudSync, "drive"),
         t("File transfer", ftp ?: "Send games from a PC over FTP", 0xFF16697A, Icons.Default.SwapHoriz, "ftp"),
         t("Sink account", app.account.state.value.me?.takeIf { it.complete }?.let { "@${it.handle}" } ?: "Not signed in", 0xFF3F7F0E, Icons.Default.AccountCircle, "account"),
-        t("Display and controls", "Theme, rotation, home screen, buttons", 0xFF9A3B2B, Icons.Default.Tune, "display"),
+        t("Display and controls", "Theme, rotation, music, home screen, buttons", 0xFF9A3B2B, Icons.Default.Tune, "display"),
         t("About and updates", "Simu ${BuildConfig.VERSION_NAME}", 0xFF515B66, Icons.Default.Info, "about"),
     )
 }

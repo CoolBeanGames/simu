@@ -185,6 +185,33 @@ class SettingsUiTest : UiTest() {
         }
     }
 
+    @Test fun musicPlaysQuietlyWhileSimuIsOpen() {
+        val f = File(a.filesDir, "music").apply { writeText("song") }
+        val source = org.robolectric.shadows.util.DataSource.toDataSource(f.path)
+        org.robolectric.shadows.ShadowMediaPlayer.addMediaInfo(source, org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(60_000, 0))
+        var made: android.media.MediaPlayer? = null
+        org.robolectric.shadows.ShadowMediaPlayer.setCreateListener { p, _ -> made = p }
+        ui.runOnUiThread { a.app.music = Music(a.app, store); a.app.music.show() }
+        val p = made!!
+        assertTrue(p.isPlaying); assertTrue(p.isLooping); assertEquals(.15f, shadowOf(p).leftVolume, 0f)
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED); assertFalse("silent behind a game", p.isPlaying)
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED); assertTrue(p.isPlaying)
+        ui.runOnUiThread { store.settings["music"] = "0"; a.app.music.update() }; assertFalse(p.isPlaying)
+        ui.runOnUiThread { store.settings["music"] = "1"; store.settings["music.level"] = "medium"; a.app.music.update() }; assertTrue(p.isPlaying); assertEquals(.35f, shadowOf(p).leftVolume, 0f)
+    }
+
+    @Test fun updatesComeFromGitHub() {
+        val apk = "new apk".encodeToByteArray()
+        val sum = java.security.MessageDigest.getInstance("SHA-256").digest(apk).joinToString("") { "%02x".format(it) }
+        var asked = ""
+        TestApp.web = { u -> if ("/releases/latest" in u) { asked = u; ByteArrayInputStream("""{"tag_name":"v99.0.0","assets":[{"name":"Simu-99.0.0.apk","browser_download_url":"https://x/a.apk","size":${apk.size},"digest":"sha256:$sum"}]}""".encodeToByteArray()) } else if (u == "https://x/a.apk") ByteArrayInputStream(apk) else throw IOException("offline") }
+        a.app.updater.check(asked = true)
+        waitText("Simu 99.0.0 is ready"); shot("19-update")
+        assertEquals("https://api.github.com/repos/CoolBeanGames/simu-releases/releases/latest", asked)
+        press(down, A); assertNull(a.nav.ask); ui.onAllNodesWithText("Update to Simu 99.0.0").onFirst().assertExists()
+        assertFalse("not installed by itself yet, so Android has to ask", a.app.updater.canInstallQuietly())
+    }
+
     @Test fun searchTypesAndFinds() {
         load(); press(Y); ui.onNodeWithTag("text").performTextInput("metroid"); shot("16-search")
         ui.onNodeWithTag("text").performImeAction()

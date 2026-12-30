@@ -49,6 +49,14 @@ class Updater(private val ctx: Context, private val open: (String) -> InputStrea
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Mutex()
     private val apk = File(ctx.cacheDir, "update.apk")
+    /** The running install must not ask anything: Simu isn't on screen. */
+    @Volatile var quiet = false
+        private set
+
+    /** Android lets an app update itself without asking from version 12, once it has installed itself before. */
+    fun canInstallQuietly() = Build.VERSION.SDK_INT >= 31 && runCatching { ctx.packageManager.getInstallSourceInfo(ctx.packageName).installingPackageName == ctx.packageName }.getOrDefault(false)
+
+    fun installQuietly() { if (_state.value.ready != null && canInstallQuietly()) install(quietly = true) }
     private var checked = 0L
     private val _state = MutableStateFlow(UpdateState())
     val state: StateFlow<UpdateState> = _state
@@ -91,7 +99,8 @@ class Updater(private val ctx: Context, private val open: (String) -> InputStrea
     }
 
     /** Android itself refuses an APK that isn't signed with this app's key. */
-    fun install(): Job = scope.launch {
+    fun install(quietly: Boolean = false): Job = scope.launch {
+        quiet = quietly
         try {
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
             params.setAppPackageName(ctx.packageName)
@@ -119,6 +128,10 @@ class InstallReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, i: Intent) {
         when (i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                if ((ctx.applicationContext as App).updater.quiet) {      // then it's offered the next time Simu is open
+                    runCatching { ctx.packageManager.packageInstaller.abandonSession(i.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)) }
+                    return
+                }
                 @Suppress("DEPRECATION") val confirm = i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
                 ctx.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }

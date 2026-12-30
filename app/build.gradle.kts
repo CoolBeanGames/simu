@@ -32,14 +32,20 @@ android {
         applicationId = "com.simu.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         buildConfigField("String", "REPO", "\"CoolBeanGames/simu-releases\"")   // public; where Updater looks
         buildConfigField("String", "ACCOUNTS_PROJECT", "\"${accounts.project}\"")
         buildConfigField("String", "ACCOUNTS_KEY", "\"${accounts.key}\"")
         buildConfigField("String", "GOOGLE_CLIENT", "\"${accounts.webClient}\"")
         buildConfigField("String", "OWN_PROJECT", "\"${own.project}\"")
         buildConfigField("String", "OWN_KEY", "\"${own.key}\"")
+    }
+    // A personal build that brings its own song: -Psong=path. Never for a public release.
+    findProperty("song")?.let { path ->
+        val dir = layout.buildDirectory.dir("song").get().asFile
+        file(path).copyTo(File(dir, "music"), overwrite = true)
+        sourceSets["main"].assets.srcDir(dir)
     }
     signingConfigs {
         if (keys.isNotEmpty()) create("release") {

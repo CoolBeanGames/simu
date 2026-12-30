@@ -6,6 +6,7 @@
 - Sink account for who someone is; Simu's own data in its own Firebase project, `simu-sink`.
 - RetroAchievements count toward the level, but for far less XP than anything else (1 each).
 - Google Drive sync and being the home screen are optional.
+- Quiet looping background music while Simu is open. The owner's song is Microsoft's, so it is never published: it comes in a personal build (below).
 - Commit and release every change; the app updates itself from GitHub.
 
 ## Limits to respect
@@ -22,7 +23,7 @@ From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, S
 | `Emulators.kt`, `GameProvider.kt` | Starting games and apps; handing a file to PPSSPP |
 | `RetroAchievements.kt`, `Art.kt` | Achievements and matching games to them; cover sources |
 | `Account.kt`, `SinkAccount.kt`, `Firebase.kt` | Sign-in and sync over REST, from Game Tracker |
-| `Drive.kt`, `Ftp.kt`, `Updater.kt` | Save sync, FTP server, updates |
+| `Drive.kt`, `Ftp.kt`, `Updater.kt`, `Music.kt` | Save sync, FTP server, updates, background music |
 | `Nxe.kt` | Panels, lists, questions, gamepad |
 | `MainActivity.kt`, `Dashboard.kt`, `Pages.kt` | Navigation, the tabs, everything opened from them |
 
@@ -34,3 +35,5 @@ From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, S
 - Play time is the time until Simu is opened again, at most 4 hours per sitting.
 - Google sign-in needs the app's fingerprint in `sink-accounts` and a `google-services-accounts.json` downloaded after that. Drive sync needs the Drive API switched on in the same project.
 - ScreenScraper only works with a developer ID, which the owner has to request there.
+- Personal build with a song: `gradlew assembleRelease "-Psong=C:/path/song.mp3"`. The first start copies the song to private storage, so it survives public updates. `release.py` refuses an APK with a song.
+- Updates: the first one needs a confirmation by Android. From Android 12 on, later ones install when Simu goes off screen (`App.left`).

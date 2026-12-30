@@ -376,6 +376,11 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
                 a.nav.ask = Choose("Rotation", items = listOf("" to "Landscape", "auto" to "Follow the device", "portrait" to "Portrait").map { (k, t) -> Item(t) { store.settings["turn"] = k; a.turn() } })
             },
             flip("Swap A and B", "Also X and Y. For controllers with the Nintendo layout", "swap", false),
+            flip("Music", if (app.music.song.collectAsStateWithLifecycle().value) "Plays while Simu is open, and stops for games and other music" else "Choose a song first", "music", true).let { x -> Item(x.title, x.detail, x.value) { x.onClick!!(); app.music.update() } },
+            Item("Music volume", value = (Music.LEVELS[settings["music.level"].orEmpty()] ?: Music.LEVELS.getValue("")).first) {
+                a.nav.ask = Choose("Music volume", items = Music.LEVELS.map { (k, v) -> Item(v.first) { store.settings["music.level"] = k; app.music.update() } })
+            },
+            Item("Choose a song", "Any music file on this device") { a.pickSong() },
             settings["home.offered"].let { toggle("Use as home screen", "Optional. Android then asks which home screen to use", a.offersHome()) { on -> a.offerHome(on); store.settings["home.offered"] = if (on) "1" else "" } },
         ))
 
@@ -384,7 +389,8 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
             Listing(a, p, "About and updates", "", listOfNotNull(
                 Item("Simu ${BuildConfig.VERSION_NAME}", "Starts your games in RetroArch and PPSSPP. It isn't an emulator and comes without games"),
                 u.ready?.let { Item("Install Simu $it", "Downloaded and checked") { app.updater.install() } },
-                Item("Check for updates", if (u.busy) "Checking" else u.message ?: "New versions are downloaded by themselves") { app.updater.check(asked = true) },
+                flip("Update by itself", "New versions from GitHub are downloaded and go in when you leave Simu. Android asks you to confirm the first one", "update.auto", true),
+                Item("Check for updates", if (u.busy) "Checking" else u.message ?: "Simu also looks by itself") { app.updater.check(asked = true) },
                 Item("What's new", "github.com/${BuildConfig.REPO}") { a.browse("https://github.com/${BuildConfig.REPO}/releases") },
             ))
         }
