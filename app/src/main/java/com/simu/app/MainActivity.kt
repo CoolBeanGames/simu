@@ -127,7 +127,7 @@ class MainActivity : ComponentActivity() {
         pads.heard = { if (it == Pad.A || it == Pad.START) app.sounds.play(Sound.SELECT) else if (it == Pad.B) app.sounds.play(Sound.BACK) }
         pads.moved = { app.sounds.play(Sound.CHANGE) }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() { if (boot.value) skip() else if (!pads.send(Pad.B) && !isHome()) moveTaskToBack(true) }
+            override fun handleOnBackPressed() { if (boot.value) skip() else if (!pads.send(Pad.B)) leave() }
         })
         setContent { CompositionLocalProvider(LocalPads provides pads) { Root(this) } }
     }
@@ -201,7 +201,9 @@ class MainActivity : ComponentActivity() {
         }
         if (e.action == KeyEvent.ACTION_DOWN) {
             if (e.repeatCount > 0 && !moves) return true
-            return pads.send(p) || super.dispatchKeyEvent(e)
+            if (pads.send(p)) return true
+            if (p == Pad.B && nav.ask == null && nav.pages.isEmpty()) { leave(); return true }
+            return super.dispatchKeyEvent(e)
         }
         // The matching key-up must not click anything either, unless someone is typing.
         return if (nav.ask is Type) super.dispatchKeyEvent(e) else true
@@ -233,6 +235,12 @@ class MainActivity : ComponentActivity() {
     private val homeAlias get() = ComponentName(this, "com.simu.app.HomeAlias")
     fun isHome() = packageManager.getComponentEnabledSetting(homeAlias) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED &&
         packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName == packageName
+    /** To Android's home screen. Simu stays open behind it, as it was. Nowhere to go when Simu itself is the home screen. */
+    private fun leave() {
+        if (isHome()) return
+        app.sounds.play(Sound.BACK)
+        runCatching { startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { moveTaskToBack(true) }
+    }
     fun offersHome() = packageManager.getComponentEnabledSetting(homeAlias) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
     fun offerHome(on: Boolean) {
         packageManager.setComponentEnabledSetting(homeAlias, if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)

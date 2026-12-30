@@ -116,6 +116,14 @@ class GamesUiTest : UiTest() {
         press(X); shot("22-game-menu"); see("Scrape settings"); press(down, A); assertTrue(a.nav.pages.last() is GamePage); shot("06-game")
     }
 
+    @Test fun bLeavesSimuFromTheHomeTab() {
+        load(); shadowOf(a).clearNextStartedActivities(); press(down); assertEquals(1, a.nav.tab); press(A); assertEquals(1, a.nav.pages.size)
+        press(B); press(B); assertEquals("first back to the home tab", 0, a.nav.tab); assertNull(shadowOf(a).nextStartedActivity)
+        ui.runOnUiThread { simuMenu(a) }; ui.waitForIdle(); press(B); assertNull(a.nav.ask); assertNull("a popup closes first", shadowOf(a).nextStartedActivity)
+        press(B); assertTrue(started().hasCategory(Intent.CATEGORY_HOME)); assertFalse("still open", a.isFinishing); shot("88-home-hints")
+        ui.runOnUiThread { a.onBackPressedDispatcher.onBackPressed() }; ui.waitForIdle(); assertTrue(started().hasCategory(Intent.CATEGORY_HOME)); assertFalse(a.isFinishing)
+    }
+
     @Test fun fileNamesShowTheRegion() {
         val long = "A Very Long Name of a Game That Goes On and On - The Second Part of the Whole Story, Special Edition for Everyone Who Waited (Europe) (En,Fr,De,Es,It) (Rev 2).sfc"; File(root, "snes/$long").writeText("x")
         load(); store.change { it.played("d", "snes/Super Metroid (USA).sfc", 60, 5, true) }; waitText("Super Metroid (USA).sfc"); shot("79-file-name-home")
@@ -278,7 +286,7 @@ class SoundUiTest : UiTest() {
         fun after(what: () -> Unit): List<Sound> { Thread.sleep(Sounds.TOGETHER + 50); heard.clear(); what(); ui.waitForIdle(); return heard.toList() }
         assertEquals("tab", listOf(Sound.CHANGE), after { press(down) })
         assertEquals("back to home", listOf(Sound.BACK), after { press(B) })
-        assertEquals("nothing to go back to", emptyList<Sound>(), after { press(B) })
+        assertEquals("leaves Simu", listOf(Sound.BACK), after { press(B) })
         assertEquals("panel", listOf(Sound.CHANGE), after { press(right) })
         assertEquals("end of the row", emptyList<Sound>(), after { press(right, right, right).also { heard.clear() }; press(right) })
         ui.runOnUiThread { a.nav.tab = 3; a.nav.pages.clear() }
