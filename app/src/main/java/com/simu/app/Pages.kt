@@ -218,7 +218,7 @@ fun storages(ctx: Context): List<File> = ctx.getExternalFilesDirs(null).filterNo
     val folders = remember(p.path) { if (here == null) storages(a) else Scanner.folders(here) }
     val known = remember(p.path) { folders.count { Systems.forFolder(it.name) != null } }
     val items = buildList {
-        if (here != null) add(Item("Use this folder", if (known > 0) "${plural(known, "folder")} here ${if (known == 1) "is" else "are"} named after a system" else here.path) {
+        if (here != null) add(Item("Use this folder", if (known > 0) "${plural(known, "folder")} here ${if (known == 1) "is" else "are"} named after a system" else "Simu adds folders for your systems here, such as snes and psx") {
             while (a.nav.pages.lastOrNull() is FolderPage) a.nav.back()
             p.done(here.path)
         })

@@ -112,6 +112,7 @@ class Store(private val ctx: Context) {
                     _library.update { it.copy(scanning = false, error = "Can't read ${root.path}. Is the SD card in, and may Simu use your files?") }
                     return@launch
                 }
+                Scanner.addFolders(root, assigned())
                 val games = Scanner.scan(root, assigned())
                 libraryFile.save(Scanner.toJson(games))
                 _library.value = Library(games)

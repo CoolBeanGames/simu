@@ -34,6 +34,15 @@ object Scanner {
         scanSystem(system, dir)
     }.distinctBy { it.id }.sortedBy { it.title.lowercase() }
 
+    /** The folders every games folder gets. */
+    val STARTERS = listOf("nes", "snes", "psx", "psp", "gb", "gbc", "gba", "n64", "gcn", "dreamcast", "genesis", "saturn", "jaguar")
+
+    /** Makes the missing ones. A system that already has a folder under another name ("PS1") keeps just that one. */
+    fun addFolders(root: File, assigned: Map<String, String> = emptyMap()) {
+        val there = folders(root).mapNotNull { systemOf(it.name, assigned)?.id }.toSet()
+        for (n in STARTERS) if (Systems.forFolder(n)!!.id !in there) File(root, n).mkdir()
+    }
+
     fun folders(root: File): List<File> = root.listFiles { f -> f.isDirectory && !f.name.startsWith(".") }.orEmpty().sortedBy { it.name.lowercase() }
 
     fun systemOf(folder: String, assigned: Map<String, String>): GameSystem? = assigned[folder]?.let { Systems[it] ?: return null } ?: Systems.forFolder(folder)
