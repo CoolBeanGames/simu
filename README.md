@@ -7,6 +7,7 @@ An Android front end for emulators, styled after the Xbox 360's NXE dashboard. I
 - **Account:** the shared Sink account. Play history, favorites and level follow you.
 - **Covers:** pictures on the device, Libretro Thumbnails and RetroAchievements; with your own keys also ScreenScraper, SteamGridDB, TheGamesDB and IGDB.
 - **Optional:** save sync with Google Drive, an FTP server for copying games, use as home screen.
+- A start video plays when Simu is opened fresh; any button or a tap skips it.
 - Everything works with a gamepad or by touch. Landscape by default.
 
 ## Working on it

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Simu" parent="Theme.Simu.Base">
+        <!-- Android's own start screen stays empty: the start video follows it. -->
+        <item name="android:windowSplashScreenBackground">#EEEEEC</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+    </style>
+</resources>

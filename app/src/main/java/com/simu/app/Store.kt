@@ -159,6 +159,7 @@ open class App : Application() {
 
     /** Tests replace these. */
     open val http: Http = Http()
+    open val boots = true
     open fun filesAllowed() = mayUseFiles(this)
     open fun download(url: String): InputStream = http.open(url)
     open fun projects() = Firebase(BuildConfig.ACCOUNTS_PROJECT, BuildConfig.ACCOUNTS_KEY) to Firebase(BuildConfig.OWN_PROJECT, BuildConfig.OWN_KEY)

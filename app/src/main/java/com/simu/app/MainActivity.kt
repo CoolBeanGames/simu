@@ -76,14 +76,26 @@ class MainActivity : ComponentActivity() {
     /** Whether Simu may use files; checked again every time it comes back. */
     val files = mutableStateOf(false)
 
+    /** The start video is on. */
+    val boot = mutableStateOf(false)
+    fun booted() {
+        if (!boot.value) return
+        boot.value = false
+        app.music.waits = false
+        app.music.update()
+    }
+
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
+        // Something saved means Android brings Simu back, for example after a game that needed the memory. That is no fresh start.
+        boot.value = saved == null && app.boots
+        app.music.waits = boot.value
         enableEdgeToEdge()
         turn()
         pads.heard = { if (it == Pad.A || it == Pad.START) app.sounds.play(Sound.SELECT) else if (it == Pad.B) app.sounds.play(Sound.BACK) }
         pads.moved = { app.sounds.play(Sound.CHANGE) }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() { if (!pads.send(Pad.B) && !isHome()) moveTaskToBack(true) }
+            override fun handleOnBackPressed() { if (boot.value) booted() else if (!pads.send(Pad.B) && !isHome()) moveTaskToBack(true) }
         })
         setContent { CompositionLocalProvider(LocalPads provides pads) { Root(this) } }
     }
@@ -97,7 +109,7 @@ class MainActivity : ComponentActivity() {
     fun pickSong() { runCatching { songPicker.launch(arrayOf("audio/*")) }.onFailure { app.store.say("This device has no file picker.") } }
 
     override fun onPause() { super.onPause(); app.music.hide() }
-    override fun onStop() { super.onStop(); if (!isChangingConfigurations) app.left() }
+    override fun onStop() { super.onStop(); booted(); if (!isChangingConfigurations) app.left() }
 
     override fun onResume() {
         super.onResume()
@@ -124,6 +136,11 @@ class MainActivity : ComponentActivity() {
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         val p = padOf(e.keyCode, app.store.settings.on("swap")) ?: return super.dispatchKeyEvent(e)
         val moves = p in setOf(Pad.UP, Pad.DOWN, Pad.LEFT, Pad.RIGHT, Pad.L, Pad.R)
+        if (boot.value) {
+            // Not by a direction: a stick that drifts would do it.
+            if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0 && !moves) booted()
+            return true
+        }
         if (e.action == KeyEvent.ACTION_DOWN) {
             if (e.repeatCount > 0 && !moves) return true
             return pads.send(p) || super.dispatchKeyEvent(e)
@@ -171,6 +188,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable fun Root(a: MainActivity) {
+    if (a.boot.value) return BootVideo(a)
     val settings by a.app.store.settings.all.collectAsStateWithLifecycle()
     val look = LOOKS.firstOrNull { it.id == settings["look"] } ?: LOOKS[0]
     val nav = a.nav

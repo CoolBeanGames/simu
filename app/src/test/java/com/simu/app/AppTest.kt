@@ -26,7 +26,8 @@ import java.io.InputStream
 import java.nio.file.Files
 
 /** The app without the real network. */
-class TestApp : App() {
+open class TestApp : App() {
+    override val boots = false
     override val http = object : Http() {
         override fun open(url: String): InputStream = web(url)
         override fun bytes(url: String, headers: Map<String, String>, method: String, body: ByteArray?): ByteArray = web(url).readBytes()
@@ -354,5 +355,64 @@ class ToolsUiTest : UiTest() {
         load(); ui.waitUntil(10_000) { a.app.art.progress.value == null }
         val g = psx.first { it.title == "Crash Bandicoot" }; a.app.art.remove(g); assertNull(a.app.art.cover(g))
         ui.runOnUiThread { gameMenu(a, g) }; choose("Scrape cover"); waitText("Cover found"); assertNotNull(a.app.art.cover(g)); ui.waitUntil(5000) { a.nav.ask == null }
+    }
+}
+
+/** The app with its start video. */
+class BootApp : TestApp() {
+    override val boots = true
+    override fun onCreate() {
+        org.robolectric.shadows.ShadowMediaPlayer.setMediaInfoProvider { org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(60_000, 0) }
+        org.robolectric.shadows.ShadowMediaPlayer.setCreateListener { p, _ -> song = p }
+        super.onCreate()
+    }
+    companion object { var song: android.media.MediaPlayer? = null }
+}
+
+@Config(application = BootApp::class)
+class BootUiTest : UiTest() {
+    private fun video(v: android.view.View = a.window.decorView): android.widget.VideoView? = v as? android.widget.VideoView ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { video(g.getChildAt(it)) } }
+    private fun playing() = a.boot.value && ui.onAllNodesWithTag("boot").fetchSemanticsNodes().isNotEmpty() && video() != null
+    private fun open() = !a.boot.value && ui.onAllNodesWithTag("boot").fetchSemanticsNodes().isEmpty() && ui.onAllNodesWithText("Choose your games folder").fetchSemanticsNodes().isNotEmpty()
+    private fun music() = BootApp.song?.isPlaying == true
+
+    @Test fun playsAtAFreshStartOnly() {
+        ui.waitForIdle(); assertTrue(playing()); assertFalse("music waits", music())
+        val v = video()!!
+        assertEquals("android.resource://com.simu.app/${R.raw.boot}", shadowOf(v).videoURIString); assertTrue(v.isPlaying)
+        shot("40-boot")
+        ui.runOnUiThread { shadowOf(v).onCompletionListener.onCompletion(null) }; ui.waitForIdle()
+        assertTrue(open()); assertTrue(music())
+        // Back from a game, and back after Android had thrown Simu out of memory.
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED); ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED); ui.waitForIdle()
+        assertTrue(open())
+        ui.activityRule.scenario.recreate(); ui.waitForIdle()
+        assertTrue(ui.onAllNodesWithTag("boot").fetchSemanticsNodes().isEmpty()); ui.onAllNodesWithText("Choose your games folder").onFirst().assertExists()
+    }
+
+    @Test fun aButtonSkipsItAndDoesNothingElse() {
+        ui.waitForIdle(); press(down, right); assertTrue("not a direction", playing())
+        press(A); assertTrue(open()); assertNull(a.nav.ask); assertTrue(a.nav.pages.isEmpty()); assertEquals(0, a.nav.tab)
+        press(down); assertEquals(1, a.nav.tab)
+    }
+
+    @Test fun aTapSkipsIt() { ui.waitForIdle(); ui.onNodeWithTag("boot").performTouchInput { click() }; ui.waitForIdle(); assertTrue(open()) }
+
+    @Test fun backSkipsIt() { ui.waitForIdle(); ui.runOnUiThread { a.onBackPressedDispatcher.onBackPressed() }; ui.waitForIdle(); assertTrue(open()); assertFalse(a.isFinishing) }
+
+    @Test fun aVideoThatFailsOpensSimu() { ui.waitForIdle(); ui.runOnUiThread { shadowOf(video()!!).onErrorListener.onError(null, 1, 0) }; ui.waitForIdle(); assertTrue(open()) }
+
+    @Test fun leavingEndsIt() {
+        ui.waitForIdle(); ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED); assertFalse(a.boot.value); assertFalse(music())
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED); ui.waitForIdle(); assertTrue(open()); assertTrue(music())
+    }
+
+    @Test fun fitsEveryScreen() {
+        fun size(w: Int, h: Int) = bootSize(androidx.compose.ui.unit.Dp(w.toFloat()), androidx.compose.ui.unit.Dp(h.toFloat())).let { Math.round(it.first.value) to Math.round(it.second.value) }
+        assertEquals(1600 to 900, size(1600, 900))
+        assertEquals("phone: fills", 2000 to 1125, size(2000, 900))
+        assertEquals("4:3 handheld: fills", 853 to 480, size(640, 480))
+        assertEquals("portrait: whole picture", 400 to 225, size(400, 900))
+        assertEquals("very wide: whole picture", 1600 to 900, size(3000, 900))
     }
 }

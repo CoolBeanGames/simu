@@ -22,13 +22,16 @@ class Music(private val ctx: Context, private val store: Store) {
     private var player: MediaPlayer? = null
     private var shown = false
     /** Other music was playing when Simu came on screen. */
-    private var yields = false
+    var yields = false
+        private set
+    /** The start video is on, and music comes after it. */
+    var waits = false
     /** Whether there is a song besides the theme. */
     val song = MutableStateFlow(file.length() > 0)
 
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
         .setAudioAttributes(LOOK).setWillPauseWhenDucked(false)
-        .setOnAudioFocusChangeListener { change -> if (change == AudioManager.AUDIOFOCUS_GAIN) { if (shown) begin() } else if (change != AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) player?.takeIf { it.isPlaying }?.pause() }
+        .setOnAudioFocusChangeListener { change -> if (change == AudioManager.AUDIOFOCUS_GAIN) { if (shown && !waits) begin() } else if (change != AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) player?.takeIf { it.isPlaying }?.pause() }
         .build()
 
     init {
@@ -67,7 +70,7 @@ class Music(private val ctx: Context, private val store: Store) {
     fun update(again: Boolean = false, asked: Boolean = again) {
         if (again) { player?.release(); player = null }
         if (asked) yields = false
-        if (!shown) return
+        if (!shown || waits) return
         if (!store.settings.on("music", true)) { hide(); shown = true; return }
         if (player?.isPlaying == true) return level()
         if (yields) return

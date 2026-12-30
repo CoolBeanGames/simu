@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <style name="Theme.Simu" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:windowBackground">#E4E8E4</item>
+    <style name="Theme.Simu.Base" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#EEEEEC</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="28">shortEdges</item>
     </style>
+    <style name="Theme.Simu" parent="Theme.Simu.Base" />
 </resources>
