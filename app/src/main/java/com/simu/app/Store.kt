@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
@@ -113,26 +114,41 @@ class Store(private val ctx: Context) {
     /** Folder name → system id, where the person decided differently than the name suggests. */
     fun assigned(): Map<String, String> = settings.all.value.filterKeys { it.startsWith(FOLDER) }.entries.associate { it.key.removePrefix(FOLDER) to it.value.trim() }
 
-    fun rescan(then: () -> Unit = {}): Job? {
-        val root = root ?: return null
-        if (_library.value.scanning) return null
+    private val turn = kotlinx.coroutines.sync.Mutex()
+    /** A scan that hasn't begun, and what to do after it. */
+    private var next: Pair<Job, MutableList<() -> Unit>>? = null
+
+    /** Looks for games. While a scan is running, another one follows it: files may have changed behind the first one. */
+    @Synchronized fun rescan(then: () -> Unit = {}): Job? {
+        if (root == null) return null
+        next?.let { (job, all) -> all += then; return job }
+        val all = arrayListOf(then)
         _library.update { it.copy(scanning = true, error = null) }
-        return scope.launch {
-            try {
-                if (!root.canRead() || root.listFiles() == null) {
-                    // An SD card that is out must not empty the list.
-                    _library.update { it.copy(scanning = false, error = "Can't read ${root.path}. Is the SD card in, and may Simu use your files?") }
-                    return@launch
-                }
-                Scanner.addFolders(root, assigned())
-                val games = Scanner.scan(root, assigned())
-                libraryFile.save(Scanner.toJson(games))
-                _library.value = Library(games)
-                then()
-            } catch (e: Exception) {
-                Log.w("Store", e)
-                _library.update { it.copy(scanning = false, error = "Couldn't read the games folder.") }
+        val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) { turn.withLock { begin(); scan(all) } }
+        next = job to all
+        job.start()
+        return job
+    }
+    @Synchronized private fun begin() { next = null }
+
+    private fun scan(then: List<() -> Unit>) {
+        val root = root
+        _library.update { it.copy(scanning = root != null, error = null) }
+        if (root == null) return
+        try {
+            if (!root.canRead() || root.listFiles() == null) {
+                // An SD card that is out must not empty the list.
+                _library.update { it.copy(scanning = false, error = "Can't read ${root.path}. Is the SD card in, and may Simu use your files?") }
+                return
             }
+            Scanner.addFolders(root, assigned())
+            val games = Scanner.scan(root, assigned())
+            libraryFile.save(Scanner.toJson(games))
+            _library.value = Library(games)
+            then.forEach { it() }
+        } catch (e: Exception) {
+            Log.w("Store", e)
+            _library.update { it.copy(scanning = false, error = "Couldn't read the games folder.") }
         }
     }
 

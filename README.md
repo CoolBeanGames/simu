@@ -7,6 +7,7 @@ An Android front end for emulators, styled after the Xbox 360's NXE dashboard. I
 - **Account:** the shared Sink account. Play history, favorites and level follow you.
 - **Artwork:** covers, screenshots, logos and square pictures, also for Android games, from pictures on the device, Libretro Thumbnails, RetroAchievements and Google Play; with your own keys also ScreenScraper, SteamGridDB, TheGamesDB and IGDB.
 - **Bulk select:** mark several games, then delete, scrape, convert or make playlists for all of them.
+- **Delete by tag:** all games marked Japan, Demo, Prototype and so on, or everything without a tag you like, in all or some systems.
 - **File names** below the titles, so you see region and version. Can be turned off.
 - **Batteries:** the device, a wireless gamepad and Bluetooth headphones, in the corner of every screen.
 - **Your own touch:** a song per game that plays while it is in front, and a picture per system.

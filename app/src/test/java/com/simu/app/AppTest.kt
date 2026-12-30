@@ -350,6 +350,28 @@ class ToolsUiTest : UiTest() {
         ui.runOnUiThread { gameMenu(a, game("Solo")) }; choose("Delete"); waitText("This deletes 2 files"); choose("Delete 2 files"); waitText("Solo deleted"); assertFalse(File(root, "psx/Solo.bin").exists()); assertTrue(File(root, "psx/Shared.bin").exists())
     }
 
+    @Test fun gamesGoByTheirTags() {
+        val names = listOf("nes/One (Japan).nes", "nes/Two (USA, Japan).nes", "gba/Three (Europe) (Demo).gba", "gba/Four [JP].gba", "gba/Five (USA).gba")
+        names.forEach { File(root, it).apply { parentFile!!.mkdirs(); writeText(it) } }; load()
+        fun there() = names.filter { File(root, it).exists() }.map { it.substringAfter('/').substringBefore(' ') }
+        ui.runOnUiThread { a.nav.open(ListPage("games")) }; choose("Delete games by tag"); see("Delete 0 games"); press(KeyEvent.KEYCODE_BUTTON_X); waitText("First tick the tags"); assertNull(a.nav.ask)
+        choose("Japan"); see("Delete 2 games"); choose("Also games for several regions"); see("Delete 3 games"); choose("Also games for several regions"); choose("Demo"); see("Delete 3 games"); shot("81-tags")
+        val rest = store.library.value.games.size - 3
+        choose("Look through them first"); assertEquals(3, a.nav.picked(TagPage(TagRule()))!!.size); shot("82-tag-list"); assertTrue(there().size == 5)
+        // The first one, Four, stays after all.
+        press(KeyEvent.KEYCODE_BUTTON_X); press(KeyEvent.KEYCODE_BUTTON_START); choose("Delete 2 games"); waitText("This deletes 2 files"); press(A); assertEquals("Cancel comes first", 5, there().size)
+        press(KeyEvent.KEYCODE_BUTTON_START); choose("Delete 2 games"); waitText("This deletes 2 files"); choose("Delete 2 files"); waitText("2 games deleted"); assertEquals(listOf("Two", "Four", "Five"), there())
+        press(B); ui.waitUntil(10_000) { store.library.value.games.size == rest + 1 }; see("Delete 1 game"); press(KeyEvent.KEYCODE_BUTTON_X); waitText("Delete Four?"); shot("83-tag-delete"); press(down, A); waitText("Four deleted"); assertEquals(listOf("Two", "Five"), there())
+        // Everything in one system that isn't for the USA.
+        File(root, "gba/Six (Europe).gba").writeText("6"); File(root, "gba/Seven.gba").writeText("7"); File(root, "nes/Eight (Japan).nes").writeText("8"); ui.runOnUiThread { store.rescan() }; ui.waitUntil(10_000) { store.library.value.games.any { it.title == "Eight" } }
+        ui.runOnUiThread { a.nav.pages.clear(); systemMenu(a, "gba", "Game Boy Advance", store.library.value.bySystem["gba"]!!) }; choose("Delete games by tag"); choose("With a ticked tag"); see("Delete 0 games"); shot("84-tags-without")
+        choose("USA"); val gba = store.library.value.bySystem["gba"]!!; val out = gba.count { Tags.of(it.stem).let { t -> t.isNotEmpty() && t.none { x -> x.name == "USA" } } }; see(if (out == 1) "Delete 1 game" else "Delete $out games")
+        choose("Also games without any tag"); val loose = gba.count { Tags.of(it.stem).isEmpty() }; assertTrue(loose > 0); see("Delete ${out + loose} games"); choose("Also games without any tag")
+        choose("Systems"); see("All systems"); choose("Nintendo Entertainment System"); assertEquals(2, a.nav.tags.systems.size); shot("85-tag-systems"); choose("All systems"); assertTrue(a.nav.tags.systems.isEmpty()); choose("Game Boy Advance"); press(B)
+        press(KeyEvent.KEYCODE_BUTTON_X); waitText("It can't be undone"); press(down, A); ui.waitUntil(10_000) { !File(root, "gba/Six (Europe).gba").exists() }
+        assertTrue(File(root, "gba/Seven.gba").exists()); assertTrue(File(root, "gba/Five (USA).gba").exists()); assertTrue(File(root, "nes/Eight (Japan).nes").exists())
+    }
+
     @Test fun severalGamesAtOnce() {
         for (n in 1..2) disc("Riven (Disc $n)"); disc("Solo"); disc("Keep"); load(); val before = File(root, "psx").list()!!.toSet()
         fun ids() = a.nav.picked(SystemPage("psx"))
@@ -508,6 +530,13 @@ class ArtUiTest : UiTest() {
         hold.countDown(); waitText("No screenshot found"); ui.onNodeWithTag("spinner").assertDoesNotExist(); shot("62-nothing"); press(B)
         TestApp.web = none; ui.runOnUiThread { a.app.art = ArtStore(a.app, store, a.app.ra, a.app.http); File(a.cacheDir.path).listFiles()!!.filter { it.name.startsWith("thumbs-") }.forEach { it.delete() }; a.nav.open(page) }
         waitText("Couldn't reach every source"); waitText("Libretro Thumbnails"); shot("63-offline"); press(B); assertTrue(a.nav.pages.isEmpty())
+    }
+
+    @Test fun scrapingSaysWhichGameItIsAt() {
+        val hold = java.util.concurrent.CountDownLatch(1); TestApp.web = { hold.await(); throw IOException("offline") }
+        load(); val all = store.library.value.games; a.app.art.fetchMissing(); ui.waitUntil(5000) { a.app.art.progress.value?.now?.size == minOf(4, all.size) }; val now = a.app.art.progress.value!!.now
+        assertTrue(all.map { it.title }.containsAll(now)); waitText("Finding artwork: 0 of ${all.size} · ${now.last()}"); shot("86-scraping")
+        hold.countDown(); settle(); assertNull(a.app.art.progress.value)
     }
 
     @Test fun androidGamesHaveArtworkToo() {

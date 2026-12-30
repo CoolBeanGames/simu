@@ -70,6 +70,17 @@ class CoreTest {
         assertEquals("The Legend of Zelda - A Link to the Past", titleOf("Legend of Zelda, The - A Link to the Past (USA) (Rev 1)"))
         assertEquals("Final Fantasy VII (Disc 2)", titleOf("Final Fantasy VII (USA) (Disc 2) [!]"))
         assertEquals("(Demo)", titleOf("(Demo)"))
+        fun tags(s: String) = Tags.of(s).map { it.name }
+        for ((s, t) in listOf("X (USA)" to "USA", "X [US]" to "USA", "X (U) [!]" to "USA", "X [EUROPE]" to "Europe", "X (USA, Europe) (Rev 1)" to "USA Europe", "X (JUE)" to "USA Europe Japan", "X (JP)" to "Japan", "X [TAIWAN]" to "Taiwan",
+            "X (Europe) (En,Fr,De,Es,It)" to "Europe", "X (Proto 2)" to "Prototype", "X (USA) (Beta)" to "USA Beta", "X (Demo) (Kiosk)" to "Demo", "X [b1]" to "Bad dump", "X (E) [h2C]" to "Europe Hack", "X [T+Eng1.0_Foo]" to "Translation", "X (Unl)" to "Unlicensed",
+            "X (Disc 1)" to "", "X (Disk B)" to "", "X (B)" to "", "X (T)" to "", "X (a)" to "", "X (1995)(Sega)" to "", "Europe Demo World" to "", "X (Fr)" to "", "X (Us)" to "", "X [U]" to "", "X" to "", "X (Track 1)" to "", "World Cup USA 94 (Japan)" to "Japan"))
+            assertEquals(s, t.split(' ').filter { it.isNotEmpty() }.toSet(), tags(s).flatMap { it.split(' ') }.toSet())
+        assertEquals("no spelling twice", Tags.ALL.sumOf { it.also.size + 1 }, Tags.ALL.flatMap { it.also.toList() + it.name.lowercase() }.toSet().size)
+        fun goes(s: String, vararg p: String, any: Boolean = false, without: Boolean = false, untagged: Boolean = false) = TagRule(p.toSet(), without, any, untagged).matches(Tags.of(s))
+        assertTrue(goes("X (Europe)", "Europe")); assertFalse(goes("X (USA, Europe)", "Europe")); assertTrue(goes("X (USA, Europe)", "Europe", "USA")); assertTrue(goes("X (USA, Europe)", "Europe", any = true))
+        assertTrue(goes("X (USA) (Demo)", "Demo")); assertFalse(goes("X", "Demo", any = true)); assertFalse(goes("X (USA)"))
+        assertTrue(goes("X (Japan)", "USA", without = true)); assertFalse(goes("X (USA, Europe)", "USA", without = true)); assertTrue(goes("X (Demo)", "USA", without = true)); assertFalse(goes("X", "USA", without = true))
+        assertTrue(goes("X", "USA", without = true, untagged = true)); assertFalse("nothing ticked, nothing goes", goes("X", without = true, untagged = true)); assertFalse(goes("X (Japan)", without = true, untagged = true))
         assertEquals(matchKey("Pokémon - Red & Blue"), matchKey("Pokemon: Red and Blue (USA, Europe)"))
         assertEquals(matchKey("The Lion King"), matchKey("Lion King, The (USA)"))
         assertEquals(listOf(0, 2, 3), listOf(jump(listOf("a1", "a2", "b", "c"), 2, -1), jump(listOf("a1", "a2", "b", "c"), 0, 1), jump(listOf("a1", "a2", "b", "c"), 2, 1)))

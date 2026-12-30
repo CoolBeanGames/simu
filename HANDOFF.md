@@ -30,6 +30,7 @@ From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, S
 | `Account.kt`, `SinkAccount.kt`, `Firebase.kt` | Sign-in and sync over REST, from Game Tracker |
 | `Drive.kt`, `Ftp.kt`, `Updater.kt`, `Music.kt`, `Sounds.kt` | Save sync, FTP server, updates, background music and the songs of games, menu sounds |
 | `Boot.kt` | The start video |
+| `Tags.kt` | Regions and versions in file names, for deleting by tag. When unsure what a tag means it isn't one: the result gets deleted |
 | `Battery.kt` | The levels in the corner: device, gamepad, headphones |
 | `Nxe.kt` | Panels, lists, questions, gamepad |
 | `MainActivity.kt`, `Dashboard.kt`, `Pages.kt` | Navigation, the tabs, everything opened from them |
@@ -40,6 +41,7 @@ From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, S
 - Deleting (`delete` in `Options.kt`) lists the files first and takes them from `Discs.files`: only inside the system's folder, and nothing another listed game needs.
 - The level of Bluetooth headphones comes from a hidden method of Android (`getBatteryLevel`) and needs BLUETOOTH_CONNECT, asked once when headphones are connected.
 - Converting never deletes. A `.chd` hides a `.cue`, `.iso`, `.bin` or `.img` of the same name next to it; deleting the originals is the person's choice in the popup at the end.
+- `Store.rescan` queues: a scan asked for during another one follows it, so files that change meanwhile aren't missed.
 - Bulk select is `Nav.picking`: ids of one page. `picking()` in `Options.kt` takes the buttons first, `pickedMenu` has the actions; ids whose game is gone just don't count.
 - Favorites hold games and Android apps (`favorites` in `Options.kt`), so what gets its list is an `Entry`, not always a `Game`.
 - A playlist or CHD is a new `Game.id`. `App.inherit` brings the favorite mark, cover and emulator along, but not play time.

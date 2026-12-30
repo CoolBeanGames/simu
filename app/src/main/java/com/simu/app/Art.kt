@@ -57,7 +57,7 @@ enum class ArtSource(val id: String, val title: String, val about: String, val n
 /** What the sources had so far, for choosing by hand. failed: those that couldn't be asked. */
 data class ArtSearch(val sources: Int, val answered: Int = 0, val found: List<ArtChoice> = emptyList(), val failed: List<String> = emptyList()) { val busy get() = answered < sources }
 
-data class ArtProgress(val done: Int, val total: Int, val found: Int)
+data class ArtProgress(val done: Int, val total: Int, val found: Int, val now: List<String> = emptyList())
 
 class ArtStore(private val ctx: Context, private val store: Store, private val ra: RetroAchievements, private val http: Http, private val apps: () -> List<AndroidApp> = { emptyList() }) {
     private val dir = File(ctx.filesDir, "art").apply { mkdirs() }
@@ -104,7 +104,7 @@ class ArtStore(private val ctx: Context, private val store: Store, private val r
     enum class Only { NEW, MISSING, ALL }
 
     /** The same for a popup. */
-    val work = _progress.map { p -> p?.let { Work("Scraping artwork", if (it.total == 0) "Getting ready" else "${it.done} of ${it.total} · ${it.found} found", it.done / maxOf(1f, it.total.toFloat())) } }.stateIn(store.scope, SharingStarted.Eagerly, null)
+    val work = _progress.map { p -> p?.let { Work("Scraping artwork", if (it.total == 0) "Getting ready" else "${it.done} of ${it.total} · ${it.found} found" + it.now.lastOrNull()?.let { n -> " · $n" }.orEmpty(), it.done / maxOf(1f, it.total.toFloat())) } }.stateIn(store.scope, SharingStarted.Eagerly, null)
 
     /** Asks the sources for these games. then gets the number of games something was found for. False when a search is already running. */
     fun scrape(list: List<Entry>, only: Only, then: (Int) -> Unit = {}): Boolean {
@@ -117,9 +117,11 @@ class ArtStore(private val ctx: Context, private val store: Store, private val r
                 val four = Semaphore(4)
                 coroutineScope {
                     list.map { e -> async { four.withPermit {
+                        val name = nameOf(e)
+                        if (!stop) _progress.update { it?.copy(now = it.now + name) }
                         val asked = Asked()
                         val got = Kind.entries.filter { k -> fileOf(e.id, k).let { when (only) { Only.NEW -> !it.exists(); Only.MISSING -> it.length() == 0L; Only.ALL -> true } } }.count { !stop && fetch(e, it, asked) }
-                        _progress.update { it?.copy(done = it.done + 1, found = it.found + if (got > 0) 1 else 0) }
+                        _progress.update { it?.copy(now = it.now - name, done = it.done + 1, found = it.found + if (got > 0) 1 else 0) }
                     } } }.awaitAll()
                 }
                 found = _progress.value?.found ?: 0

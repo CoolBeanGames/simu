@@ -113,7 +113,7 @@ fun photo(s: String): Any? = when {
             Hints(Pad.A to "Select", Pad.START to "Options", Pad.Y to "Search", modifier = Modifier.weight(1f))
             val scan by app.store.library.collectAsStateWithLifecycle()
             val art by app.art.progress.collectAsStateWithLifecycle()
-            T(art?.takeIf { it.total > 0 }?.let { "Finding artwork: ${it.done} of ${it.total}" } ?: if (scan.scanning) "Looking for games" else if (tiles.isEmpty()) "" else "${sel.intValue + 1} of ${tiles.size}", 13.sp, look.dim)
+            T(art?.takeIf { it.total > 0 }?.let { "Finding artwork: ${it.done} of ${it.total}" + it.now.lastOrNull()?.let { n -> " · $n" }.orEmpty() } ?: if (scan.scanning) "Looking for games" else if (tiles.isEmpty()) "" else "${sel.intValue + 1} of ${tiles.size}", 13.sp, look.dim, modifier = Modifier.widthIn(max = 380.dp))
         }
     }
 }

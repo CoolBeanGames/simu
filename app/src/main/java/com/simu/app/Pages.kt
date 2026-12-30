@@ -41,6 +41,10 @@ import java.util.Date
         val lib by a.app.store.library.collectAsStateWithLifecycle()
         GamesPage(a, p, "“${p.text}”", remember(lib, p) { plainName(p.text).let { q -> lib.games.filter { q in plainName(it.title) } } })
     }
+    is TagPage -> {
+        val lib by a.app.store.library.collectAsStateWithLifecycle()
+        GamesPage(a, p, p.rule.title, remember(lib, p) { lib.games.filter { p.rule.covers(it) && p.rule.matches(Tags.of(it.stem)) } })
+    }
     is GamePage -> GameView(a, p)
     is RaPage -> RaView(a, p)
     is ArtPage -> ArtView(a, p)
@@ -325,6 +329,7 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
                 add(Item("Games folder", settings["root"] ?: "Not chosen yet") { if (a.files.value) pickRoot(a) else a.askFiles() })
                 add(Item("Rescan", if (lib.scanning) "Looking for games" else lib.error ?: "Do this after adding or removing games. It also happens when you open Simu") { store.rescan { app.art.fetchMissing() } })
                 add(Item("Options for every game", "Playlists and artwork. Convert to CHD from the options of a system or game") { simuMenu(a) })
+                add(Item("Delete games by tag", "Such as Japan, Demo or Prototype, or everything that isn't USA. In all or some systems") { byTag(a) })
                 val work by app.converter.state.collectAsStateWithLifecycle()
                 work?.let { add(Item("Converting to CHD", it.detail, "${(it.part * 100).toInt()}%") { showConverting(a) }) }
                 if (folders.isNotEmpty()) add(head("Folders"))
@@ -336,6 +341,43 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
                         a.nav.ask = Choose("What is in “${f.name}”?", items = listOf(Item("Automatic", Systems.forFolder(f.name)?.name ?: "Not recognized") { set("") }, Item("Hide this folder") { set(" ") }) + Systems.all.map { s -> Item(s.name) { set(s.id) } })
                     })
                 }
+            })
+        }
+
+        p.id == "tags" -> {
+            val nav = a.nav
+            val rule = nav.tags
+            val of = remember(lib.games, rule.systems) { lib.games.filter(rule::covers).map { it to Tags.of(it.stem) } }
+            val counts = remember(of) { HashMap<String, Int>().also { m -> of.forEach { (_, t) -> t.forEach { m.merge(it.name, 1, Int::plus) } } } }
+            val going = remember(of, rule) { of.filter { rule.matches(it.second) }.map { it.first } }
+            val none = remember(of) { of.count { it.second.isEmpty() } }
+            fun go() = if (going.isEmpty()) store.say(if (rule.tags.isEmpty()) (if (rule.without) "First tick the tags you want to keep." else "First tick the tags you don't want.") else "No game goes with these tags.") else delete(a, going)
+            // A ticked tag stays in the list when another system is chosen, so nothing is ticked unseen.
+            fun rows(regions: Boolean) = Tags.ALL.filter { it.region == regions && (it.name in counts || it.name in rule.tags) }.map { t ->
+                val on = t.name in rule.tags
+                Item(t.name, plural(counts[t.name] ?: 0, "game"), if (on) "✓" else "") { nav.tags = rule.copy(tags = if (on) rule.tags - t.name else rule.tags + t.name) }
+            }
+            val regions = rows(true); val kinds = rows(false)
+            Listing(a, p, "Delete games by tag", "${plural(going.size, "game")} to delete", buildList {
+                add(Item("Delete ${plural(going.size, "game")}", "Shows what goes and asks first") { go() })
+                add(Item("Look through them first", "Opens them as a selection: unmark what you want to keep, then delete") { if (going.isEmpty()) go() else TagPage(rule).let { nav.open(it); nav.pick(it, going.mapTo(HashSet()) { g -> g.id }) } })
+                add(head("Which games"))
+                // The ticks would mean the opposite, so they go.
+                add(Item("Delete games", if (rule.without) "Tick the tags to keep. Everything else goes" else "Tick the tags to delete", if (rule.without) "Without the ticked tags" else "With a ticked tag") { nav.tags = rule.copy(without = !rule.without, tags = emptySet()) })
+                add(Item("Systems", value = if (rule.systems.isEmpty()) "All" else if (rule.systems.size > 2) plural(rule.systems.size, "system") else Systems.all.filter { it.id in rule.systems }.joinToString(", ") { it.name }) { nav.open(ListPage("tagsystems")) })
+                if (rule.without) add(toggle("Also games without any tag", "${plural(none, "game")} with no known tag in the file name", rule.untagged) { nav.tags = rule.copy(untagged = it) })
+                else add(toggle("Also games for several regions", "Off: “(USA, Europe)” is only deleted when both are ticked", rule.any) { nav.tags = rule.copy(any = it) })
+                if (regions.isNotEmpty()) { add(head("Regions")); addAll(regions) }
+                if (kinds.isNotEmpty()) { add(head("Versions")); addAll(kinds) }
+                if (regions.isEmpty() && kinds.isEmpty()) add(Item("No tags found", "None of these games has a tag such as (USA) or [Demo] in the name of its file"))
+            }, "Delete" to { go() })
+        }
+
+        p.id == "tagsystems" -> {
+            val rule = a.nav.tags
+            Listing(a, p, "Systems", "Where to delete by tag", listOf(Item("All systems", value = if (rule.systems.isEmpty()) "✓" else "") { a.nav.tags = rule.copy(systems = emptySet()) }) + Systems.all.filter { it.id in lib.bySystem }.map { sys ->
+                val on = sys.id in rule.systems
+                Item(sys.name, plural(lib.bySystem.getValue(sys.id).size, "game"), if (on) "✓" else "") { a.nav.tags = rule.copy(systems = if (on) rule.systems - sys.id else rule.systems + sys.id) }
             })
         }
 

@@ -65,6 +65,7 @@ fun systemMenu(a: MainActivity, id: String, title: String, all: List<Entry>) {
         system?.let { Item("Play with", value = coreName(app.emulators.chosen(it))) { a.nav.open(ListPage("core:${it.id}")) } },
         if (sets.isNotEmpty() || id in DISCS) allPlaylists(a, sets) else null,
         if (system != null && "chd" in system.exts) Item("Convert all to CHD", "Every .cue, .iso and .bin in this folder") { convert(a, games, title) } else null,
+        if (system != null && games.isNotEmpty()) Item("Delete games by tag", "Only in $title") { byTag(a, setOf(id)) } else null,
         head("Artwork"),
         Item(if (app.art.panel(id) == null) "Choose a picture for this panel" else "Change the picture of this panel", "From the artwork sources, Google or this device") { a.nav.open(ArtPage(Panel(id, title), Kind.SCREEN, title.substringBefore(" /"))) },
         if (app.art.panel(id) != null) Item("Remove the picture of this panel") { app.art.remove(Panel(id, title), Kind.SCREEN) } else null,
@@ -156,19 +157,21 @@ private fun removePlaylist(a: MainActivity, g: Game) {
 }
 
 /** Lists what goes, and only then deletes. Saves, history and artwork stay. */
-private fun delete(a: MainActivity, going: List<Game>) {
+fun delete(a: MainActivity, going: List<Game>) {
     val app = a.app
     if (app.converter.state.value != null) { app.store.say("Wait until the conversion is finished."); return }
     val what = going.singleOrNull()?.title ?: plural(going.size, "game")
     app.store.scope.launch {
         val files = Discs.files(going, app.store.library.value.games)
         val old = going.any { g -> g.file.extension.equals("chd", true) && Chd.SOURCES.any { File(g.file.parentFile, "${g.stem}.$it").isFile } }
+        val bytes = files.sumOf { it.length() }
         a.ui {
             if (files.isEmpty()) a.nav.ask = Choose("Nothing to delete", "The files of $what aren't there any more, or another game uses them.", Icons.Default.Warning, listOf(Item("OK") {}))
-            else a.nav.ask = Choose("Delete $what?", "This deletes ${plural(files.size, "file")}, ${size(files.sumOf { it.length() })}. It can't be undone. Your saves stay." + (if (old) " Files that were converted stay too, and show up again." else "") + "\n" + files.take(8).joinToString("\n") { it.name } + if (files.size > 8) "\nand ${files.size - 8} more" else "", Icons.Default.Warning,
+            else a.nav.ask = Choose("Delete $what?", "This deletes ${plural(files.size, "file")}, ${size(bytes)}. It can't be undone. Your saves stay." + (if (old) " Files that were converted stay too, and show up again." else "") + "\n" + files.take(8).joinToString("\n") { it.name } + if (files.size > 8) "\nand ${files.size - 8} more" else "", Icons.Default.Warning,
                 listOf(Item("Cancel") {}, Item(if (files.size == 1) "Delete" else "Delete ${files.size} files") {
                     a.nav.picking = null
                     app.store.scope.launch {
+                        if (files.size > 50) app.store.say("Deleting ${number(files.size)} files")
                         val left = files.count { !it.delete() && it.exists() }
                         app.store.say(if (left == 0) "$what deleted" else "${plural(left, "file")} couldn't be deleted.")
                         a.ui { a.nav.pages.removeAll { p -> p is GamePage && going.any { it.id == p.game.id } } }
@@ -179,12 +182,14 @@ private fun delete(a: MainActivity, going: List<Game>) {
     }
 }
 
+fun byTag(a: MainActivity, systems: Set<String> = emptySet()) { a.nav.tags = TagRule(systems = systems); a.nav.open(ListPage("tags")) }
+
 // ---- Bulk select ----
 
 /** Only in a list, where there is more to select. */
 private fun several(a: MainActivity, e: Entry): Item? {
     val p = a.nav.pages.lastOrNull()
-    return if (p is SystemPage || p is SearchPage) Item("Select several", "Then delete, scrape, convert or make playlists in one go") { a.nav.pick(p, setOf(e.id)) } else null
+    return if (p is SystemPage || p is SearchPage || p is TagPage) Item("Select several", "Then delete, scrape, convert or make playlists in one go") { a.nav.pick(p, setOf(e.id)) } else null
 }
 
 fun togglePick(nav: Nav, p: Page, e: Entry) { nav.picked(p)?.let { nav.pick(p, if (e.id in it) it - e.id else it + e.id) } }

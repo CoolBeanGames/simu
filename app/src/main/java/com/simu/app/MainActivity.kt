@@ -47,6 +47,8 @@ import java.io.File
 /** Where the person is. Pages lie on top of the four tabs. */
 sealed interface Page { val key: String }
 data class SystemPage(val id: String) : Page { override val key get() = "system/$id" }
+/** The games that would go. */
+data class TagPage(val rule: TagRule) : Page { override val key get() = "tags" }
 data class SearchPage(val text: String) : Page { override val key get() = "search/$text" }
 data class GamePage(val game: Game) : Page { override val key get() = "game/${game.id}" }
 data class RaPage(val id: Int) : Page { override val key get() = "ra/$id" }
@@ -70,6 +72,9 @@ class Nav {
     fun spot(key: String) = spots.getOrPut(key) { mutableIntStateOf(0) }
     fun open(p: Page) { spots.remove(p.key); if (picking?.page == p.key) picking = null; pages += p }
     fun back(): Boolean = pages.removeLastOrNull()?.also { if (picking?.page == it.key) picking = null } != null
+
+    /** What is chosen in "Delete games by tag". */
+    var tags by mutableStateOf(TagRule())
 
     /** Bulk select, while it is on. */
     var picking by mutableStateOf<Picking?>(null)
