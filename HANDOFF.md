@@ -40,6 +40,7 @@ From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, S
 - CHD: written in Kotlin with zlib only (no LZMA or FLAC, so CDs with much music shrink less than with chdman). Every file is read back and compared before it gets its name. After changing `Chd.kt`, run the tests and `python tools/chd.py path/to/chdman.exe` (chdman comes with MAME for Windows). Not supported: `.gdi`, `.ccd`, `.cso`, and cue sheets with WAVE or MP3 files.
 - Deleting (`delete` in `Options.kt`) lists the files first and takes them from `Discs.files`: only inside the system's folder, and nothing another listed game needs.
 - The level of Bluetooth headphones comes from a hidden method of Android (`getBatteryLevel`) and needs BLUETOOTH_CONNECT, asked once when headphones are connected.
+- A cue sheet's files are found by `Scanner.tracks`, also when they were renamed; converting, deleting and hiding tracks all use it. It only ever takes files named after the sheet or in it, because deleting uses it too.
 - Converting never deletes. A `.chd` hides a `.cue`, `.iso`, `.bin` or `.img` of the same name next to it; deleting the originals is the person's choice in the popup at the end.
 - `Deletion` in `Options.kt` is the running deletion and its progress; Stop only takes effect between two games.
 - `Store.rescan` queues: a scan asked for during another one follows it, so files that change meanwhile aren't missed.

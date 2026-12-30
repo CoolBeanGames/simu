@@ -93,6 +93,8 @@ class Converter(private val app: App) {
     }.distinctBy { it.second.path }
 
     fun files(source: File) = (listOf(source) + Scanner.parts(source)).filter { it.isFile }.distinctBy { it.path }
+    /** The names a disc sheet asks for that aren't there: then only the tiny sheet is left of the game. */
+    fun missing(source: File): List<String> = if (!source.extension.equals("cue", true)) emptyList() else runCatching { Scanner.tracks(source).filter { !it.second.isFile }.map { it.first } }.getOrDefault(emptyList())
     private fun chd(f: File) = File(f.parentFile, "${f.nameWithoutExtension}.chd")
 
     fun start(games: List<Game>) {

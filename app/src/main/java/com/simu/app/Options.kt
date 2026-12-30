@@ -272,12 +272,14 @@ fun convert(a: MainActivity, games: List<Game>, title: String) {
     val c = a.app.converter
     if (c.state.value != null) { showConverting(a); return }
     a.app.store.scope.launch {
-        val list = c.sources(games)
+        val (broken, list) = c.sources(games).partition { (_, f) -> c.missing(f).isNotEmpty() }
         val bytes = list.sumOf { (_, f) -> c.files(f).sumOf { it.length() } }
+        val lost = if (broken.isEmpty()) "" else "\n${plural(broken.size, "game")} can't be converted, because the file with the game itself is missing. Only the small .cue is there:\n" +
+            broken.take(5).joinToString("\n") { (_, f) -> "“${f.name}” needs “${c.missing(f).first()}”" } + if (broken.size > 5) "\nand ${broken.size - 5} more" else ""
         a.ui {
-            if (list.isEmpty()) a.nav.ask = Choose("Nothing to convert", "No .cue, .iso or .bin in “$title” is left to convert.", Icons.Default.Compress, listOf(Item("OK") {}))
-            else a.nav.ask = Choose("Convert to CHD?", "$title · ${plural(list.size, "disc")}, ${size(bytes)}\nThe game stays the same but takes less space. This can take several minutes per disc. Your original files are kept until you decide.", Icons.Default.Compress,
-                listOf(Item("Convert") { c.start(games); showConverting(a) }, Item("Cancel") {}))
+            if (list.isEmpty()) a.nav.ask = Choose("Nothing to convert", if (broken.isEmpty()) "No .cue, .iso or .bin in “$title” is left to convert." else lost.trim(), Icons.Default.Compress, listOf(Item("OK") {}))
+            else a.nav.ask = Choose("Convert to CHD?", "$title · ${plural(list.size, "disc")}, ${size(bytes)}\nThe game stays the same but takes less space. This can take several minutes per disc. Your original files are kept until you decide.$lost", Icons.Default.Compress,
+                listOf(Item("Convert") { c.start(list.map { it.first }.distinctBy { it.id }); showConverting(a) }, Item("Cancel") {}))
         }
     }
 }

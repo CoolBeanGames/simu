@@ -45,7 +45,7 @@ class ChdTest {
     @Test fun nothingIsLeftWhenItFails() {
         val out = File(tmp.root, "x.chd")
         fun fails(src: File, word: String) { val e = assertThrows(DiscError::class.java) { Chd.convert(src, out, "psx") }; assertTrue(e.message!!, word in e.message!!); assertFalse(out.exists()) }
-        fails(tmp.newFile("a.cue").apply { writeText("FILE gone.bin BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00") }, "missing")
+        fails(tmp.newFile("a.cue").apply { writeText("FILE gone.bin BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00") }, "“a.cue” needs “gone.bin”")
         fails(tmp.newFile("b.cue").apply { writeText("FILE x.wav WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00") }, "WAVE")
         fails(tmp.newFile("c.iso").apply { writeText("not a disc") }, "isn't")
         val iso = tmp.newFile("d.iso").apply { writeBytes(ByteArray(2048 * 9000).also(r::nextBytes)) }

@@ -425,6 +425,24 @@ class ToolsUiTest : UiTest() {
         a.app.batteries.state.value = Power(86, locked = true); waitText("Show the battery of your headphones?"); press(B); assertEquals("1", store.settings["bluetooth.asked"]); a.app.batteries.state.value = Power(85, locked = true); ui.waitForIdle(); assertNull("asked once", a.nav.ask)
     }
 
+    @Test fun renamedDiscsAreFoundAndMissingOnesNamed() {
+        fun cue(name: String, vararg files: String) = File(root, "psx/$name.cue").writeText(files.mapIndexed { n, f -> "FILE $f BINARY\r\n  TRACK 0${n + 1} MODE2/2352\r\n    INDEX 01 00:00:00\r\n" }.joinToString(""))
+        fun bin(name: String) = File(root, "psx/$name").apply { parentFile!!.mkdirs(); outputStream().use { o -> repeat(160) { o.write(sector(it)) } } }
+        cue("Renamed (USA)", "\"SLUS-00001.BIN\""); bin("Renamed (USA).bin")
+        cue("Spaces", "Old Name With Spaces.bin"); bin("Old Name With Spaces.bin")
+        cue("Tracks", "\"x1.bin\"", "\"x2.bin\""); bin("Tracks (Track 1).bin"); bin("Tracks (Track 02).bin")
+        cue("PC", "\"C:\\games\\pc.bin\""); bin("pc.bin"); cue("Folder", "\"in.bin\""); bin("Folder/in.bin")
+        cue("Gone", "\"Gone.bin\""); bin("Gone 2.bin"); load()
+        fun of(n: String) = Scanner.parts(File(root, "psx/$n.cue")).map { it.name.takeIf { _ -> it.isFile } }
+        assertEquals(listOf("Renamed (USA).bin"), of("Renamed (USA)")); assertEquals(listOf("Old Name With Spaces.bin"), of("Spaces")); assertEquals(listOf("Tracks (Track 1).bin", "Tracks (Track 02).bin"), of("Tracks"))
+        assertEquals(1, of("PC").filterNotNull().size); assertEquals(listOf("in.bin"), of("Folder")); assertEquals("never another game's file", listOf(null), of("Gone"))
+        assertEquals("found tracks aren't games of their own", listOf("Gone 2"), psx.filter { it.file.extension == "bin" }.map { it.title })
+        val five = psx.filter { it.file.extension == "cue" }; assertEquals(6, five.size); assertTrue(Discs.files(five, psx).size == 6 + 6)
+        ui.runOnUiThread { convert(a, five, "PlayStation") }; waitText("5 discs, 2 MB"); waitText("“Gone.cue” needs “Gone.bin”"); shot("91-convert-missing")
+        press(A); ui.waitUntil(60_000) { a.app.converter.state.value == null && (a.nav.ask as? Choose)?.title == "Conversion finished" }
+        for (n in listOf("Renamed (USA)", "Spaces", "Tracks", "PC", "Folder")) assertTrue(n, File(root, "psx/$n.chd").length() > 0); assertFalse(File(root, "psx/Gone.chd").exists())
+    }
+
     @Test fun convertsAndAsksAboutTheOriginals() {
         disc("Solo"); disc("Duo (Disc 1)"); disc("Duo (Disc 2)"); File(root, "psx/Duo.m3u").writeText("Duo (Disc 1).cue\nDuo (Disc 2).cue\n"); File(root, "psx/Bad.cue").writeText("FILE gone.bin BINARY\n")
         load()
@@ -433,7 +451,7 @@ class ToolsUiTest : UiTest() {
         assertTrue(File(root, "psx/Solo.chd").length() > 0); assertTrue(File(root, "psx/Solo.bin").exists()); assertTrue(psx.any { it.id == "psx/Solo.chd" }); assertTrue(psx.none { it.id == "psx/Solo.cue" })
         press(A); assertNull(a.nav.ask); assertTrue("kept by default", File(root, "psx/Solo.cue").exists())
         // The whole folder: the discs of a playlist too, and the playlist then names the new files.
-        ui.runOnUiThread { systemMenu(a, "psx", "PlayStation", psx) }; choose("Convert all to CHD"); waitText("3 discs"); press(A); waitText("Conversion finished"); waitText("gone.bin")
+        ui.runOnUiThread { systemMenu(a, "psx", "PlayStation", psx) }; choose("Convert all to CHD"); waitText("2 discs"); waitText("“Bad.cue” needs “gone.bin”"); press(A); waitText("Conversion finished")
         assertEquals("Duo (Disc 1).chd\nDuo (Disc 2).chd\n", File(root, "psx/Duo.m3u").readText())
         assertEquals(setOf("Bad", "Crash Bandicoot", "Duo", "Final Fantasy VII", "Solo"), psx.map { it.title }.toSet())
         choose("Delete the originals"); ui.waitUntil(10_000) { !File(root, "psx/Duo (Disc 2).bin").exists() && !File(root, "psx/Duo (Disc 1).cue").exists() }

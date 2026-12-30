@@ -72,6 +72,7 @@ object Chd {
         val list = ArrayList<T>()
         var file: File? = null
         var swap = true
+        val files = Scanner.tracks(sheet).iterator()
         for (line in sheet.readLines()) {
             val w = Regex("\"([^\"]*)\"|(\\S+)").findAll(line.trimStart('\uFEFF')).map { it.groupValues[1].ifEmpty { it.groupValues[2] } }.toList()
             fun time() = w.last().split(':').mapNotNull { it.toIntOrNull() }.let { if (it.size != 3) throw DiscError("“${sheet.name}” has a time Simu can't read.") else (it[0] * 60 + it[1]) * 75 + it[2] }
@@ -79,8 +80,9 @@ object Chd {
                 "FILE" -> {
                     val kind = w.last().uppercase()
                     if (kind != "BINARY" && kind != "MOTOROLA") throw DiscError("“${sheet.name}” uses $kind audio files, which Simu can't convert.")
-                    file = near(sheet, w[1])
-                    if (!file.isFile) throw DiscError("“${w[1]}” is missing. It belongs to “${sheet.name}”.")
+                    val (name, f) = files.next()
+                    file = f
+                    if (!f.isFile) throw DiscError("“${sheet.name}” needs “$name”, which isn't in its folder.")
                     swap = kind == "BINARY"
                 }
                 "TRACK" -> {
@@ -111,12 +113,6 @@ object Chd {
                 Track(t.type, t.size, f, at, frames, if (stored > 0) stored else t.gap, stored > 0, t.swap, t.after).also { at += frames.toLong() * t.size }
             }
         }
-    }
-
-    /** Sheets written on Windows don't care about upper and lower case. */
-    private fun near(sheet: File, name: String): File {
-        val f = File(sheet.absoluteFile.parentFile, name.replace('\\', '/'))
-        return if (f.exists()) f else f.parentFile?.listFiles()?.firstOrNull { it.name.equals(f.name, true) } ?: f
     }
 
     // ---- Where the bytes come from ----
