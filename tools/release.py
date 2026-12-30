@@ -2,10 +2,11 @@
 
 python tools/release.py "What is new"      commit first: the current commit is tagged and pushed to the private code repo
 """
-import re, shutil, subprocess, sys
+import os, re, shutil, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+env = {**os.environ, "JAVA_HOME": r"C:\Program Files\Android\openjdk\jdk-21.0.8"}
 
 
 def out(*cmd):
@@ -22,7 +23,8 @@ if out("git", "ls-remote", f"https://github.com/{repo}.git", f"refs/tags/v{versi
     raise SystemExit(f"v{version} is already released: raise versionCode and versionName")
 if not (ROOT / "keystore.properties").exists():
     raise SystemExit("keystore.properties is missing: the APK would be unsigned")
-subprocess.run([sys.executable, str(ROOT / "tools/test.py"), "assembleRelease"], cwd=ROOT, check=True)      # side by side; fails if either does
+subprocess.run([sys.executable, str(ROOT / "tools/test.py")], cwd=ROOT, check=True)
+subprocess.run([str(ROOT / "gradlew.bat"), "--console=plain", "-q", "assembleRelease"], cwd=ROOT, env=env, check=True)      # after the tests: together they are slower
 apk = ROOT / f"app/build/outputs/Simu-{version}.apk"
 shutil.copyfile(ROOT / "app/build/outputs/apk/release/app-release.apk", apk)
 subprocess.run(["git", "tag", "-f", f"v{version}"], cwd=ROOT, check=True)      # -f: an earlier attempt may have stopped before the push

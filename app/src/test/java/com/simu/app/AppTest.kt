@@ -102,7 +102,7 @@ class GamesUiTest : UiTest() {
         assertEquals("/data/data/com.retroarch.aarch64/cores/snes9x_libretro_android.so", i.getStringExtra("LIBRETRO"))
         // Half an hour later the person is back.
         assertTrue(a.app.emulators.ended(System.currentTimeMillis() + 1800_000))
-        assertEquals(1, store.stats.value.games["snes/Donkey Kong Country (USA).sfc"]!!.times); assertTrue(store.profile.value.xp >= 0)
+        assertEquals(1, store.stats.value.games["snes/Donkey Kong Country (USA).sfc"]!!.times)
         press(B, B); assertEquals(0, a.nav.tab)
         waitText("Last played"); shot("05-home")
         press(X); assertTrue(a.nav.pages.last() is GamePage); shot("06-game")
@@ -163,7 +163,8 @@ class SettingsUiTest : UiTest() {
         }.encodeToByteArray()) }
         load()
         assertNull(kotlinx.coroutines.runBlocking { a.app.ra.signIn("tester", "key") })
-        assertEquals(RaTotals("Tester", 30, 0), store.stats.value.ra.copy(at = 0)); assertEquals(30, store.profile.value.xp)
+        assertEquals(RaTotals("Tester", 30, 0), store.stats.value.ra.copy(at = 0))
+        ui.waitUntil(10_000) { store.profile.value.xp == 30 }      // worked out in the background
         val g = store.library.value.games.first { it.title == "Super Metroid" }
         store.change { it.played("d", g.id, 5000, 9, true) }
         waitText("1 of 2 achievements"); shot("08-home-achievements")
