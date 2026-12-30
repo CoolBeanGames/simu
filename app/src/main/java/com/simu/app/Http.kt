@@ -10,6 +10,9 @@ class HttpError(val status: Int, val body: String) : IOException("HTTP $status")
 
 fun enc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
+/** A file name for any id. */
+fun sha1(s: String) = java.security.MessageDigest.getInstance("SHA-1").digest(s.encodeToByteArray()).joinToString("") { "%02x".format(it) }
+
 /** Plain HTTPS requests. Errors never contain the address: it can hold a key. */
 open class Http {
     open fun open(url: String): InputStream = request(url).inputStream

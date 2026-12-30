@@ -16,6 +16,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -28,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.ui.unit.dp
@@ -39,6 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.android.gms.auth.api.identity.Identity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 
 /** Where the person is. Pages lie on top of the four tabs. */
 sealed interface Page { val key: String }
@@ -46,7 +49,8 @@ data class SystemPage(val id: String) : Page { override val key get() = "system/
 data class SearchPage(val text: String) : Page { override val key get() = "search/$text" }
 data class GamePage(val game: Game) : Page { override val key get() = "game/${game.id}" }
 data class RaPage(val id: Int) : Page { override val key get() = "ra/$id" }
-data class CoverPage(val game: Game, val title: String) : Page { override val key get() = "cover/${game.id}/$title" }
+/** Choosing one of a game's pictures. */
+data class ArtPage(val game: Entry, val kind: Kind, val title: String) : Page { override val key get() = "art/${kind.key}/${game.id}/$title" }
 data class FolderPage(val path: String, val done: (String) -> Unit) : Page { override val key get() = "folder/$path" }
 /** A plain list, such as one group of settings. */
 data class ListPage(val id: String) : Page { override val key get() = "list/$id" }
@@ -55,6 +59,8 @@ class Nav {
     var tab by mutableIntStateOf(0)
     val pages = mutableStateListOf<Page>()
     var ask by mutableStateOf<Ask?>(null)
+    /** The game in front: its screenshot is the background, and its song plays. */
+    var over by mutableStateOf<Entry?>(null)
     private val spots = HashMap<String, MutableIntState>()
     /** Remembers which entry of each page was selected. */
     fun spot(key: String) = spots.getOrPut(key) { mutableIntStateOf(0) }
@@ -78,9 +84,13 @@ class MainActivity : ComponentActivity() {
 
     /** The start video is on. */
     val boot = mutableStateOf(false)
+    /** It is over, and the dashboard comes up from black. */
+    private val dark = mutableStateOf(false)
+    @Composable fun Dawn() { if (dark.value) FromBlack { dark.value = false } }
     fun booted() {
         if (!boot.value) return
         boot.value = false
+        dark.value = true
         app.music.waits = false
         app.music.update()
     }
@@ -107,6 +117,19 @@ class MainActivity : ComponentActivity() {
         }
     }
     fun pickSong() { runCatching { songPicker.launch(arrayOf("audio/*")) }.onFailure { app.store.say("This device has no file picker.") } }
+
+    /** One picker for each kind of file; then is what to do with the choice. */
+    private var then: (Uri) -> Unit = {}
+    private val filePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) then(uri) }
+    private fun pick(type: String, op: (Uri) -> Unit) { then = { uri -> app.store.scope.launch { op(uri) } }; runCatching { filePicker.launch(arrayOf(type)) }.onFailure { app.store.say("This device has no file picker.") } }
+
+    fun pickSong(e: Entry) = pick("audio/*") { uri ->
+        app.store.say(if (!app.songs.choose(e, uri)) "Android can't play that file." else if (app.store.settings.on("music", true)) "Song set for ${e.title}" else "Song set. Turn on Music in Display and controls to hear it.")
+    }
+    /** use answers false when it isn't a picture. */
+    fun pickPicture(use: (ByteArray) -> Boolean) = pick("image/*") { uri ->
+        app.store.say(if (runCatching { use(contentResolver.openInputStream(uri)!!.use { it.readBytes() }) }.getOrDefault(false)) "Picture changed" else "That picture couldn't be loaded.")
+    }
 
     override fun onPause() { super.onPause(); app.music.hide() }
     override fun onStop() { super.onStop(); booted(); if (!isChangingConfigurations) app.left() }
@@ -183,8 +206,31 @@ class MainActivity : ComponentActivity() {
 
     fun browse(url: String) { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure { app.store.say("Open $url in a browser") } }
 
-    fun play(g: Game) { app.emulators.launch(this, g)?.let { why -> nav.ask = Choose("Couldn't start ${g.title}", why, Icons.Default.Warning, listOf(Item("OK") {}, Item("Emulator settings") { nav.open(ListPage("emulators")) })) } }
+    fun play(g: Game) {
+        val nether = Emulators.NETHERSX2
+        val pkg = app.emulators.find(nether)
+        if (pkg == null || app.emulators.chosen(g) != nether.id || app.store.settings.on("nether.told")) return start(g)
+        nav.ask = Choose("Once, before the first game", netherHelp(Emulators.folder(g)), Icons.Default.Warning, listOf(Item("Open NetherSX2") { app.emulators.open(this, pkg) }, Item("Done, play ${g.title}") { app.store.settings["nether.told"] = "1"; start(g) }))
+    }
+    private fun start(g: Game) { app.emulators.launch(this, g)?.let { why -> nav.ask = Choose("Couldn't start ${g.title}", why, Icons.Default.Warning, listOf(Item("OK") {}, Item("Emulator settings") { nav.open(ListPage("emulators")) })) } }
     fun play(a: AndroidApp) { app.emulators.launch(this, a)?.let { app.store.say(it) } }
+}
+
+fun netherHelp(folder: String) = "NetherSX2 only opens games from folders you gave it. Add this one to its game folders:\n$folder\nChoose exactly this folder, not the one above it."
+
+/** What a page says about the game in front. */
+@Composable fun Over(nav: Nav, e: Entry?) = DisposableEffect(e?.id) { nav.over = e; onDispose { nav.over = null } }
+
+/** The screenshot of the game in front, a moment after the selection rests there; and its song a little later. */
+@Composable private fun Behind(a: MainActivity, look: Look) {
+    val v by a.app.art.version.collectAsStateWithLifecycle()
+    val songs by a.app.songs.version.collectAsStateWithLifecycle()
+    val over = a.nav.over
+    // With its date: a new picture has the same name.
+    var shown by remember { mutableStateOf<Pair<File, Long>?>(null) }
+    LaunchedEffect(over?.id, v) { delay(150); shown = over?.let { a.app.art.art(it, Kind.SCREEN) }?.let { it to it.lastModified() } }
+    LaunchedEffect(over?.id, songs) { delay(500); a.app.music.visit(over?.let(a.app.songs::of)) }
+    Crossfade(shown, animationSpec = tween(350), label = "behind") { s -> if (s != null) Box(Modifier.fillMaxSize().testTag("behind")) { Picture(s.first, Modifier.fillMaxSize()); Scrim(look) } }
 }
 
 @Composable fun Root(a: MainActivity) {
@@ -196,6 +242,7 @@ class MainActivity : ComponentActivity() {
         CompositionLocalProvider(LocalLook provides look) {
             Box(Modifier.fillMaxSize()) {
                 Backdrop(look)
+                Behind(a, look)
                 val page = nav.pages.lastOrNull()
                 key(page?.key) {
                     val show = remember { Animatable(0f) }
@@ -221,6 +268,7 @@ class MainActivity : ComponentActivity() {
                 }
                 nav.ask?.let { q -> key(q) { AskOverlay(q) { if (nav.ask === q) nav.ask = null } } }
                 notice?.let { NoticeView(it) }
+                a.Dawn()
             }
         }
     }

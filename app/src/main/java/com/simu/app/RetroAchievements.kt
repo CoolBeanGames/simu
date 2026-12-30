@@ -16,7 +16,7 @@ import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
 data class RaAchievement(val id: Int, val title: String, val what: String, val points: Int, val badge: String, val earned: String?, val hardcore: Boolean, val game: String = "")
-data class RaGame(val id: Int, val title: String, val icon: String, val boxArt: String, val have: Int, val total: Int, val achievements: List<RaAchievement>)
+data class RaGame(val id: Int, val title: String, val icon: String, val boxArt: String, val have: Int, val total: Int, val achievements: List<RaAchievement>, val ingame: String = "", val titleScreen: String = "")
 data class RaProgress(val id: Int, val title: String, val console: String, val icon: String, val have: Int, val total: Int, val award: String)
 data class RaState(val user: String = "", val picture: String = "", val points: Int = 0, val softPoints: Int = 0, val games: List<RaProgress> = emptyList(), val recent: List<RaAchievement> = emptyList(), val busy: Boolean = false, val error: String? = null)
 
@@ -153,7 +153,7 @@ class RetroAchievements(private val ctx: Context, private val store: Store, priv
                 val hard = it.optString("DateEarnedHardcore").takeIf { d -> d.isNotEmpty() && d != "null" }
                 RaAchievement(it.getInt("ID"), it.getString("Title"), it.optString("Description"), it.optInt("Points"), it.optString("BadgeName"), hard ?: it.optString("DateEarned").takeIf { d -> d.isNotEmpty() && d != "null" }, hard != null)
             }.toList()
-            return RaGame(o.getInt("ID"), o.getString("Title"), o.optString("ImageIcon"), o.optString("ImageBoxArt"), list.count { it.earned != null }, list.size, list)
+            return RaGame(o.getInt("ID"), o.getString("Title"), o.optString("ImageIcon"), o.optString("ImageBoxArt"), list.count { it.earned != null }, list.size, list, o.optString("ImageIngame"), o.optString("ImageTitle"))
         }
     }
 }

@@ -1,14 +1,15 @@
 # Handoff
 
 ## Decisions by the owner
-- Links games to emulators, never emulates. RetroArch for everything, standalone PPSSPP for PSP.
+- Links games to emulators, never emulates. RetroArch for everything, standalone PPSSPP for PSP and NetherSX2 for PS2.
 - Four tabs: home, games, profile, settings. Xbox 360 NXE look. Landscape by default.
 - Sink account for who someone is; Simu's own data in its own Firebase project, `simu-sink`.
 - RetroAchievements count toward the level, but for far less XP than anything else (1 each).
 - Google Drive sync and being the home screen are optional.
 - The games folder gets the folders in `Scanner.STARTERS` at every scan, unless the system already has one under another name.
 - Quiet looping background music while Simu is open: an original theme (`tools/theme.py`), approved by the owner. Simu's menu sounds (`tools/sounds.py`) are original and approved too. The owner's own song and menu sounds are Microsoft's, so they are never published: they come in a personal build (below).
-- A start video (`res/raw/boot.mp4`, the owner's own, kept as it came) plays at every fresh start of Simu, not when it comes back.
+- A start video (`res/raw/boot.mp4`, the owner's own, kept as it came) plays at every fresh start of Simu, not when it comes back. The dashboard then fades in from black; the black end of the video stays.
+- The screenshot of the game in front is the background; the last played panel is its screenshot with the logo in the top left corner; the latest achievement fills its panel. Scraping one game ends with picking a screenshot. A game can have a song, a system a picture. All of it also for Android games.
 - Commit and release every change; the app updates itself from GitHub.
 
 ## Limits to respect
@@ -24,10 +25,10 @@ From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, S
 | `Store.kt`, `Stats.kt`, `Profile.kt` | App class, settings, library; history that merges between devices; XP and awards |
 | `Discs.kt`, `Chd.kt` | Playlists for games on several discs, conversion jobs; writing CHD files |
 | `Options.kt` | The menus behind Start, long press and right click |
-| `Emulators.kt`, `GameProvider.kt` | Starting games and apps; handing a file to PPSSPP |
-| `RetroAchievements.kt`, `Art.kt` | Achievements and matching games to them; cover sources |
+| `Emulators.kt`, `GameProvider.kt` | Starting games and apps (`Standalone` = an emulator besides RetroArch); handing a file to PPSSPP |
+| `RetroAchievements.kt`, `Art.kt` | Achievements and matching games to them; pictures and their sources |
 | `Account.kt`, `SinkAccount.kt`, `Firebase.kt` | Sign-in and sync over REST, from Game Tracker |
-| `Drive.kt`, `Ftp.kt`, `Updater.kt`, `Music.kt`, `Sounds.kt` | Save sync, FTP server, updates, background music, menu sounds |
+| `Drive.kt`, `Ftp.kt`, `Updater.kt`, `Music.kt`, `Sounds.kt` | Save sync, FTP server, updates, background music and the songs of games, menu sounds |
 | `Boot.kt` | The start video |
 | `Nxe.kt` | Panels, lists, questions, gamepad |
 | `MainActivity.kt`, `Dashboard.kt`, `Pages.kt` | Navigation, the tabs, everything opened from them |
@@ -41,6 +42,10 @@ From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, S
 - RetroArch answers `QUERY_INSTALLED_CORES` with its cores. Older versions don't, and then the first core in the list is assumed.
 - RetroArch's config can't be read on Android 11+, so save folders are its defaults unless the person picks others.
 - PPSSPP reads five columns by position from the provider; `FileProvider` returns two and fails.
+- NetherSX2 (`xyz.aethersx2.*`) takes only `bootPath` with a document address under the tree of the folder it was given, which has to be the ps2 folder itself. Same as ES-DE does it. Simu can't check whether it was given, so it explains that once (`nether.told`). It gets the first disc of a playlist. Its saves are in its own Android/data folder: no Drive sync.
+- `Entry` is a game file or an Android app; art and songs only need that. Pictures: `Kind`, one file each, named by the hash of the id and `Kind.key` (a cover only by the id). An empty file means asked and not found, or removed by the person. System pictures have ids that start with "panel:".
+- Pages say which game is in front with `Over(nav, entry)`; `Behind` in `MainActivity.kt` does the background and the song.
+- Google Play art is read from the public app page (`ArtStore.playPictures`), so it breaks when Google changes the page. Only games are looked up by themselves.
 - Play time is the time until Simu is opened again, at most 4 hours per sitting.
 - Google sign-in needs the app's fingerprint in `sink-accounts` and a `google-services-accounts.json` downloaded after that. Drive sync needs the Drive API switched on in the same project.
 - ScreenScraper only works with a developer ID, which the owner has to request there.

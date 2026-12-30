@@ -4,12 +4,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+/** Something with artwork and a song of its own: a game file or an Android app. */
+interface Entry {
+    val id: String
+    val title: String
+}
+
 /** One entry in a system's list. id ("snes/Super Metroid (USA).sfc") is the same on every device with the same folders, so history can follow the person. */
-data class Game(val system: String, val path: String, val rel: String) {
-    val id get() = "$system/$rel"
+data class Game(val system: String, val path: String, val rel: String) : Entry {
+    override val id get() = "$system/$rel"
     val file get() = File(path)
     val stem = rel.substringAfterLast('/').substringBeforeLast('.')
-    val title = titleOf(stem)
+    override val title = titleOf(stem)
 }
 
 /** "Legend of Zelda, The - A Link to the Past (USA) (Rev 1)" → "The Legend of Zelda - A Link to the Past". Disc numbers stay. */
@@ -35,7 +41,7 @@ object Scanner {
     }.distinctBy { it.id }.sortedBy { it.title.lowercase() }
 
     /** The folders every games folder gets. */
-    val STARTERS = listOf("nes", "snes", "psx", "psp", "gb", "gbc", "gba", "n64", "gcn", "dreamcast", "genesis", "saturn", "jaguar")
+    val STARTERS = listOf("nes", "snes", "psx", "ps2", "psp", "gb", "gbc", "gba", "n64", "gcn", "dreamcast", "genesis", "saturn", "jaguar")
 
     /** Makes the missing ones. A system that already has a folder under another name ("PS1") keeps just that one. */
     fun addFolders(root: File, assigned: Map<String, String> = emptyMap()) {

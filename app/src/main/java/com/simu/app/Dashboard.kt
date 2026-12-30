@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
@@ -32,7 +33,7 @@ import java.util.Base64
 val TABS = listOf("home", "games", "profile", "settings")
 
 /** One panel of a tab: what it shows, and the text at the top for when it is in front. */
-class Tile(val title: String, val detail: String, val color: Color, val icon: ImageVector? = null, val image: Any? = null, val mark: String = "", val fit: Boolean = false, val more: String = "", val x: (() -> Unit)? = null, val open: () -> Unit)
+class Tile(val title: String, val detail: String, val color: Color, val icon: ImageVector? = null, val image: Any? = null, val mark: String = "", val fit: Boolean = false, val more: String = "", val x: (() -> Unit)? = null, val logo: Any? = null, val over: Entry? = null, val open: () -> Unit)
 
 fun duration(seconds: Long) = when {
     seconds < 60 -> "Not played yet"
@@ -62,6 +63,7 @@ fun photo(s: String): Any? = when {
     val tiles = when (nav.tab) { 0 -> homeTiles(a); 1 -> gameTiles(a); 2 -> profileTiles(a); else -> settingTiles(a) }
     val sel = nav.spot("tab${nav.tab}")
     val at = tiles.getOrNull(sel.intValue)
+    Over(nav, at?.over)
     OnPad { p ->
         when (p) {
             Pad.UP -> nav.tab = maxOf(0, nav.tab - 1)
@@ -108,7 +110,7 @@ fun photo(s: String): Any? = when {
             Hints(Pad.A to "Select", Pad.START to "Options", Pad.Y to "Search", modifier = Modifier.weight(1f))
             val scan by app.store.library.collectAsStateWithLifecycle()
             val art by app.art.progress.collectAsStateWithLifecycle()
-            T(art?.takeIf { it.total > 0 }?.let { "Finding covers: ${it.done} of ${it.total}" } ?: if (scan.scanning) "Looking for games" else if (tiles.isEmpty()) "" else "${sel.intValue + 1} of ${tiles.size}", 13.sp, look.dim)
+            T(art?.takeIf { it.total > 0 }?.let { "Finding artwork: ${it.done} of ${it.total}" } ?: if (scan.scanning) "Looking for games" else if (tiles.isEmpty()) "" else "${sel.intValue + 1} of ${tiles.size}", 13.sp, look.dim)
         }
     }
 }
@@ -134,15 +136,22 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
     if (t.image != null) Picture(t.image, Modifier.matchParentSize().then(if (t.fit) Modifier.padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 44.dp) else Modifier.padding(2.dp)), t.fit)
     else if (t.icon != null) Icon(t.icon, null, Modifier.align(Alignment.Center).fillMaxSize(.42f).padding(bottom = 14.dp), Color.White.copy(alpha = .92f))
     else if (t.mark.isNotEmpty()) T(t.mark, 44.sp, Color.White, FontWeight.Black, modifier = Modifier.align(Alignment.Center).padding(bottom = 20.dp))
+    if (t.logo != null) {
+        Box(Modifier.matchParentSize().background(Brush.linearGradient(0f to Color.Black.copy(alpha = .5f), .45f to Color.Transparent)))
+        Picture(t.logo, Modifier.align(Alignment.TopStart).padding(12.dp).fillMaxWidth(.46f).fillMaxHeight(.3f), true, Alignment.TopStart)
+    }
     PanelLabel(t.title, t.detail)
 }
 
-@Composable private fun gameTile(a: MainActivity, g: Game, more: String = "", lead: String = ""): Tile {
+@Composable private fun gameTile(a: MainActivity, g: Game, more: String = "", last: Boolean = false): Tile {
     val v by a.app.art.version.collectAsStateWithLifecycle()
     val s by a.app.store.stats.collectAsStateWithLifecycle()
     val sys = Systems[g.system]!!
+    // The last game shows itself large: a screenshot with the logo on it, once there is one.
+    val screen = remember(g.id, v, last) { if (last) a.app.art.art(g, Kind.SCREEN) else null }
+    val logo = remember(g.id, v, last) { if (screen != null) a.app.art.art(g, Kind.LOGO) else null }
     val cover = remember(g.id, v) { a.app.art.cover(g) }
-    return Tile(g.title, listOf(lead + sys.name, duration(s.games[g.id]?.seconds ?: 0)).joinToString(" · "), Color(sys.color), null, cover, sys.short, true, more, { gameMenu(a, g) }) { a.play(g) }
+    return Tile(g.title, listOf((if (last) "Last played · " else "") + sys.name, duration(s.games[g.id]?.seconds ?: 0)).joinToString(" · "), Color(sys.color), null, screen ?: cover, sys.short, screen == null, more, { gameMenu(a, g) }, logo, g) { a.play(g) }
 }
 
 @Composable private fun homeTiles(a: MainActivity): List<Tile> {
@@ -160,11 +169,11 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
         else if (lib.error != null) add(Tile("Games folder not found", lib.error!!, Color(0xFFB4541A), Icons.Default.SdCardAlert) { app.store.rescan() })
         recent.firstOrNull()?.let { g ->
             val next = last?.achievements?.firstOrNull { it.earned == null }
-            add(gameTile(a, g, last?.let { "${it.have} of ${it.total} achievements" + if (next != null) " · Next: ${next.title}" else "" }.orEmpty(), "Last played · "))
+            add(gameTile(a, g, last?.let { "${it.have} of ${it.total} achievements" + if (next != null) " · Next: ${next.title}" else "" }.orEmpty(), true))
         }
         update.ready?.let { add(Tile("Update to Simu $it", "Downloaded and ready. Select to install", Color(0xFF1F72C4), Icons.Default.SystemUpdate) { app.updater.install() }) }
         recent.drop(1).forEach { add(gameTile(a, it)) }
-        ra.recent.firstOrNull()?.let { x -> add(Tile("Latest achievement", "${x.title} · ${x.game}", Color(0xFF8A6A14), image = RetroAchievements.badge(x), fit = true, more = x.what) { a.nav.open(ListPage("recent")) }) }
+        ra.recent.firstOrNull()?.let { x -> add(Tile("Latest achievement", "${x.title} · ${x.game}", Color(0xFF8A6A14), image = RetroAchievements.badge(x), more = x.what) { a.nav.open(ListPage("recent")) }) }
         if (recent.isEmpty() && lib.games.isNotEmpty()) add(Tile("Pick a game", "${plural(lib.games.size, "game")} ready to play", Color(0xFF5B9A10), Icons.Default.SportsEsports) { a.nav.tab = 1 })
         if (!app.ra.signedIn) add(Tile("Connect RetroAchievements", "See your achievements for every game here", Color(0xFF8A6A14), Icons.Default.EmojiEvents) { a.nav.open(ListPage("ra")) })
     }
@@ -178,13 +187,14 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
     val v by app.art.version.collectAsStateWithLifecycle()
     val favs = lib.games.filter { s.fav(it.id) }
     return buildList {
-        if (favs.isNotEmpty()) add(Tile("Favorites", plural(favs.size, "game"), Color(0xFFB8323A), Icons.Default.Favorite, x = { systemMenu(a, "Favorites", null, favs) }) { a.nav.open(SystemPage("favorites")) })
+        if (favs.isNotEmpty()) add(Tile("Favorites", plural(favs.size, "game"), Color(0xFFB8323A), Icons.Default.Favorite, remember(v) { app.art.panel("favorites") }, x = { systemMenu(a, "favorites", "Favorites", favs) }) { a.nav.open(SystemPage("favorites")) })
         for (sys in Systems.all) {
             val games = lib.bySystem[sys.id] ?: continue
             val cover = remember(lib, v, sys.id) { games.maxByOrNull { s.games[it.id]?.last ?: 0 }?.let(app.art::cover) ?: games.firstNotNullOfOrNull(app.art::cover) }
-            add(Tile(sys.name, plural(games.size, "game"), Color(sys.color), image = cover, mark = sys.short, fit = true, more = coreName(app.emulators.chosen(sys)), x = { systemMenu(a, sys.name, sys, games) }) { a.nav.open(SystemPage(sys.id)) })
+            val own = remember(v, sys.id) { app.art.panel(sys.id) }
+            add(Tile(sys.name, plural(games.size, "game"), Color(sys.color), image = own ?: cover, mark = sys.short, fit = own == null, more = coreName(app.emulators.chosen(sys)), x = { systemMenu(a, sys.id, sys.name, games) }) { a.nav.open(SystemPage(sys.id)) })
         }
-        add(Tile("Android", plural(apps.size, "app"), Color(0xFF2E8B57), Icons.Default.Android) { a.nav.open(SystemPage("android")) })
+        add(Tile("Android", plural(apps.size, "app"), Color(0xFF2E8B57), Icons.Default.Android, remember(v) { app.art.panel("android") }, x = { systemMenu(a, "android", "Android", apps.filter { it.isGame }) }) { a.nav.open(SystemPage("android")) })
         if (lib.games.isEmpty()) add(0, Tile(if (lib.scanning) "Looking for games" else "No games yet", "Choose the folder your games are in", Color(0xFFB4541A), Icons.Default.CreateNewFolder) { if (a.files.value) pickRoot(a) else a.askFiles() })
     }
 }
@@ -216,8 +226,8 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
     fun t(title: String, detail: String, color: Long, icon: ImageVector, page: String) = Tile(title, detail, Color(color), icon) { a.nav.open(ListPage(page)) }
     return listOf(
         t("Games", if (lib.scanning) "Looking for games" else plural(lib.games.size, "game"), 0xFF5B9A10, Icons.Default.FolderOpen, "games"),
-        t("Emulators", listOfNotNull(app.emulators.retroArch?.let { "RetroArch" }, app.emulators.ppsspp?.let { "PPSSPP" }).joinToString(" and ").ifEmpty { "None installed yet" }, 0xFF3B4A5A, Icons.Default.SportsEsports, "emulators"),
-        t("Artwork", "Where covers come from", 0xFF6B4E8E, Icons.Default.Image, "art"),
+        t("Emulators", listOfNotNull(app.emulators.retroArch?.let { "RetroArch" }, *Emulators.ALONE.filter { app.emulators.find(it) != null }.map { it.title }.toTypedArray()).joinToString(", ").ifEmpty { "None installed yet" }, 0xFF3B4A5A, Icons.Default.SportsEsports, "emulators"),
+        t("Artwork", "Covers, screenshots and logos", 0xFF6B4E8E, Icons.Default.Image, "art"),
         t("RetroAchievements", if (app.ra.signedIn) "Signed in as ${app.ra.state.value.user}" else "Not connected", 0xFF2B4B7E, Icons.Default.MilitaryTech, "ra"),
         t("Save sync", if (!app.drive.on) "Off" else if (drive.busy) "Syncing" else "Google Drive is on", 0xFF1F72C4, Icons.Default.CloudSync, "drive"),
         t("File transfer", ftp ?: "Send games from a PC over FTP", 0xFF16697A, Icons.Default.SwapHoriz, "ftp"),

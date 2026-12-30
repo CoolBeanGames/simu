@@ -320,7 +320,7 @@ class ToolsUiTest : UiTest() {
         assertTrue(File(root, "psx/Solo.chd").length() > 0); assertTrue(File(root, "psx/Solo.bin").exists()); assertTrue(psx.any { it.id == "psx/Solo.chd" }); assertTrue(psx.none { it.id == "psx/Solo.cue" })
         press(A); assertNull(a.nav.ask); assertTrue("kept by default", File(root, "psx/Solo.cue").exists())
         // The whole folder: the discs of a playlist too, and the playlist then names the new files.
-        ui.runOnUiThread { systemMenu(a, "PlayStation", Systems["psx"], psx) }; choose("Convert all to CHD"); waitText("3 discs"); press(A); waitText("Conversion finished"); waitText("gone.bin")
+        ui.runOnUiThread { systemMenu(a, "psx", "PlayStation", psx) }; choose("Convert all to CHD"); waitText("3 discs"); press(A); waitText("Conversion finished"); waitText("gone.bin")
         assertEquals("Duo (Disc 1).chd\nDuo (Disc 2).chd\n", File(root, "psx/Duo.m3u").readText())
         assertEquals(setOf("Bad", "Crash Bandicoot", "Duo", "Final Fantasy VII", "Solo"), psx.map { it.title }.toSet())
         choose("Delete the originals"); ui.waitUntil(10_000) { !File(root, "psx/Duo (Disc 2).bin").exists() && !File(root, "psx/Duo (Disc 1).cue").exists() }
@@ -341,20 +341,126 @@ class ToolsUiTest : UiTest() {
 
     @Test fun everyWayToOpenTheMenu() {
         load(); press(down)
-        for (k in listOf(start, KeyEvent.KEYCODE_BUTTON_THUMBR, X)) { press(k); see("Scrape missing covers"); press(B); assertNull(a.nav.ask) }
+        for (k in listOf(start, KeyEvent.KEYCODE_BUTTON_THUMBR, X)) { press(k); see("Scrape missing artwork"); press(B); assertNull(a.nav.ask) }
         press(right, right, right, right)      // its panel to the front
         ui.onNodeWithContentDescription("PlayStation").performTouchInput { longClick() }; assertTrue((a.nav.ask as Choose).title.startsWith("PlayStation ·")); see("Convert all to CHD"); shot("29-system-menu"); press(B)
         @OptIn(ExperimentalTestApi::class) ui.onNodeWithContentDescription("PlayStation").performMouseInput { rightClick() }; assertTrue((a.nav.ask as Choose).title.startsWith("PlayStation ·")); see("Convert all to CHD"); press(B)
         ui.runOnUiThread { a.nav.tab = 3 }; ui.waitForIdle(); press(start); shot("30-simu-menu"); see("Artwork for every game".uppercase())
-        choose("Scrape settings"); waitText("Sources, asked in this order".uppercase()); waitText("Scrape missing covers"); shot("31-scrape-settings")
+        choose("Scrape settings"); waitText("Sources, asked in this order".uppercase()); waitText("Scrape missing artwork"); shot("31-scrape-settings")
     }
 
     @Test fun scrapesOneGame() {
         val png = java.io.ByteArrayOutputStream().also { o -> Bitmap.createBitmap(30, 40, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 90, o) }.toByteArray()
         TestApp.web = { u -> if (u.endsWith("Named_Boxarts/")) ByteArrayInputStream("<a href=\"Crash%20Bandicoot%20%28USA%29.png\">".encodeToByteArray()) else if (u.endsWith(".png")) ByteArrayInputStream(png) else throw IOException("offline") }
         load(); ui.waitUntil(10_000) { a.app.art.progress.value == null }
-        val g = psx.first { it.title == "Crash Bandicoot" }; a.app.art.remove(g); assertNull(a.app.art.cover(g))
-        ui.runOnUiThread { gameMenu(a, g) }; choose("Scrape cover"); waitText("Cover found"); assertNotNull(a.app.art.cover(g)); ui.waitUntil(5000) { a.nav.ask == null }
+        val g = psx.first { it.title == "Crash Bandicoot" }; a.app.art.remove(g, Kind.BOX); assertNull(a.app.art.cover(g))
+        ui.runOnUiThread { gameMenu(a, g) }; choose("Scrape artwork"); waitText("Artwork found"); assertNotNull(a.app.art.cover(g)); ui.waitUntil(5000) { a.nav.ask == null }
+    }
+}
+
+/** Pictures, songs and NetherSX2. */
+class ArtUiTest : UiTest() {
+    private fun png(color: Long, w: Int, h: Int) = java.io.ByteArrayOutputStream().also { o -> Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { eraseColor(color.toInt()) }.compress(Bitmap.CompressFormat.PNG, 90, o) }.toByteArray()
+    private val pink = png(0xFFFF00FF, 320, 200); private val cyan = png(0xFF00FFFF, 200, 60); private val yellow = png(0xFFFFFF00, 128, 128)
+    private val asked = java.util.Collections.synchronizedList(ArrayList<String>())
+    private fun choose(text: String) { see(text); ui.onAllNodesWithText(text).onFirst().performClick(); ui.waitForIdle() }
+    /** The part of a screen, given in hundredths, that has a color like this. */
+    private fun part(name: String, x: IntRange, y: IntRange, like: (Int, Int, Int) -> Boolean): Int { val b = android.graphics.BitmapFactory.decodeFile("build/screens/$name.png"); val all = x.flatMap { i -> y.map { j -> b.getPixel(b.width * i / 100, b.height * j / 100) } }; return all.count { like(android.graphics.Color.red(it), android.graphics.Color.green(it), android.graphics.Color.blue(it)) } * 100 / all.size }
+    private fun libretro() { TestApp.web = { u -> asked += u; when {
+        u.endsWith("Named_Snaps/") && "Super%20Nintendo" in u -> ByteArrayInputStream("<a href=\"Super%20Metroid%20%28USA%29.png\"><a href=\"Super%20Metroid%20%28Europe%29.png\">".encodeToByteArray())
+        u.endsWith("Named_Logos/") && "Super%20Nintendo" in u -> ByteArrayInputStream("<a href=\"Super%20Metroid%20%28USA%29.png\">".encodeToByteArray())
+        u.startsWith("https://thumbnails") && u.endsWith("/") -> ByteArrayInputStream(ByteArray(0))
+        "Named_Logos" in u -> ByteArrayInputStream(cyan)
+        u.endsWith(".png") -> ByteArrayInputStream(pink)
+        "play.google.com" in u -> ByteArrayInputStream("""<meta property="og:image" content="https://play-lh.googleusercontent.com/icon=s0-br30"><img src="https://play-lh.googleusercontent.com/small=w48" alt="Icon image"><img src="https://play-lh.googleusercontent.com/one=w526-h296" srcset="https://play-lh.googleusercontent.com/one=w1052-h592 2x" class="x" alt="Screenshot 1 of 2"><img src="https://play-lh.googleusercontent.com/two=w526-h296" alt="Screenshot 2 of 2">""".encodeToByteArray())
+        "play-lh" in u && "icon" in u -> ByteArrayInputStream(yellow)
+        "play-lh" in u -> ByteArrayInputStream(pink)
+        else -> throw IOException("offline")
+    } } }
+    private fun settle() { ui.waitUntil(20_000) { a.app.art.progress.value == null }; ui.waitForIdle() }
+
+    @Test fun aScreenshotFillsTheBackgroundAndTheLastPlayedPanel() {
+        libretro(); load(); a.app.art.fetchMissing(); settle()
+        val g = store.library.value.games.first { it.title == "Super Metroid" }; val other = store.library.value.games.first { it.title == "EarthBound" }
+        assertNotNull(a.app.art.art(g, Kind.SCREEN)); assertNotNull(a.app.art.art(g, Kind.LOGO)); assertNull(a.app.art.cover(g)); assertNull(a.app.art.art(other, Kind.SCREEN))
+        val snes = store.library.value.bySystem["snes"]!!
+        ui.runOnUiThread { a.nav.open(SystemPage("snes")); a.nav.spot("system/snes").intValue = snes.indexOf(g) }; ui.waitForIdle(); Thread.sleep(500)
+        ui.waitUntil(5000) { ui.onAllNodesWithTag("behind").fetchSemanticsNodes().isNotEmpty() }; Thread.sleep(500); shot("50-background")
+        assertTrue(part("50-background", 1..2, 45..70) { r, _, b -> r > 200 && b > 200 } > 80); assertTrue("pink", part("50-background", 1..2, 45..70) { r, gr, _ -> r - gr > 80 } > 60)
+        ui.runOnUiThread { a.nav.spot("system/snes").intValue = snes.indexOf(other) }; ui.waitForIdle(); ui.waitUntil(5000) { ui.onAllNodesWithTag("behind").fetchSemanticsNodes().isEmpty() }
+        press(B); store.change { it.played("d", g.id, 5000, 9, true) }; waitText("Last played"); Thread.sleep(500); shot("51-last-played")
+        assertTrue("logo", part("51-last-played", 5..12, 42..45) { r, gr, b -> r < 60 && gr > 150 && b > 150 } > 90)
+    }
+
+    @Test fun oneGameIsScrapedAndThePersonPicksTheScreenshot() {
+        libretro(); load(); settle()
+        val g = store.library.value.games.first { it.title == "Super Metroid" }
+        ui.runOnUiThread { gameMenu(a, g) }; ui.waitForIdle(); shot("52-game-menu"); choose("Scrape artwork")
+        ui.waitUntil(20_000) { a.nav.pages.lastOrNull() is ArtPage }; assertEquals(Kind.SCREEN, (a.nav.pages.last() as ArtPage).kind)
+        waitText("1 of 2"); Thread.sleep(300); shot("53-pick-screenshot"); asked.clear()
+        press(right, A); waitText("Screenshot changed"); assertTrue("$asked", asked.any { it.endsWith("%28Europe%29.png") }); assertTrue(a.nav.pages.isEmpty())
+        ui.runOnUiThread { changeArt(a, g) }; ui.waitForIdle(); shot("54-artwork"); choose("Logo"); waitText("Choose a logo"); press(X); assertNull(a.app.art.art(g, Kind.LOGO))
+    }
+
+    @Test fun androidGamesHaveArtworkToo() {
+        libretro()
+        val game = AndroidApp("com.example.game", "x", "Example Game", true); val tool = AndroidApp("com.example.tool", "x", "A Tool", false)
+        @Suppress("UNCHECKED_CAST") val apps = a.app.emulators.apps as kotlinx.coroutines.flow.MutableStateFlow<List<AndroidApp>>
+        apps.value = listOf(tool, game); a.app.art.fetchMissing(); settle()
+        assertNotNull(a.app.art.art(game, Kind.SQUARE)); assertNotNull(a.app.art.art(game, Kind.SCREEN)); assertFalse("only games by themselves", a.app.art.lacks(tool).not())
+        assertEquals("one page, asked once", listOf("https://play.google.com/store/apps/details?id=com.example.game&hl=en"), asked.filter { "play.google.com" in it })
+        ui.runOnUiThread { a.nav.open(SystemPage("android")); a.nav.spot("system/android").intValue = 1 }; ui.waitForIdle(); Thread.sleep(800); shot("55-android")
+        assertTrue("its icon fills the panel", part("55-android", 8..25, 40..60) { r, gr, b -> r > 200 && gr > 200 && b < 90 } > 70)
+        press(KeyEvent.KEYCODE_BUTTON_START); see("Scrape artwork"); see("Choose a song"); shot("56-android-menu"); press(B)
+        ui.runOnUiThread { a.nav.pages.clear(); systemMenu(a, "android", "Android", listOf(game)) }; ui.waitForIdle(); see("Scrape missing artwork")
+    }
+
+    @Test fun aSystemCanHaveAPictureOfItsOwn() {
+        load(); assertTrue(a.app.art.setPanel("nes", pink)); assertFalse("no picture", a.app.art.setPanel("snes", "text".encodeToByteArray())); assertNull(a.app.art.panel("snes"))
+        assertTrue(a.app.art.setPanel("genesis", pink)); press(down); val at = Systems.all.filter { it.id in store.library.value.bySystem }.indexOfFirst { it.id == "genesis" }
+        ui.runOnUiThread { a.nav.spot("tab1").intValue = at }; ui.waitForIdle(); Thread.sleep(800); shot("57-system-picture")
+        assertTrue(part("57-system-picture", 5..20, 45..60) { r, _, b -> r > 200 && b > 200 } > 80)
+        press(KeyEvent.KEYCODE_BUTTON_START); see("Change the picture of this panel"); choose("Remove the picture of this panel"); assertNull(a.app.art.panel("genesis"))
+    }
+
+    @Test fun theLatestAchievementFillsItsPanel() {
+        TestApp.web = { u -> if ("/Badge/" in u) ByteArrayInputStream(pink) else throw IOException("offline") }
+        store.secrets["ra.user"] = "t"; store.secrets["ra.key"] = "k"
+        File(a.filesDir, "ra/me.json").writeText("""{"profile":{"User":"t"},"games":[],"recent":[{"AchievementID":1,"Title":"Morph","Description":"Get it","Points":5,"BadgeName":"1","Date":"2026-12-01","GameTitle":"Super Metroid"}]}""")
+        ui.runOnUiThread { a.app.ra = RetroAchievements(a.app, store, a.app.http); a.nav.tab = 1 }; ui.waitForIdle()
+        ui.runOnUiThread { a.nav.tab = 0; a.nav.spot("tab0").intValue = 1 }; waitText("Latest achievement"); Thread.sleep(500); shot("58-achievement")
+    }
+
+    @Test fun aGameBringsItsOwnSong() {
+        org.robolectric.shadows.ShadowMediaPlayer.setMediaInfoProvider { org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(60_000, 0) }
+        val made = ArrayList<android.media.MediaPlayer>(); org.robolectric.shadows.ShadowMediaPlayer.setCreateListener { p, _ -> made += p }
+        load(); val snes = store.library.value.bySystem["snes"]!!
+        val tune = File(root, "tune.mp3").apply { writeText("tune") }
+        ui.runOnUiThread { a.app.music.hide(); a.app.music = Music(a.app, store); a.app.music.show() }
+        val theme = made.last(); assertTrue(theme.isPlaying)
+        assertTrue(a.app.songs.choose(snes[1], android.net.Uri.fromFile(tune))); assertNotNull(a.app.songs.of(snes[1])); assertNull(a.app.songs.of(snes[0]))
+        ui.runOnUiThread { a.nav.open(SystemPage("snes")) }; ui.waitForIdle(); assertTrue("no song here", theme.isPlaying)
+        press(right); ui.waitUntil(5000) { !theme.isPlaying }; val song = made.last(); assertNotSame(theme, song); assertTrue(song.isPlaying); assertTrue(song.isLooping); assertEquals(.15f, shadowOf(song).leftVolume, 0f)
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED); assertFalse("silent behind a game", song.isPlaying); assertFalse(theme.isPlaying)
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED); assertTrue(song.isPlaying); assertFalse(theme.isPlaying)
+        press(right); ui.waitUntil(5000) { theme.isPlaying }; assertTrue(shadowOf(song).state == org.robolectric.shadows.ShadowMediaPlayer.State.END)
+        ui.runOnUiThread { store.settings["music"] = "0"; a.app.music.update() }; press(KeyEvent.KEYCODE_DPAD_LEFT); Thread.sleep(700); ui.waitForIdle(); assertFalse("music is off", theme.isPlaying || made.last().isPlaying)
+        a.app.songs.remove(snes[1]); assertNull(a.app.songs.of(snes[1]))
+    }
+
+    @Test fun netherSx2GetsAnAddressInsideItsFolder() {
+        val i = Emulators.netherIntent("xyz.aethersx2.android", "/storage/emulated/0/ROMs/ps2/Ico (USA).iso", "/storage/emulated/0/ROMs/ps2")!!
+        assertEquals("xyz.aethersx2.android.EmulationActivity", i.component!!.className); assertEquals(Intent.ACTION_MAIN, i.action)
+        assertEquals("content://com.android.externalstorage.documents/tree/primary%3AROMs%2Fps2/document/primary%3AROMs%2Fps2%2FIco%20(USA).iso", i.getStringExtra("bootPath"))
+        assertEquals("content://com.android.externalstorage.documents/tree/1A2B-3C4D%3Aps2/document/1A2B-3C4D%3Aps2%2Fsub%2FOkami.chd", Emulators.netherIntent("xyz.aethersx2.tturnip", "/storage/1A2B-3C4D/ps2/sub/Okami.chd", "/storage/1A2B-3C4D/ps2")!!.getStringExtra("bootPath"))
+        assertNull(Emulators.netherIntent("x", "/data/ps2/a.iso", "/data/ps2"))
+        File(root, "ps2").mkdirs(); File(root, "ps2/Ico (USA).iso").writeText("ico"); load()
+        val g = store.library.value.bySystem["ps2"]!!.single(); val sys = Systems["ps2"]!!
+        assertEquals("without RetroArch", "nethersx2-app", a.app.emulators.chosen(sys)); install("com.retroarch"); assertEquals("armsx2", a.app.emulators.chosen(sys))
+        install("xyz.aethersx2.android"); assertEquals("nethersx2-app", a.app.emulators.chosen(sys)); assertEquals("NetherSX2 (standalone)", coreName("nethersx2-app"))
+        ui.runOnUiThread { a.play(g) }; waitText("Once, before the first game"); shot("59-nethersx2"); assertNull(shadowOf(a).nextStartedActivity)
+        choose("Done, play Ico"); assertEquals("1", store.settings["nether.told"]); waitText("SD card"); press(A)
+        ui.runOnUiThread { a.nav.open(ListPage("emulators")) }; ui.waitForIdle(); shot("60-emulators")
     }
 }
 
@@ -374,6 +480,8 @@ class BootUiTest : UiTest() {
     private fun video(v: android.view.View = a.window.decorView): android.widget.VideoView? = v as? android.widget.VideoView ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { video(g.getChildAt(it)) } }
     private fun playing() = a.boot.value && ui.onAllNodesWithTag("boot").fetchSemanticsNodes().isNotEmpty() && video() != null
     private fun open() = !a.boot.value && ui.onAllNodesWithTag("boot").fetchSemanticsNodes().isEmpty() && ui.onAllNodesWithText("Choose your games folder").fetchSemanticsNodes().isNotEmpty()
+    /** How light the middle of the screen is, 0 to 255. */
+    private fun bright(): Int { shot("41-after-boot"); val b = android.graphics.BitmapFactory.decodeFile("build/screens/41-after-boot.png"); return (0 until 100).map { android.graphics.Color.green(b.getPixel(b.width * it / 100, b.height * 9 / 10)) }.average().toInt() }
     private fun music() = BootApp.song?.isPlaying == true
 
     @Test fun playsAtAFreshStartOnly() {
@@ -383,11 +491,20 @@ class BootUiTest : UiTest() {
         shot("40-boot")
         ui.runOnUiThread { shadowOf(v).onCompletionListener.onCompletion(null) }; ui.waitForIdle()
         assertTrue(open()); assertTrue(music())
+        assertTrue("faded in completely", bright() > 150)
         // Back from a game, and back after Android had thrown Simu out of memory.
         ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED); ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED); ui.waitForIdle()
         assertTrue(open())
         ui.activityRule.scenario.recreate(); ui.waitForIdle()
         assertTrue(ui.onAllNodesWithTag("boot").fetchSemanticsNodes().isEmpty()); ui.onAllNodesWithText("Choose your games folder").onFirst().assertExists()
+    }
+
+    @Test fun theDashboardComesUpFromBlack() {
+        ui.waitForIdle(); ui.mainClock.autoAdvance = false
+        ui.runOnUiThread { shadowOf(video()!!).onCompletionListener.onCompletion(null) }
+        val steps = (1..20).map { ui.mainClock.advanceTimeBy(80); bright() }.drop(1)      // the first is from before the switch
+        assertTrue("$steps", steps.first() < 20); assertTrue("$steps", steps.zipWithNext().all { (x, y) -> y >= x - 1 }); assertTrue("$steps", steps.any { it in 40..150 }); assertTrue("$steps", steps.last() > 150)
+        ui.mainClock.autoAdvance = true
     }
 
     @Test fun aButtonSkipsItAndDoesNothingElse() {

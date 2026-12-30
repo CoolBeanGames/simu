@@ -20,61 +20,84 @@ import kotlinx.coroutines.sync.withPermit
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.security.MessageDigest
 
-/** A picture that could be a game's cover. url is an address or a file path. */
+/** The pictures a game can have. key is part of the file name: never change it. */
+enum class Kind(val key: String, val title: String, val aspect: Float, val max: Int) {
+    BOX("", "cover", .8f, 900),
+    /** Behind the lists while the game is in front, and the "last played" panel. */
+    SCREEN("screen", "screenshot", 1.6f, 1600),
+    LOGO("logo", "logo", 1.6f, 900),
+    /** Android games, and small pictures in lists. */
+    SQUARE("square", "square picture", 1f, 600),
+}
+
+/** A picture to choose from. url is an address or a file path. */
 data class ArtChoice(val url: String, val source: String, val kind: String = "Box")
 
 /** needs: the keys the person has to enter before it works. */
 enum class ArtSource(val id: String, val title: String, val about: String, val needs: List<Pair<String, String>> = emptyList(), val site: String = "") {
     LOCAL("local", "Pictures on this device", "ES-DE and RetroArch thumbnails, or an images folder beside the games"),
-    LIBRETRO("libretro", "Libretro Thumbnails", "Box art, title screens and snapshots. No account needed"),
-    RA("ra", "RetroAchievements", "Box art for games with achievements. Uses your RetroAchievements sign-in"),
+    LIBRETRO("libretro", "Libretro Thumbnails", "Box art, screenshots and logos. No account needed"),
+    RA("ra", "RetroAchievements", "Box art, screenshots and icons for games with achievements. Uses your RetroAchievements sign-in"),
+    PLAY("play", "Google Play", "Icons and screenshots for Android games. No account needed"),
     SCREENSCRAPER("ss", "ScreenScraper", "Needs your account and a developer ID from ScreenScraper", listOf("ss.user" to "User name", "ss.password" to "Password", "ss.devid" to "Developer ID", "ss.devpassword" to "Developer password"), "https://www.screenscraper.fr"),
-    STEAMGRID("sgdb", "SteamGridDB", "Fan-made covers. Needs a free API key", listOf("sgdb.key" to "API key"), "https://www.steamgriddb.com/profile/preferences/api"),
+    STEAMGRID("sgdb", "SteamGridDB", "Fan-made covers, backgrounds, logos and square pictures. Needs a free API key", listOf("sgdb.key" to "API key"), "https://www.steamgriddb.com/profile/preferences/api"),
     TGDB("tgdb", "TheGamesDB", "Needs an API key", listOf("tgdb.key" to "API key"), "https://thegamesdb.net"),
     IGDB("igdb", "IGDB", "Needs a free Twitch developer app", listOf("igdb.id" to "Client ID", "igdb.secret" to "Client secret"), "https://dev.twitch.tv/console/apps"),
 }
 
 data class ArtProgress(val done: Int, val total: Int, val found: Int)
 
-class ArtStore(private val ctx: Context, private val store: Store, private val ra: RetroAchievements, private val http: Http) {
+class ArtStore(private val ctx: Context, private val store: Store, private val ra: RetroAchievements, private val http: Http, private val apps: () -> List<AndroidApp> = { emptyList() }) {
     private val dir = File(ctx.filesDir, "art").apply { mkdirs() }
-    /** Goes up whenever a cover changed, so screens look again. */
+    /** Goes up whenever a picture changed, so screens look again. */
     val version = MutableStateFlow(0)
     private val _progress = MutableStateFlow<ArtProgress?>(null)
     val progress: StateFlow<ArtProgress?> = _progress
     private var stop = false
 
-    private fun fileOf(id: String) = File(dir, MessageDigest.getInstance("SHA-1").digest(id.encodeToByteArray()).joinToString("") { "%02x".format(it) })
-    fun cover(g: Game): File? = fileOf(g.id).takeIf { it.length() > 0 }
+    private fun fileOf(id: String, k: Kind) = File(dir, sha1(if (k == Kind.BOX) id else "$id\n${k.key}"))
+    fun art(e: Entry, k: Kind): File? = fileOf(e.id, k).takeIf { it.length() > 0 }
+    fun cover(e: Entry) = art(e, Kind.BOX)
+    fun square(e: Entry) = art(e, Kind.SQUARE) ?: cover(e)
+    /** Every game, on file or as an app. */
+    fun everything(): List<Entry> = store.library.value.games + apps().filter { it.isGame }
+    fun lacks(e: Entry) = Kind.entries.any { art(e, it) == null }
+
+    /** The person's own picture for a panel of the games tab, such as a system. */
+    fun panel(id: String): File? = fileOf(PANEL + id, Kind.SCREEN).takeIf { it.length() > 0 }
+    fun setPanel(id: String, data: ByteArray) = save(PANEL + id, Kind.SCREEN, data)
+    fun removePanel(id: String) { fileOf(PANEL + id, Kind.SCREEN).delete(); version.update { it + 1 } }
 
     fun on(s: ArtSource) = store.settings.on("art.${s.id}", true) && ready(s)
     fun ready(s: ArtSource) = if (s == ArtSource.RA) ra.signedIn else s.needs.all { store.secrets[it.first].isNotEmpty() }
 
-    /** Looks once for every game without a cover; again = also those nothing was found for before. */
-    fun fetchMissing(again: Boolean = false) {
-        if (!again && !store.settings.on("art.auto", true)) return
-        scrape(store.library.value.games.filter { g -> fileOf(g.id).let { !it.exists() || (again && it.length() == 0L) } })
+    /** Looks once for every picture a game doesn't have yet. */
+    fun fetchMissing() {
+        if (!store.settings.on("art.auto", true)) return
+        everything().filter { e -> Kind.entries.any { !fileOf(e.id, it).exists() } }.let { if (it.isNotEmpty()) scrape(it, Only.NEW) }
     }
 
-    /** The same for a popup. */
-    val work = _progress.map { p -> p?.let { Work("Scraping covers", if (it.total == 0) "Getting ready" else "${it.done} of ${it.total} · ${it.found} found", it.done / maxOf(1f, it.total.toFloat())) } }.stateIn(store.scope, SharingStarted.Eagerly, null)
+    /** Which pictures to look for: those never asked for, all that are missing, or every one. */
+    enum class Only { NEW, MISSING, ALL }
 
-    /** Asks the sources for these games, whether they have a cover or not. False when a search is already running. */
-    fun scrape(games: List<Game>, then: (Int) -> Unit = {}): Boolean {
+    /** The same for a popup. */
+    val work = _progress.map { p -> p?.let { Work("Scraping artwork", if (it.total == 0) "Getting ready" else "${it.done} of ${it.total} · ${it.found} found", it.done / maxOf(1f, it.total.toFloat())) } }.stateIn(store.scope, SharingStarted.Eagerly, null)
+
+    /** Asks the sources for these games. then gets the number of games something was found for. False when a search is already running. */
+    fun scrape(list: List<Entry>, only: Only, then: (Int) -> Unit = {}): Boolean {
         synchronized(this) { if (_progress.value != null) return false; _progress.value = ArtProgress(0, 0, 0) }
         stop = false
         store.scope.launch {
             var found = 0
             try {
-                _progress.value = ArtProgress(0, games.size, 0)
+                _progress.value = ArtProgress(0, list.size, 0)
                 val four = Semaphore(4)
                 coroutineScope {
-                    games.map { g -> async { four.withPermit {
-                        if (stop) return@withPermit
-                        val got = fetch(g)
-                        _progress.update { it?.copy(done = it.done + 1, found = it.found + if (got) 1 else 0) }
+                    list.map { e -> async { four.withPermit {
+                        val asked = Asked()
+                        val got = Kind.entries.filter { k -> fileOf(e.id, k).let { when (only) { Only.NEW -> !it.exists(); Only.MISSING -> it.length() == 0L; Only.ALL -> true } } }.count { !stop && fetch(e, it, asked) }
+                        _progress.update { it?.copy(done = it.done + 1, found = it.found + if (got > 0) 1 else 0) }
                     } } }.awaitAll()
                 }
                 found = _progress.value?.found ?: 0
@@ -86,98 +109,150 @@ class ArtStore(private val ctx: Context, private val store: Store, private val r
         return true
     }
 
-    fun copy(from: Game, to: Game) { cover(from)?.let { it.copyTo(fileOf(to.id), overwrite = true); version.update { v -> v + 1 } } }
+    fun copy(from: Entry, to: Entry) { for (k in Kind.entries) art(from, k)?.copyTo(fileOf(to.id, k), overwrite = true); version.update { it + 1 } }
 
     fun cancel() { stop = true }
 
-    private fun fetch(g: Game): Boolean {
-        var asked = true
-        for (s in ArtSource.entries.filter(::on)) {
+    /** One source is asked once per game, not once per picture: some count every question. */
+    private inner class Asked {
+        private val texts = HashMap<String, Result<String>>()
+        fun text(url: String, headers: Map<String, String> = emptyMap(), method: String = "GET", body: String? = null) =
+            texts.getOrPut("$url\n$body") { runCatching { http.text(url, headers, method, body?.encodeToByteArray()) } }.getOrThrow()
+        private var game: Pair<Game, RaGame?>? = null
+        fun ra(g: Game): RaGame? = (game ?: (g to ra.find(g)?.let(ra::game)).also { game = it }).second
+    }
+
+    private fun fetch(e: Entry, k: Kind, asked: Asked): Boolean {
+        var all = true
+        // The icons of RetroAchievements are tiny: only when nobody has a better square.
+        for (s in ArtSource.entries.filter(::on).sortedBy { k == Kind.SQUARE && it == ArtSource.RA }) {
             try {
-                for (c in choices(g, s, first = true)) if (use(g, c)) return true
-            } catch (e: HttpError) {
-                if (e.status != 404) asked = false
-            } catch (e: Exception) {
-                Log.w("Art", "${s.id}: ${e.javaClass.simpleName}")
-                asked = false
+                for (c in choices(e, s, k, first = true, asked = asked)) if (use(e, k, c)) return true
+            } catch (x: HttpError) {
+                if (x.status != 404) all = false
+            } catch (x: Exception) {
+                Log.w("Art", "${s.id}: ${x.javaClass.simpleName}")
+                all = false
             }
         }
         // An empty file means every source was asked and none has it. After a failed connection it is tried again later.
-        if (asked && !fileOf(g.id).exists()) fileOf(g.id).createNewFile()
+        if (all && !fileOf(e.id, k).exists()) fileOf(e.id, k).createNewFile()
         return false
     }
 
-    /** Saves a picture as the game's cover. */
-    fun use(g: Game, c: ArtChoice): Boolean {
-        val data = if (c.url.startsWith("/")) File(c.url).readBytes() else http.bytes(c.url)
+    /** Saves a picture for a game. */
+    fun use(e: Entry, k: Kind, c: ArtChoice) = save(e.id, k, if (c.url.startsWith("/")) File(c.url).readBytes() else http.bytes(c.url))
+    fun use(e: Entry, k: Kind, data: ByteArray) = save(e.id, k, data)
+
+    /** False when it isn't a picture. */
+    private fun save(id: String, k: Kind, data: ByteArray): Boolean {
         val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(data, 0, data.size, size)
         if (size.outWidth <= 0) return false
         val big = maxOf(size.outWidth, size.outHeight)
-        val out = if (big <= MAX) data else {
-            val b = BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inSampleSize = Integer.highestOneBit(big / MAX).coerceAtLeast(1) }) ?: return false
-            val f = MAX.toFloat() / maxOf(b.width, b.height)
+        val out = if (big <= k.max) data else {
+            val b = BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inSampleSize = Integer.highestOneBit(big / k.max).coerceAtLeast(1) }) ?: return false
+            val f = k.max.toFloat() / maxOf(b.width, b.height)
             val small = if (f < 1) Bitmap.createScaledBitmap(b, (b.width * f).toInt().coerceAtLeast(1), (b.height * f).toInt().coerceAtLeast(1), true) else b
             @Suppress("DEPRECATION") val format = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
             java.io.ByteArrayOutputStream().also { small.compress(format, 88, it) }.toByteArray()
         }
-        val tmp = File(dir, "${fileOf(g.id).name}.${Thread.currentThread().id}.tmp")
+        val to = fileOf(id, k)
+        val tmp = File(dir, "${to.name}.${Thread.currentThread().id}.tmp")
         tmp.writeBytes(out)
-        tmp.replace(fileOf(g.id))
+        tmp.replace(to)
         version.update { it + 1 }
         return true
     }
 
-    fun remove(g: Game) { fileOf(g.id).writeBytes(ByteArray(0)); version.update { it + 1 } }
+    fun remove(e: Entry, k: Kind) { fileOf(e.id, k).writeBytes(ByteArray(0)); version.update { it + 1 } }
 
     /** Everything every source has for a game, for choosing by hand. title: search for something else than the file's name. */
-    suspend fun all(g: Game, title: String = nameOf(g)): List<ArtChoice> = coroutineScope {
-        ArtSource.entries.filter(::on).map { s -> async { runCatching { choices(g, s, first = false, title) }.onFailure { Log.w("Art", "${s.id}: ${it.javaClass.simpleName}") }.getOrDefault(emptyList()) } }.awaitAll().flatten()
+    suspend fun all(e: Entry, k: Kind, title: String = nameOf(e)): List<ArtChoice> = coroutineScope {
+        ArtSource.entries.filter(::on).map { s -> async { runCatching { choices(e, s, k, first = false, title) }.onFailure { Log.w("Art", "${s.id}: ${it.javaClass.simpleName}") }.getOrDefault(emptyList()) } }.awaitAll().flatten().distinctBy { it.url }
     }
 
-    fun nameOf(g: Game) = (if (Systems[g.system]!!.isArcade) arcadeTitle(ctx, g.stem) else null)?.let(::titleOf) ?: g.title.replace(Regex("\\s*\\((?:disc|disk|side)[^)]*\\)", RegexOption.IGNORE_CASE), "")
+    fun nameOf(e: Entry) = ((e as? Game)?.takeIf { Systems[it.system]!!.isArcade }?.let { arcadeTitle(ctx, it.stem) })?.let(::titleOf) ?: e.title.replace(Regex("\\s*\\((?:disc|disk|side)[^)]*\\)", RegexOption.IGNORE_CASE), "")
 
-    private fun choices(g: Game, s: ArtSource, first: Boolean, title: String = nameOf(g)): List<ArtChoice> {
-        val sys = Systems[g.system]!!
-        fun key(k: String) = store.secrets[k]
+    /** first: only what is good enough to take without asking. An Android app has no system, and only the sources that go by title or package know it. */
+    private fun choices(e: Entry, s: ArtSource, k: Kind, first: Boolean, title: String = nameOf(e), asked: Asked = Asked()): List<ArtChoice> {
+        val g = e as? Game
+        val sys = g?.let { Systems[it.system]!! }
+        fun key(name: String) = store.secrets[name]
+        fun same(name: String) = matchKey(name) == matchKey(title)
         return when (s) {
-            ArtSource.LOCAL -> local(g, sys)
+            ArtSource.LOCAL -> if (g != null) local(g, sys!!, k) else emptyList()
             ArtSource.LIBRETRO -> {
-                val file = if (sys.isArcade) arcadeTitle(ctx, g.stem) ?: g.stem else g.stem
-                val same = title == nameOf(g)
-                sys.thumbs.flatMap { repo ->
-                    (if (first) listOf("Named_Boxarts" to "Box") else listOf("Named_Boxarts" to "Box", "Named_Titles" to "Title screen", "Named_Snaps" to "Snapshot")).flatMap { (folder, kind) ->
-                        bestNames(index(repo, folder), if (same) file else title, if (first) 1 else 6).map { ArtChoice("$THUMBS/${enc(repo)}/$folder/${enc(it)}.png", s.title, kind) }
-                    }
+                if (g == null) return emptyList()
+                val file = if (sys!!.isArcade) arcadeTitle(ctx, g.stem) ?: g.stem else g.stem
+                val box = "Named_Boxarts" to "Box"; val snap = "Named_Snaps" to "Screenshot"; val start = "Named_Titles" to "Title screen"
+                val folders = when (k) {
+                    Kind.BOX -> if (first) listOf(box) else listOf(box, start, snap)
+                    Kind.SCREEN -> if (first) listOf(snap) else listOf(snap, start)
+                    Kind.LOGO -> listOf("Named_Logos" to "Logo")
+                    Kind.SQUARE -> emptyList()
                 }
+                sys.thumbs.flatMap { repo -> folders.flatMap { (folder, kind) ->
+                    bestNames(index(repo, folder), if (title == nameOf(g)) file else title, if (first) 1 else 6).map { ArtChoice("$THUMBS/${enc(repo)}/$folder/${enc(it)}.png", s.title, kind) }
+                } }
             }
-            ArtSource.RA -> ra.find(g)?.let(ra::game)?.boxArt?.takeIf { it.isNotEmpty() && !it.endsWith("/000002.png") }?.let { listOf(ArtChoice(RetroAchievements.MEDIA + it, s.title)) }.orEmpty()
+            ArtSource.RA -> {
+                val r = g?.let(asked::ra) ?: return emptyList()
+                when (k) { Kind.BOX -> listOf(r.boxArt to "Box"); Kind.SCREEN -> listOf(r.ingame to "Screenshot", r.titleScreen to "Title screen"); Kind.SQUARE -> listOf(r.icon to "Icon"); Kind.LOGO -> emptyList() }
+                    .filter { (x, _) -> x.isNotEmpty() && !x.endsWith("/000001.png") && !x.endsWith("/000002.png") }.map { (x, kind) -> ArtChoice(RetroAchievements.MEDIA + x, s.title, kind) }
+            }
+            ArtSource.PLAY -> {
+                val pkg = (e as? AndroidApp)?.pkg ?: return emptyList()
+                if (k == Kind.BOX || k == Kind.LOGO) return emptyList()
+                playPictures(asked.text("https://play.google.com/store/apps/details?id=${enc(pkg)}&hl=en"), k).map { ArtChoice(it, s.title, if (k == Kind.SQUARE) "Icon" else "Screenshot") }
+            }
             ArtSource.SCREENSCRAPER -> {
-                if (sys.ss == 0) return emptyList()
-                val r = JSONObject(http.text("https://api.screenscraper.fr/api2/jeuInfos.php?devid=${enc(key("ss.devid"))}&devpassword=${enc(key("ss.devpassword"))}&softname=Simu&output=json&ssid=${enc(key("ss.user"))}&sspassword=${enc(key("ss.password"))}&systemeid=${sys.ss}&romtype=rom&romnom=${enc(g.file.name)}&romtaille=${g.file.length()}"))
+                if (g == null || sys!!.ss == 0) return emptyList()
+                val kinds = when (k) {
+                    Kind.BOX -> if (first) listOf("box-2D" to "Box") else listOf("box-2D" to "Box", "box-3D" to "3D box", "sstitle" to "Title screen", "ss" to "Screenshot")
+                    Kind.SCREEN -> if (first) listOf("ss" to "Screenshot", "fanart" to "Fan art") else listOf("ss" to "Screenshot", "fanart" to "Fan art", "sstitle" to "Title screen")
+                    Kind.LOGO -> listOf("wheel-hd" to "Logo", "wheel" to "Logo")
+                    Kind.SQUARE -> return emptyList()
+                }
+                val r = JSONObject(asked.text("https://api.screenscraper.fr/api2/jeuInfos.php?devid=${enc(key("ss.devid"))}&devpassword=${enc(key("ss.devpassword"))}&softname=Simu&output=json&ssid=${enc(key("ss.user"))}&sspassword=${enc(key("ss.password"))}&systemeid=${sys.ss}&romtype=rom&romnom=${enc(g.file.name)}&romtaille=${g.file.length()}"))
                 val m = r.getJSONObject("response").getJSONObject("jeu").getJSONArray("medias").objects()
-                val kinds = if (first) listOf("box-2D" to "Box") else listOf("box-2D" to "Box", "box-3D" to "3D box", "sstitle" to "Title screen", "ss" to "Snapshot")
-                kinds.flatMap { (t, k) -> m.filter { it.optString("type") == t }.sortedBy { listOf("us", "wor", "eu", "jp").indexOf(it.optString("region")).let { n -> if (n < 0) 9 else n } }.map { ArtChoice(it.getString("url"), s.title, k) } }
+                kinds.flatMap { (t, kind) -> m.filter { it.optString("type") == t }.sortedBy { listOf("us", "wor", "eu", "jp").indexOf(it.optString("region")).let { n -> if (n < 0) 9 else n } }.map { ArtChoice(it.getString("url"), s.title, kind) } }
             }
             ArtSource.STEAMGRID -> {
                 val auth = mapOf("Authorization" to "Bearer ${key("sgdb.key")}")
                 val api = "https://www.steamgriddb.com/api/v2"
-                val hits = JSONObject(http.text("$api/search/autocomplete/${enc(title)}", auth)).getJSONArray("data").objects()
-                val hit = hits.firstOrNull { matchKey(it.getString("name")) == matchKey(title) } ?: if (first) return emptyList() else hits.firstOrNull() ?: return emptyList()
-                JSONObject(http.text("$api/grids/game/${hit.getInt("id")}?dimensions=600x900,342x482,660x930", auth)).getJSONArray("data").objects().take(12).map { ArtChoice(it.getString("url"), s.title, "Fan art") }
+                val hits = JSONObject(asked.text("$api/search/autocomplete/${enc(title)}", auth)).getJSONArray("data").objects()
+                val hit = hits.firstOrNull { same(it.getString("name")) } ?: if (first) return emptyList() else hits.firstOrNull() ?: return emptyList()
+                val (path, kind) = when (k) { Kind.BOX -> "grids" to "Fan art"; Kind.SCREEN -> "heroes" to "Background"; Kind.LOGO -> "logos" to "Logo"; Kind.SQUARE -> "grids" to "Square" }
+                val shape = when (k) { Kind.BOX -> "?dimensions=600x900,342x482,660x930"; Kind.SQUARE -> "?dimensions=512x512,1024x1024"; else -> "" }
+                JSONObject(asked.text("$api/$path/game/${hit.getInt("id")}$shape", auth)).getJSONArray("data").objects().take(12).map { ArtChoice(it.getString("url"), s.title, kind) }
             }
             ArtSource.TGDB -> {
-                val r = JSONObject(http.text("https://api.thegamesdb.net/v1.1/Games/ByGameName?apikey=${enc(key("tgdb.key"))}&name=${enc(title)}&include=boxart" + if (sys.tgdb > 0) "&filter%5Bplatform%5D=${sys.tgdb}" else ""))
-                val games = r.getJSONObject("data").getJSONArray("games").objects().filter { !first || matchKey(it.getString("game_title")) == matchKey(title) }
-                val box = r.optJSONObject("include")?.optJSONObject("boxart") ?: return emptyList()
-                val base = box.getJSONObject("base_url").getString("original")
-                games.flatMap { x -> box.getJSONObject("data").optJSONArray(x.getInt("id").toString())?.objects().orEmpty().filter { it.optString("side") == "front" }.map { ArtChoice(base + it.getString("filename"), s.title) } }.take(8)
+                val platform = sys?.tgdb ?: 4916      // Android
+                val r = JSONObject(asked.text("https://api.thegamesdb.net/v1.1/Games/ByGameName?apikey=${enc(key("tgdb.key"))}&name=${enc(title)}&include=boxart" + if (platform > 0) "&filter%5Bplatform%5D=$platform" else ""))
+                val games = r.getJSONObject("data").getJSONArray("games").objects().filter { !first || same(it.getString("game_title")) }.take(8)
+                if (k == Kind.BOX) {
+                    val box = r.optJSONObject("include")?.optJSONObject("boxart") ?: return emptyList()
+                    val base = box.getJSONObject("base_url").getString("original")
+                    return games.flatMap { x -> box.getJSONObject("data").optJSONArray(x.getInt("id").toString())?.objects().orEmpty().filter { it.optString("side") == "front" }.map { ArtChoice(base + it.getString("filename"), s.title) } }.take(8)
+                }
+                if (k == Kind.SQUARE || games.isEmpty()) return emptyList()
+                val d = JSONObject(asked.text("https://api.thegamesdb.net/v1/Games/Images?apikey=${enc(key("tgdb.key"))}&games_id=${games.joinToString("%2C") { it.getInt("id").toString() }}&filter%5Btype%5D=screenshot%2Cfanart%2Cclearlogo")).getJSONObject("data")
+                val base = d.getJSONObject("base_url").getString("original")
+                val pictures = d.optJSONObject("images") ?: return emptyList()
+                val kinds = if (k == Kind.LOGO) listOf("clearlogo" to "Logo") else listOf("screenshot" to "Screenshot", "fanart" to "Fan art")
+                kinds.flatMap { (t, kind) -> games.flatMap { pictures.optJSONArray(it.getInt("id").toString())?.objects().orEmpty() }.filter { it.optString("type") == t }.take(8).map { ArtChoice(base + it.getString("filename"), s.title, kind) } }
             }
             ArtSource.IGDB -> {
+                if (k == Kind.LOGO || k == Kind.SQUARE) return emptyList()
                 val q = title.replace("\\", "").replace("\"", "")
-                val where = if (sys.igdb > 0) "where platforms = (${sys.igdb});" else ""
-                val r = JSONArray(http.text("https://api.igdb.com/v4/games", mapOf("Client-ID" to key("igdb.id"), "Authorization" to "Bearer ${twitch()}"), "POST", "search \"$q\"; fields name,cover.image_id; $where limit 8;".encodeToByteArray()))
-                r.objects().filter { it.has("cover") && (!first || matchKey(it.getString("name")) == matchKey(title)) }.map { ArtChoice("https://images.igdb.com/igdb/image/upload/t_cover_big_2x/${it.getJSONObject("cover").getString("image_id")}.jpg", s.title) }
+                val platform = sys?.igdb ?: 34      // Android
+                val where = if (platform > 0) "where platforms = ($platform);" else ""
+                val r = JSONArray(asked.text("https://api.igdb.com/v4/games", mapOf("Client-ID" to key("igdb.id"), "Authorization" to "Bearer ${twitch()}"), "POST", "search \"$q\"; fields name,cover.image_id,screenshots.image_id,artworks.image_id; $where limit 8;"))
+                val games = r.objects().filter { !first || same(it.getString("name")) }
+                fun link(o: JSONObject, size: String) = "https://images.igdb.com/igdb/image/upload/t_$size/${o.getString("image_id")}.jpg"
+                if (k == Kind.BOX) games.mapNotNull { it.optJSONObject("cover") }.map { ArtChoice(link(it, "cover_big_2x"), s.title) }
+                else listOf("screenshots" to "Screenshot", "artworks" to "Artwork").flatMap { (f, kind) -> games.flatMap { it.optJSONArray(f)?.objects().orEmpty() }.take(10).map { ArtChoice(link(it, "1080p"), s.title, kind) } }
             }
         }
     }
@@ -191,13 +266,22 @@ class ArtStore(private val ctx: Context, private val store: Store, private val r
         return twitchToken.first
     }
 
-    private fun local(g: Game, sys: GameSystem): List<ArtChoice> {
+    private fun local(g: Game, sys: GameSystem, k: Kind): List<ArtChoice> {
         val here = File(g.path.removeSuffix("/" + g.rel))
         val shared = File("/storage/emulated/0")
-        val folders = listOf("images", "covers", "boxart", "media/covers", "media/images", "media/box2dfront", "artwork").map { File(here, it) } +
-            listOf(File(shared, "ES-DE/downloaded_media/${here.name}/covers")) + sys.thumbs.map { File(shared, "RetroArch/thumbnails/$it/Named_Boxarts") } + g.file.parentFile!!
-        return folders.flatMap { d -> listOf(g.stem, thumbName(g.stem), "${g.stem}-image", "${g.stem}-boxart").distinct().flatMap { n -> listOf("png", "jpg", "jpeg", "webp").map { File(d, "$n.$it") } } }
-            .filter { it.isFile }.distinct().map { ArtChoice(it.path, ArtSource.LOCAL.title) }
+        // Folders beside the games, folders of ES-DE and RetroArch, and endings of names. Only a cover may lie beside the game under just its name.
+        val (own, esde, arch, ends) = when (k) {
+            Kind.BOX -> listOf(listOf("images", "covers", "boxart", "media/covers", "media/images", "media/box2dfront", "artwork"), listOf("covers"), listOf("Named_Boxarts"), listOf("-image", "-boxart"))
+            Kind.SCREEN -> listOf(listOf("screenshots", "snaps", "fanart", "media/screenshots", "media/fanart"), listOf("screenshots", "fanart", "titlescreens"), listOf("Named_Snaps", "Named_Titles"), listOf("-screenshot", "-snap", "-fanart"))
+            Kind.LOGO -> listOf(listOf("logos", "marquees", "wheels", "media/marquees", "media/wheel"), listOf("marquees"), listOf("Named_Logos"), listOf("-logo", "-marquee", "-wheel"))
+            Kind.SQUARE -> listOf(listOf("squares", "icons"), emptyList(), emptyList(), listOf("-square", "-icon"))
+        }
+        fun files(d: File, names: List<String>) = names.flatMap { n -> listOf("png", "jpg", "jpeg", "webp").map { File(d, "$n.$it") } }
+        val plain = listOf(g.stem, thumbName(g.stem)).distinct()
+        val named = ends.map { g.stem + it }
+        val folders = own.map { File(here, it) } + esde.map { File(shared, "ES-DE/downloaded_media/${here.name}/$it") } + sys.thumbs.flatMap { t -> arch.map { File(shared, "RetroArch/thumbnails/$t/$it") } }
+        return (folders.flatMap { files(it, plain + named) } + files(g.file.parentFile!!, (if (k == Kind.BOX) plain else emptyList()) + named) + (if (k == Kind.BOX) emptyList() else files(File(here, "images"), named)))
+            .filter { it.isFile }.distinct().map { ArtChoice(it.path, ArtSource.LOCAL.title, k.title.replaceFirstChar { c -> c.uppercase() }) }
     }
 
     private val indexes = HashMap<String, List<String>>()
@@ -215,7 +299,12 @@ class ArtStore(private val ctx: Context, private val store: Store, private val r
     }
 
     companion object {
-        private const val MAX = 900
+        private const val PANEL = "panel:"
+
+        /** Addresses in a Google Play page: the app's icon, or its screenshots in order. The part after "=" is the size. */
+        fun playPictures(html: String, k: Kind): List<String> = if (k == Kind.SQUARE) Regex("<meta property=\"og:image\" content=\"(https://play-lh\\.googleusercontent\\.com/[^\"=]+)").findAll(html).map { it.groupValues[1] + "=s512" }.take(1).toList()
+        else Regex("<img[^>]*?src=\"(https://play-lh\\.googleusercontent\\.com/[^\"=]+)[^>]*alt=\"Screenshot").findAll(html).map { it.groupValues[1] + "=w1600-h1600" }.distinct().take(12).toList()
+
         const val THUMBS = "https://thumbnails.libretro.com"
         fun parseIndex(html: String) = Regex("href=\"([^\"]+)\\.png\"").findAll(html).map { android.net.Uri.decode(it.groupValues[1]) }.toList()
 

@@ -36,7 +36,7 @@ import java.util.Date
     }
     is GamePage -> GameView(a, p)
     is RaPage -> RaView(a, p)
-    is CoverPage -> CoverView(a, p)
+    is ArtPage -> ArtView(a, p)
     is FolderPage -> FolderView(a, p)
     is ListPage -> ListView(a, p)
 }
@@ -63,6 +63,7 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
     val v by app.art.version.collectAsStateWithLifecycle()
     val s by app.store.stats.collectAsStateWithLifecycle()
     val at = games.getOrNull(sel.intValue)
+    Over(a.nav, at)
     OnPad { b ->
         when (b) {
             Pad.LEFT -> sel.intValue = maxOf(0, sel.intValue - 1)
@@ -104,6 +105,8 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
     val apps by a.app.emulators.apps.collectAsStateWithLifecycle()
     val sel = a.nav.spot(p.key)
     val at = apps.getOrNull(sel.intValue)
+    val v by a.app.art.version.collectAsStateWithLifecycle()
+    Over(a.nav, at)
     val icons = remember { HashMap<String, Drawable?>() }
     OnPad { b ->
         when (b) {
@@ -124,8 +127,10 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
         Deck(apps.size, sel, 1f, Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), { a.play(apps[it]) }, { apps.getOrNull(it)?.label.orEmpty() }, { apps.getOrNull(it)?.let { x -> appMenu(a, x) } }) { i ->
             apps.getOrNull(i)?.let { x ->
                 val icon by produceState(icons[x.pkg], x.pkg) { if (value == null) value = withContext(Dispatchers.IO) { a.app.emulators.icon(x.pkg) }.also { icons[x.pkg] = it } }
+                val art = remember(x.id, v) { a.app.art.square(x) }
                 Glass(if (x.isGame) Color(0xFF5B9A10) else Color(0xFF4A6572)) {
-                    Picture(icon, Modifier.align(Alignment.Center).fillMaxSize(.52f).padding(bottom = 12.dp), true)
+                    if (art != null) Picture(art, Modifier.matchParentSize().padding(2.dp))
+                    else Picture(icon, Modifier.align(Alignment.Center).fillMaxSize(.52f).padding(bottom = 12.dp), true)
                     PanelLabel(x.label)
                 }
             }
@@ -143,12 +148,15 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
     val settings by app.store.settings.all.collectAsStateWithLifecycle()
     val ra = raGame(app, g)
     val play = s.games[g.id]
+    Over(a.nav, g)
+    val songs by app.songs.version.collectAsStateWithLifecycle()
     val items = listOfNotNull(
         Item("Play", play?.takeIf { it.last > 0 }?.let { "Last played ${day(it.last)}" }.orEmpty()) { a.play(g) },
         Item(if (s.fav(g.id)) "Remove from favorites" else "Add to favorites") { app.store.change { it.toggleFav(g.id, System.currentTimeMillis()) } },
         ra?.let { Item("Achievements", it.title, "${it.have} of ${it.total}") { a.nav.open(RaPage(it.id)) } },
         Item("Play with", if (settings["core:${g.id}"] == null) "Same as the other ${sys.name} games" else "Only for this game", coreName(app.emulators.chosen(g))) { a.nav.open(ListPage("core:${g.id}")) },
-        Item("Change cover") { a.nav.open(CoverPage(g, app.art.nameOf(g))) },
+        Item("Artwork", "Cover, screenshot, logo and square picture") { changeArt(a, g) },
+        remember(g.id, songs) { app.songs.of(g) != null }.let { has -> Item("Song", "Plays while this game is in front", if (has) "✓" else "None") { a.pickSong(g) } },
         Item("File", g.path),
     )
     Column(Modifier.fillMaxSize()) {
@@ -179,33 +187,34 @@ fun day(t: Long): String = DateFormat.getDateInstance(DateFormat.MEDIUM).format(
     })
 }
 
-@Composable private fun CoverView(a: MainActivity, p: CoverPage) {
+@Composable private fun ArtView(a: MainActivity, p: ArtPage) {
     val app = a.app
     val sel = a.nav.spot(p.key)
-    val scope = app.store.scope
-    val found by produceState<List<ArtChoice>?>(null, p) { value = withContext(Dispatchers.IO) { app.art.all(p.game, p.title) } }
+    val k = p.kind
+    val found by produceState<List<ArtChoice>?>(null, p) { value = withContext(Dispatchers.IO) { app.art.all(p.game, k, p.title) } }
     val list = found.orEmpty()
-    fun use(n: Int) { list.getOrNull(n)?.let { c -> scope.launch { val ok = runCatching { app.art.use(p.game, c) }.getOrDefault(false); app.store.say(if (ok) "Cover changed" else "That picture couldn't be loaded.") }; a.nav.back() } }
-    fun other() { a.nav.ask = Type("Search for a cover", start = p.title) { t -> if (t.isNotBlank()) { a.nav.back(); a.nav.open(CoverPage(p.game, t.trim())) } } }
+    fun use(n: Int) { list.getOrNull(n)?.let { c -> app.store.scope.launch { val ok = runCatching { app.art.use(p.game, k, c) }.getOrDefault(false); app.store.say(if (ok) "${k.title.replaceFirstChar { it.uppercase() }} changed" else "That picture couldn't be loaded.") }; a.nav.back() } }
+    fun other() { a.nav.ask = Type("Search for a ${k.title}", start = p.title) { t -> if (t.isNotBlank()) { a.nav.back(); a.nav.open(p.copy(title = t.trim())) } } }
     OnPad { b ->
         when (b) {
             Pad.LEFT -> sel.intValue = maxOf(0, sel.intValue - 1)
             Pad.RIGHT -> sel.intValue = (sel.intValue + 1).coerceIn(0, maxOf(0, list.lastIndex))
             Pad.A -> use(sel.intValue)
-            Pad.X -> { app.art.remove(p.game); a.nav.back() }
+            Pad.X -> { app.art.remove(p.game, k); a.nav.back() }
             Pad.Y -> other()
+            Pad.START -> { a.nav.back(); a.pickPicture { app.art.use(p.game, k, it) } }
             Pad.B -> a.nav.back()
             else -> Unit
         }
         true
     }
     Column(Modifier.fillMaxSize()) {
-        Title("Choose a cover", p.title)
-        T(list.getOrNull(sel.intValue)?.let { "${it.source} · ${it.kind}" } ?: if (found == null) "Asking every source" else "Nothing found. Try another title, or turn on more sources in Settings › Artwork.", 14.sp, LocalLook.current.dim, lines = 2)
+        Title("Choose a ${k.title}", p.title)
+        T(list.getOrNull(sel.intValue)?.let { "${it.source} · ${it.kind} · ${sel.intValue + 1} of ${list.size}" } ?: if (found == null) "Asking every source" else "Nothing found. Try another title, turn on more sources in Settings › Artwork, or use a picture from this device.", 14.sp, LocalLook.current.dim, lines = 2)
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            Deck(list.size, sel, .8f, Modifier.fillMaxSize().padding(top = 8.dp), ::use, { list.getOrNull(it)?.source.orEmpty() }) { i -> list.getOrNull(i)?.let { c -> Glass(Color(0xFF15191A)) { Picture(if (c.url.startsWith("/")) File(c.url) else c.url, Modifier.matchParentSize().padding(3.dp), true) } } }
+            Deck(list.size, sel, k.aspect, Modifier.fillMaxSize().padding(top = 8.dp), ::use, { list.getOrNull(it)?.source.orEmpty() }) { i -> list.getOrNull(i)?.let { c -> Glass(Color(0xFF15191A)) { Picture(if (c.url.startsWith("/")) File(c.url) else c.url, Modifier.matchParentSize().padding(if (k == Kind.LOGO) 20.dp else 3.dp), true) } } }
         }
-        Hints(Pad.A to "Use", Pad.B to "Back", Pad.X to "No cover", Pad.Y to "Other title")
+        Hints(Pad.A to "Use", Pad.B to if (remember(p) { app.art.art(p.game, k) } != null) "Keep current" else "Back", Pad.X to "None", Pad.Y to "Other title", Pad.START to "From this device")
     }
 }
 
@@ -236,8 +245,9 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
     val name = if (isSystem) sys.name else app.store.library.value.byId[id]?.title ?: sys.name
     return "Play $name with" to listOf(Item(if (isSystem) "Automatic" else "Same as the other games", if (isSystem) "The best one you have installed" else coreName(app.emulators.chosen(sys)), if (now.isEmpty()) "✓" else "") { pick("") }) +
         app.emulators.options(sys).map { c ->
-            val there = if (c == Emulators.PPSSPP_APP) app.emulators.ppsspp != null else have?.contains(c)
-            Item(coreName(c), when (there) { true -> "Installed"; false -> if (c == Emulators.PPSSPP_APP) "Not installed" else "Not in RetroArch yet: download it there first"; null -> "RetroArch core" }, if (now == c) "✓" else "") { pick(c) }
+            val own = Emulators.ALONE.firstOrNull { it.id == c }
+            val there = if (own != null) app.emulators.find(own) != null else have?.contains(c)
+            Item(coreName(c), when (there) { true -> "Installed"; false -> if (own != null) "Not installed" else "Not in RetroArch yet: download it there first"; null -> "RetroArch core" }, if (now == c) "✓" else "") { pick(c) }
         }
 }
 
@@ -264,7 +274,7 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
             Listing(a, p, "Games", plural(lib.games.size, "game"), buildList {
                 add(Item("Games folder", settings["root"] ?: "Not chosen yet") { if (a.files.value) pickRoot(a) else a.askFiles() })
                 add(Item("Rescan", if (lib.scanning) "Looking for games" else lib.error ?: "Do this after adding or removing games. It also happens when you open Simu") { store.rescan { app.art.fetchMissing() } })
-                add(Item("Options for every game", "Playlists and covers. Convert to CHD from the options of a system or game") { simuMenu(a) })
+                add(Item("Options for every game", "Playlists and artwork. Convert to CHD from the options of a system or game") { simuMenu(a) })
                 val work by app.converter.state.collectAsStateWithLifecycle()
                 work?.let { add(Item("Converting to CHD", it.detail, "${(it.part * 100).toInt()}%") { showConverting(a) }) }
                 if (folders.isNotEmpty()) add(head("Folders"))
@@ -283,8 +293,11 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
             val r = app.emulators.retroArch
             val cores by app.emulators.cores.collectAsStateWithLifecycle()
             add(Item("RetroArch", when { r == null -> "Not installed. Select to open retroarch.com"; cores == null -> r; else -> "$r · ${plural(cores!!.size, "usable core")}" }, if (r != null) "Installed" else "") { if (r == null) a.browse("https://www.retroarch.com/?page=platforms") else app.emulators.openInfo(a, r) })
-            val s = app.emulators.ppsspp
-            add(Item("PPSSPP", if (s == null) "For PSP games. Select to open ppsspp.org" else s, if (s != null) "Installed" else "") { if (s == null) a.browse("https://www.ppsspp.org/download/") else app.emulators.openInfo(a, s) })
+            for (x in Emulators.ALONE) {
+                val s = app.emulators.find(x)
+                add(Item(x.title, s ?: x.about, if (s != null) "Installed" else "") { if (s == null) a.browse(x.site) else app.emulators.openInfo(a, s) })
+            }
+            if (app.emulators.find(Emulators.NETHERSX2) != null) add(Item("Games folder for NetherSX2", netherHelp(lib.bySystem["ps2"]?.firstOrNull()?.let(Emulators::folder) ?: "${settings["root"] ?: "Your games folder"}/ps2")) { app.emulators.open(a, app.emulators.find(Emulators.NETHERSX2)!!) })
             add(head("Play with"))
             Systems.all.filter { it.id in lib.bySystem }.forEach { x -> add(Item(x.name, value = coreName(app.emulators.chosen(x))) { a.nav.open(ListPage("core:${x.id}")) }) }
         })
@@ -292,11 +305,11 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
         p.id == "art" -> {
             val busy by app.art.progress.collectAsStateWithLifecycle()
             Listing(a, p, "Artwork", busy?.let { "${it.done} of ${it.total}, ${it.found} found" }.orEmpty(), buildList {
-                add(flip("Find covers by itself", "For new games, whenever Simu looks for games", "art.auto", true))
-                if (busy != null) add(Item("Scraping covers", "Select to see the progress or stop") { showScraping(a) })
+                add(flip("Find artwork by itself", "For new games, whenever Simu looks for games", "art.auto", true))
+                if (busy != null) add(Item("Scraping artwork", "Select to see the progress or stop") { showScraping(a) })
                 else {
-                    add(Item("Scrape missing covers", "For every game. Also asks again for games nothing was found for") { scrape(a, lib.games.filter { app.art.cover(it) == null }) })
-                    add(Item("Scrape all covers again", "Replaces the covers of every game") { confirm("Scrape ${plural(lib.games.size, "game")} again?", "New covers replace the old ones, also those you chose yourself. Where nothing is found, the old cover stays.", "Scrape") { scrape(a, lib.games) } })
+                    add(Item("Scrape missing artwork", "Covers, screenshots, logos and square pictures for every game, also Android games. Asks again where nothing was found") { scrape(a, app.art.everything().filter(app.art::lacks), ArtStore.Only.MISSING) })
+                    add(Item("Scrape all artwork again", "Replaces the pictures of every game") { again(a, app.art.everything()) })
                 }
                 add(head("Sources, asked in this order"))
                 ArtSource.entries.forEach { s ->
@@ -396,7 +409,7 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
         p.id == "about" -> {
             val u by app.updater.state.collectAsStateWithLifecycle()
             Listing(a, p, "About and updates", "", listOfNotNull(
-                Item("Simu ${BuildConfig.VERSION_NAME}", "Starts your games in RetroArch and PPSSPP. It isn't an emulator and comes without games"),
+                Item("Simu ${BuildConfig.VERSION_NAME}", "Starts your games in RetroArch, PPSSPP and NetherSX2. It isn't an emulator and comes without games"),
                 u.ready?.let { Item("Install Simu $it", "Downloaded and checked") { app.updater.install() } },
                 flip("Update by itself", "New versions from GitHub are downloaded and go in when you leave Simu. Android asks you to confirm the first one", "update.auto", true),
                 Item("Check for updates", if (u.busy) "Checking" else u.message ?: "Simu also looks by itself") { app.updater.check(asked = true) },
@@ -416,7 +429,7 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
             val list = remember(stats, lib) { stats.games.entries.filter { it.value.seconds > 0 }.sortedByDescending { it.value.seconds }.take(100) }
             Listing(a, p, "Most played", duration(profile.seconds), if (list.isEmpty()) listOf(Item("Nothing yet", "Play something, and it shows up here.")) else list.map { (id, x) ->
                 val g = lib.byId[id]
-                Item(g?.title ?: titleOf(id.substringAfterLast('/').substringBeforeLast('.')), Systems[id.substringBefore('/')]?.name ?: "Android", duration(x.seconds).removeSuffix(" played"), g?.let(app.art::cover), onClick = g?.let { { a.nav.open(GamePage(it)) } })
+                Item(g?.title ?: titleOf(id.substringAfterLast('/').substringBeforeLast('.')), Systems[id.substringBefore('/')]?.name ?: "Android", duration(x.seconds).removeSuffix(" played"), g?.let(app.art::square), onClick = g?.let { { a.nav.open(GamePage(it)) } })
             })
         }
         p.id == "ragames" -> Listing(a, p, "RetroAchievements", "${number(ra.points)} points", if (ra.games.isEmpty()) listOf(Item(ra.error ?: "No achievements yet")) else ra.games.map { g -> Item(g.title, g.console, "${g.have} of ${g.total}", RetroAchievements.MEDIA + g.icon) { a.nav.open(RaPage(g.id)) } })

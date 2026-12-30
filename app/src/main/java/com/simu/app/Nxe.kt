@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -163,6 +164,20 @@ private val Font = FontFamily.SansSerif
     ribbon(.58f, .20f, .22f, .34f)
     ribbon(.70f, .10f, .30f, .26f)
     ribbon(.40f, .05f, .16f, .20f)
+}
+
+/** Lies over a screenshot, so the words on top of it stay readable. */
+@Composable fun Scrim(look: Look) = Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to look.top.copy(alpha = .9f), .3f to look.top.copy(alpha = .74f), .55f to look.top.copy(alpha = .22f), .85f to look.bottom.copy(alpha = .4f), 1f to look.bottom.copy(alpha = .88f))))
+
+/** From black to whatever is below. */
+@Composable fun FromBlack(done: () -> Unit) {
+    val dark = remember { Animatable(1f) }
+    LaunchedEffect(Unit) {
+        repeat(2) { withFrameNanos {} }      // the first pictures of a new screen take their time: they stay in the dark
+        dark.animateTo(0f, tween(1000))
+        done()
+    }
+    Canvas(Modifier.fillMaxSize()) { drawRect(Color.Black, alpha = dark.value) }
 }
 
 // ---- Panels ----
@@ -336,8 +351,8 @@ fun toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) =
     }
 }
 
-@Composable fun Picture(model: Any?, modifier: Modifier = Modifier, fit: Boolean = false) =
-    coil.compose.AsyncImage(model, null, modifier, contentScale = if (fit) androidx.compose.ui.layout.ContentScale.Fit else androidx.compose.ui.layout.ContentScale.Crop)
+@Composable fun Picture(model: Any?, modifier: Modifier = Modifier, fit: Boolean = false, align: Alignment = Alignment.Center) =
+    coil.compose.AsyncImage(model, null, modifier, alignment = align, contentScale = if (fit) androidx.compose.ui.layout.ContentScale.Fit else androidx.compose.ui.layout.ContentScale.Crop)
 
 @Composable fun Bar(part: Float, modifier: Modifier = Modifier) {
     val look = LocalLook.current

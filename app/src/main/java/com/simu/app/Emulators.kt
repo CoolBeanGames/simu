@@ -10,13 +10,18 @@ import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-data class AndroidApp(val pkg: String, val activity: String, val label: String, val isGame: Boolean) {
-    val id get() = "android/$pkg"
+data class AndroidApp(val pkg: String, val activity: String, val label: String, val isGame: Boolean) : Entry {
+    override val title get() = label
+    override val id get() = "android/$pkg"
 }
+
+/** An emulator of its own, beside RetroArch. id is saved in people's settings: never change it. */
+class Standalone(val id: String, val title: String, val system: String, val site: String, val about: String, val pkgs: List<String>)
 
 /** What launching came to: null worked, otherwise what to tell the person. */
 class Emulators(private val ctx: Context, private val store: Store) {
@@ -29,7 +34,8 @@ class Emulators(private val ctx: Context, private val store: Store) {
 
     private fun installed(pkg: String) = runCatching { pm.getApplicationInfo(pkg, 0).enabled }.getOrDefault(false)
     val retroArch: String? get() = store.settings["retroarch"].takeIf { it.isNotEmpty() && installed(it) } ?: RETROARCH.firstOrNull(::installed)
-    val ppsspp: String? get() = PPSSPP.firstOrNull(::installed)
+    /** The installed package, or null. */
+    fun find(s: Standalone): String? = s.pkgs.firstOrNull(::installed)
 
     init {
         ContextCompat.registerReceiver(ctx, object : BroadcastReceiver() {
@@ -52,19 +58,24 @@ class Emulators(private val ctx: Context, private val store: Store) {
 
     fun icon(pkg: String): Drawable? = runCatching { pm.getApplicationIcon(pkg) }.getOrNull()
 
-    /** "ppsspp-app" or a core name: chosen for the game, else for the system, else the best one installed. */
+    /** The id of a standalone emulator or a core name: chosen for the game, else for the system, else the best one installed. */
     fun chosen(g: Game): String = store.settings["core:${g.id}"].ifEmpty { chosen(Systems[g.system]!!) }
     fun chosen(s: GameSystem): String = store.settings["core:${s.id}"].ifEmpty {
-        if (s.id == "psp" && (ppsspp != null || retroArch == null)) PPSSPP_APP
-        else s.cores.firstOrNull { it in _cores.value.orEmpty() } ?: s.cores.first()
+        ALONE.firstOrNull { it.system == s.id && (find(it) != null || retroArch == null) }?.id ?: s.cores.firstOrNull { it in _cores.value.orEmpty() } ?: s.cores.first()
     }
-    fun options(s: GameSystem) = (if (s.id == "psp") listOf(PPSSPP_APP) else emptyList()) + s.cores
+    fun options(s: GameSystem) = ALONE.filter { it.system == s.id }.map { it.id } + s.cores
 
     fun intent(g: Game): Result<Intent> = runCatching {
         if (!g.file.exists()) error("This file isn't there any more. Rescan your games in Settings.")
         val with = chosen(g)
-        if (with == PPSSPP_APP) {
-            val pkg = ppsspp ?: error("PPSSPP isn't installed. Get it from ppsspp.org or Google Play.")
+        if (with == NETHERSX2.id) {
+            val pkg = find(NETHERSX2) ?: error("NetherSX2 isn't installed. Emulator settings show where to get it.")
+            // It knows no playlists or cue sheets: the first disc, or the track itself.
+            var f = g.file
+            while (f.extension.lowercase() in setOf("m3u", "cue")) f = Scanner.parts(f).firstOrNull { it.isFile } ?: error("The disc this file names is missing.")
+            netherIntent(pkg, f.path, folder(g)) ?: error("NetherSX2 can only open games on this device's storage or its SD card.")
+        } else if (with == PPSSPP.id) {
+            val pkg = find(PPSSPP) ?: error("PPSSPP isn't installed. Get it from ppsspp.org or Google Play.")
             val uri = GameProvider.uri(ctx, g)
             Intent(Intent.ACTION_VIEW).setClassName(pkg, "org.ppsspp.ppsspp.PpssppActivity").setDataAndType(uri, "application/octet-stream").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } else {
@@ -105,15 +116,33 @@ class Emulators(private val ctx: Context, private val store: Store) {
         return true
     }
 
+    fun open(from: Context, pkg: String) { runCatching { from.startActivity(pm.getLaunchIntentForPackage(pkg)!!) } }
+
     fun openInfo(from: Context, pkg: String) {
         runCatching { from.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
     companion object {
-        const val PPSSPP_APP = "ppsspp-app"
+        val PPSSPP = Standalone("ppsspp-app", "PPSSPP", "psp", "https://www.ppsspp.org/download/", "For PSP games. Select to open ppsspp.org", listOf("org.ppsspp.ppssppgold", "org.ppsspp.ppsspp"))
+        val NETHERSX2 = Standalone("nethersx2-app", "NetherSX2", "ps2", "https://github.com/Trixarian/NetherSX2-patch", "For PlayStation 2 games. Select to open its page on GitHub", listOf("xyz.aethersx2.android", "xyz.aethersx2.tturnip", "xyz.aethersx2.cturnip"))
+        val ALONE = listOf(PPSSPP, NETHERSX2)
+
+        /** The system's folder a game is in. */
+        fun folder(g: Game) = g.path.removeSuffix("/" + g.rel)
+
+        /**
+         * NetherSX2 takes no paths, only the address Android's file picker would give it, and that only works inside a folder it was given itself.
+         * The folder is part of the address, so it has to be exactly this one: not the folder above. Null outside of Android's storages.
+         */
+        fun netherIntent(pkg: String, path: String, folder: String): Intent? {
+            fun doc(p: String) = Regex("^/storage/(emulated/0|[^/]+)(?:/(.*))?$").find(p)?.let { m -> "${if (m.groupValues[1] == "emulated/0") "primary" else m.groupValues[1]}:${m.groupValues[2]}" }
+            val tree = DocumentsContract.buildTreeDocumentUri("com.android.externalstorage.documents", doc(folder) ?: return null)
+            val uri = DocumentsContract.buildDocumentUriUsingTree(tree, doc(path) ?: return null)
+            return Intent(Intent.ACTION_MAIN).setClassName(pkg, "xyz.aethersx2.android.EmulationActivity").putExtra("bootPath", uri.toString())
+        }
+
         val RETROARCH = listOf("com.retroarch.aarch64", "com.retroarch", "com.retroarch.ra32")
-        val PPSSPP = listOf("org.ppsspp.ppssppgold", "org.ppsspp.ppsspp")
     }
 }
 
-fun coreName(id: String) = if (id == Emulators.PPSSPP_APP) "PPSSPP (standalone)" else id.replace('_', ' ')
+fun coreName(id: String) = Emulators.ALONE.firstOrNull { it.id == id }?.let { "${it.title} (standalone)" } ?: id.replace('_', ' ')

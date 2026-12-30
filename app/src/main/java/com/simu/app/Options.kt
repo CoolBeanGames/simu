@@ -8,6 +8,22 @@ import kotlinx.coroutines.launch
 
 private fun MainActivity.ui(op: () -> Unit) = runOnUiThread(op)
 
+/** Artwork and song: the same for a game file and an Android app. */
+private fun artwork(a: MainActivity, e: Entry) = listOfNotNull(
+    head("Artwork and music"),
+    Item("Scrape artwork", "Cover, logo and square picture, then you pick a screenshot") { scrape(a, listOf(e), ArtStore.Only.ALL) },
+    Item("Choose artwork", "Pick a picture yourself, also from this device") { changeArt(a, e) },
+    Item(if (a.app.songs.of(e) == null) "Choose a song" else "Change song", "Plays while this game is in front") { a.pickSong(e) },
+    if (a.app.songs.of(e) != null) Item("Remove song") { a.app.songs.remove(e) } else null,
+    Item("Scrape settings") { a.nav.open(ListPage("art")) },
+).toTypedArray()
+
+fun changeArt(a: MainActivity, e: Entry) {
+    a.nav.ask = Choose("Artwork of ${e.title}", "", Icons.Default.Image, Kind.entries.map { k ->
+        Item(k.title.replaceFirstChar { it.uppercase() }, when (k) { Kind.BOX -> "In lists"; Kind.SCREEN -> "The background, and the last played panel"; Kind.LOGO -> "On the last played panel"; Kind.SQUARE -> "For Android games and small pictures" }, if (a.app.art.art(e, k) != null) "✓" else "None") { a.nav.open(ArtPage(e, k, a.app.art.nameOf(e))) }
+    })
+}
+
 fun gameMenu(a: MainActivity, g: Game) {
     val app = a.app
     val lib = app.store.library.value
@@ -20,26 +36,27 @@ fun gameMenu(a: MainActivity, g: Game) {
         discs?.let { d -> if (d.size > 1) Item("Generate playlist", "Puts ${d.size} discs behind one entry and hides them") { makePlaylists(a, listOf(d)) } else Item("Generate playlist", "No other disc of this game was found") },
         if (g.file.extension.equals("m3u", true)) Item("Remove playlist", "Shows the discs one by one again") { removePlaylist(a, g) } else null,
         if (app.converter.sources(listOf(g)).isNotEmpty()) Item("Convert to CHD", "The same game in a smaller file") { convert(a, listOf(g), g.title) } else null,
-        head("Artwork"),
-        Item("Scrape cover", "Asks every source that is on") { scrape(a, listOf(g)) },
-        Item("Choose a cover") { a.nav.open(CoverPage(g, app.art.nameOf(g))) },
-        Item("Scrape settings") { a.nav.open(ListPage("art")) },
+        *artwork(a, g),
         head("Simu"),
         Item("Search") { search(a.nav) },
     ))
 }
 
-/** For one folder: a system, or the favorites (system null). */
-fun systemMenu(a: MainActivity, title: String, system: GameSystem?, games: List<Game>) {
+/** For one panel of the games tab: a system, "favorites" or "android". */
+fun systemMenu(a: MainActivity, id: String, title: String, all: List<Entry>) {
     val app = a.app
+    val system = Systems[id]
+    val games = all.filterIsInstance<Game>()
     val sets = playlists(games)
-    a.nav.ask = Choose("$title · ${plural(games.size, "game")}", "", Icons.Default.Folder, items = listOfNotNull(
+    a.nav.ask = Choose("$title · ${plural(all.size, "game")}", "", Icons.Default.Folder, items = listOfNotNull(
         system?.let { Item("Play with", value = coreName(app.emulators.chosen(it))) { a.nav.open(ListPage("core:${it.id}")) } },
         if (sets.isNotEmpty()) Item("Generate playlists", "${plural(sets.size, "game")} on several discs") { makePlaylists(a, sets) } else null,
         if (system != null && "chd" in system.exts) Item("Convert all to CHD", "Every .cue, .iso and .bin in this folder") { convert(a, games, title) } else null,
         head("Artwork"),
-        Item("Scrape missing covers") { scrape(a, games.filter { app.art.cover(it) == null }) },
-        Item("Scrape all covers again") { again(a, games) },
+        Item(if (app.art.panel(id) == null) "Choose a picture for this panel" else "Change the picture of this panel", "From this device") { a.pickPicture { app.art.setPanel(id, it) } },
+        if (app.art.panel(id) != null) Item("Remove the picture of this panel") { app.art.removePanel(id) } else null,
+        Item("Scrape missing artwork") { scrape(a, all.filter(app.art::lacks), ArtStore.Only.MISSING) },
+        Item("Scrape all artwork again") { again(a, all) },
         Item("Scrape settings") { a.nav.open(ListPage("art")) },
         head("Simu"),
         Item("Search") { search(a.nav) },
@@ -55,28 +72,39 @@ fun simuMenu(a: MainActivity) {
         Item("Look for new games") { app.store.rescan { app.art.fetchMissing() } },
         playlists(games).let { s -> if (s.isNotEmpty()) Item("Generate playlists", "${plural(s.size, "game")} on several discs") { makePlaylists(a, s) } else null },
         head("Artwork for every game"),
-        Item("Scrape missing covers") { scrape(a, games.filter { app.art.cover(it) == null }) },
-        Item("Scrape all covers again") { again(a, games) },
+        Item("Scrape missing artwork") { scrape(a, app.art.everything().filter(app.art::lacks), ArtStore.Only.MISSING) },
+        Item("Scrape all artwork again") { again(a, app.art.everything()) },
         Item("Scrape settings") { a.nav.open(ListPage("art")) },
     ))
 }
 
 fun appMenu(a: MainActivity, x: AndroidApp) {
-    a.nav.ask = Choose(x.label, "", Icons.Default.Android, items = listOf(Item("Open") { a.play(x) }, Item("App info") { a.app.emulators.openInfo(a, x.pkg) }, Item("Search your games") { search(a.nav) }))
+    a.nav.ask = Choose(x.label, "", Icons.Default.Android, items = listOf(Item("Open") { a.play(x) }, Item("App info") { a.app.emulators.openInfo(a, x.pkg) }, *artwork(a, x), head("Simu"), Item("Search your games") { search(a.nav) }))
 }
 
-// ---- Covers ----
+// ---- Artwork ----
 
-fun scrape(a: MainActivity, games: List<Game>) {
+fun scrape(a: MainActivity, list: List<Entry>, only: ArtStore.Only) {
     val app = a.app
-    if (games.isEmpty()) { app.store.say("Every game here has a cover."); return }
-    if (!app.art.scrape(games) { found -> app.store.say(if (games.size == 1) (if (found == 1) "Cover found" else "No source has a cover for this game.") else "Found $found of ${plural(games.size, "cover")}") }) app.store.say("Simu is already looking for covers.")
+    if (list.isEmpty()) { app.store.say("Nothing is missing here."); return }
+    val page = a.nav.pages.lastOrNull()
+    val one = list.singleOrNull()
+    val began = app.art.scrape(list, only) { found ->
+        if (one == null) app.store.say("Found artwork for $found of ${plural(list.size, "game")}")
+        else if (found == 0) app.store.say("No source has artwork for this game.")
+        else a.ui {
+            // Which screenshot is a matter of taste. Not when the person has moved on.
+            if (app.art.art(one, Kind.SCREEN) != null && a.nav.pages.lastOrNull() == page) a.nav.open(ArtPage(one, Kind.SCREEN, app.art.nameOf(one)))
+            else app.store.say("Artwork found")
+        }
+    }
+    if (!began) app.store.say("Simu is already looking for artwork.")
     showScraping(a)
 }
-fun showScraping(a: MainActivity) { a.nav.ask = Progress("Scraping covers", Icons.Default.Image, a.app.art.work) { a.app.art.cancel() } }
+fun showScraping(a: MainActivity) { a.nav.ask = Progress("Scraping artwork", Icons.Default.Image, a.app.art.work) { a.app.art.cancel() } }
 
-private fun again(a: MainActivity, games: List<Game>) {
-    a.nav.ask = Choose("Scrape ${plural(games.size, "game")} again?", "New covers replace the old ones, also those you chose yourself. Where nothing is found, the old cover stays.", Icons.Default.Image, listOf(Item("Scrape") { scrape(a, games) }, Item("Cancel") {}))
+fun again(a: MainActivity, list: List<Entry>) {
+    a.nav.ask = Choose("Scrape ${plural(list.size, "game")} again?", "New pictures replace the old ones, also those you chose yourself. Where nothing is found, the old picture stays.", Icons.Default.Image, listOf(Item("Scrape") { scrape(a, list, ArtStore.Only.ALL) }, Item("Cancel") {}))
 }
 
 // ---- Playlists ----

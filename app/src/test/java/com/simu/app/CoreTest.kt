@@ -59,7 +59,7 @@ class CoreTest {
         file("PS1/Crash.chd"); file("snes/a.sfc", "keep"); file("my roms/b.gb")
         fun names() = tmp.root.list()!!.toSet()
         Scanner.addFolders(tmp.root, mapOf("my roms" to "gb"))
-        assertEquals(setOf("PS1", "snes", "my roms", "nes", "psp", "gbc", "gba", "n64", "gcn", "dreamcast", "genesis", "saturn", "jaguar"), names())
+        assertEquals(setOf("PS1", "snes", "my roms", "nes", "ps2", "psp", "gbc", "gba", "n64", "gcn", "dreamcast", "genesis", "saturn", "jaguar"), names())
         assertEquals("keep", File(tmp.root, "snes/a.sfc").readText())
         file("gcn/Metroid Prime.rvz"); assertTrue("gc/Metroid Prime.rvz" in scan())
         val before = names(); Scanner.addFolders(tmp.root, mapOf("my roms" to "gb")); assertEquals(before, names())

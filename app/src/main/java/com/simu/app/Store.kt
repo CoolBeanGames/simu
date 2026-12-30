@@ -154,6 +154,7 @@ open class App : Application() {
     lateinit var updater: Updater
     lateinit var music: Music
     lateinit var sounds: Sounds
+    lateinit var songs: Songs
     lateinit var converter: Converter
     val accountsReady get() = BuildConfig.GOOGLE_CLIENT.isNotEmpty() && BuildConfig.OWN_KEY.isNotEmpty()
 
@@ -168,13 +169,14 @@ open class App : Application() {
         super.onCreate()
         store = Store(this)
         ra = RetroAchievements(this, store, http)
-        art = ArtStore(this, store, ra, http)
+        art = ArtStore(this, store, ra, http) { emulators.apps.value }
         emulators = Emulators(this, store)
         drive = DriveSync(this, store, http)
         val (a, o) = projects()
         account = AccountStore(this, store, a, o)
         updater = Updater(this, ::download)
         music = Music(this, store)
+        songs = Songs(this)
         converter = Converter(this)
         sounds = Sounds(this, store.settings)
         store.onAwards = { got ->
@@ -188,12 +190,13 @@ open class App : Application() {
         }
     }
 
-    /** A playlist or converted file takes the place of a game: its favorite mark, cover and emulator go along. Play time stays with the old file. */
+    /** A playlist or converted file takes the place of a game: its favorite mark, artwork, song and emulator go along. Play time stays with the old file. */
     fun inherit(from: Game, to: Game) {
         val now = System.currentTimeMillis()
         store.change(quiet = true) { s -> if (s.fav(from.id) && !s.fav(to.id)) s.toggleFav(from.id, now).toggleFav(to.id, now) else s }
         store.settings["core:${from.id}"].let { if (it.isNotEmpty()) store.settings["core:${to.id}"] = it }
         art.copy(from, to)
+        songs.copy(from, to)
     }
 
     private var refreshed = 0L
@@ -210,7 +213,8 @@ open class App : Application() {
         val now = System.currentTimeMillis()
         if (!played && now - refreshed < 10 * 60_000) return
         refreshed = now
-        store.rescan { art.fetchMissing() }
+        // Android games need no folder.
+        if (store.root == null) art.fetchMissing() else store.rescan { art.fetchMissing() }
         store.scope.launch {
             ra.refresh()
             account.sync()

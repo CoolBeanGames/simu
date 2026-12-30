@@ -32,8 +32,8 @@ android {
         applicationId = "com.simu.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.6.0"
+        versionCode = 8
+        versionName = "0.7.0"
         buildConfigField("String", "REPO", "\"CoolBeanGames/simu-releases\"")   // public; where Updater looks
         buildConfigField("String", "ACCOUNTS_PROJECT", "\"${accounts.project}\"")
         buildConfigField("String", "ACCOUNTS_KEY", "\"${accounts.key}\"")
