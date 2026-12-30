@@ -194,9 +194,10 @@ private fun several(a: MainActivity, e: Entry): Item? {
 
 fun togglePick(nav: Nav, p: Page, e: Entry) { nav.picked(p)?.let { nav.pick(p, if (e.id in it) it - e.id else it + e.id) } }
 
-/** The buttons of a list while bulk select is on; false for those that do what they always do. */
+/** The buttons of a list while bulk select is on, and X, which turns it on; false for those that do what they always do. */
 fun picking(a: MainActivity, p: Page, list: List<Entry>, at: Entry?, b: Pad): Boolean {
-    val on = a.nav.picked(p) ?: return false
+    val on = a.nav.picked(p)
+    if (on == null) { if (b != Pad.X || at == null) return false; a.nav.pick(p, setOf(at.id)); return true }
     when (b) {
         Pad.X, Pad.A -> at?.let { togglePick(a.nav, p, it) }
         Pad.Y -> a.nav.pick(p, if (list.all { it.id in on }) emptySet() else list.mapTo(HashSet()) { it.id })

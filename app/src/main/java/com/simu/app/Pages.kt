@@ -85,9 +85,10 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
             Pad.L, Pad.UP -> sel.intValue = jump(games.map { it.title }, sel.intValue, -1)
             Pad.R, Pad.DOWN -> sel.intValue = jump(games.map { it.title }, sel.intValue, 1)
             Pad.A -> at?.let { open(a, it) }
-            Pad.X, Pad.START -> if (at != null) menu(a, at) else simuMenu(a)
+            Pad.START -> if (at != null) menu(a, at) else simuMenu(a)
             Pad.Y -> at?.let { toggleFav(a, it) }
             Pad.B -> a.nav.back()
+            Pad.X -> Unit
         }
         true
     }
@@ -100,7 +101,7 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
             T(listOfNotNull(if (p is SystemPage && p.id != "favorites") null else (at as? Game)?.let { Systems[it.system]!!.name } ?: "Android", duration(play?.seconds ?: 0), if (s.fav(at.id)) "Favorite" else null).joinToString(" · "), 13.sp, look.dim)
             Deck(games.size, sel, .74f, Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), { if (picked != null) togglePick(a.nav, p, games[it]) else open(a, games[it]) }, { games.getOrNull(it)?.title.orEmpty() }, { games.getOrNull(it)?.let { g -> if (picked != null) pickedMenu(a, p, games) else menu(a, g) } }) { i -> games.getOrNull(i)?.let { if (it is Game) Cover(app, it, v) else if (it is AndroidApp) AppPanel(app, it, v, true); if (picked != null) PickMark(it.id in picked) } }
         } else Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { T(if (p is SearchPage) "No game matches." else "No games here.", 16.sp, look.dim) }
-        if (picked != null) PickHints(picked, games) else Hints(*(if (at != null) arrayOf(Pad.A to "Play", Pad.B to "Back", Pad.START to "Options", Pad.Y to "Favorite", Pad.L to "", Pad.R to "Letter") else arrayOf(Pad.B to "Back", Pad.START to "Options")))
+        if (picked != null) PickHints(picked, games) else Hints(*(if (at != null) arrayOf(Pad.A to "Play", Pad.B to "Back", Pad.START to "Options", Pad.X to "Select", Pad.Y to "Favorite", Pad.L to "", Pad.R to "Letter") else arrayOf(Pad.B to "Back", Pad.START to "Options")))
     }
 }
 
@@ -139,7 +140,7 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
             Pad.L, Pad.UP -> sel.intValue = jump(apps.map { it.label }, sel.intValue, -1)
             Pad.R, Pad.DOWN -> sel.intValue = jump(apps.map { it.label }, sel.intValue, 1)
             Pad.A -> at?.let(a::play)
-            Pad.X, Pad.START -> at?.let { appMenu(a, it) }
+            Pad.START -> at?.let { appMenu(a, it) }
             Pad.Y -> at?.let { toggleFav(a, it) }
             Pad.B -> a.nav.back()
             else -> Unit
@@ -153,7 +154,7 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
         Deck(apps.size, sel, 1f, Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), { if (picked != null) togglePick(a.nav, p, apps[it]) else a.play(apps[it]) }, { apps.getOrNull(it)?.label.orEmpty() }, { apps.getOrNull(it)?.let { x -> if (picked != null) pickedMenu(a, p, apps) else appMenu(a, x) } }) { i ->
             apps.getOrNull(i)?.let { AppPanel(a.app, it, v); if (picked != null) PickMark(it.id in picked) }
         }
-        if (picked != null) PickHints(picked, apps) else Hints(Pad.A to "Open", Pad.B to "Back", Pad.START to "Options", Pad.Y to "Favorite", Pad.L to "", Pad.R to "Letter")
+        if (picked != null) PickHints(picked, apps) else Hints(Pad.A to "Open", Pad.B to "Back", Pad.START to "Options", Pad.X to "Select", Pad.Y to "Favorite", Pad.L to "", Pad.R to "Letter")
     }
 }
 

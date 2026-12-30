@@ -389,7 +389,7 @@ class ToolsUiTest : UiTest() {
         ui.waitUntil(10_000) { psx.none { it.title == "Solo" } }; ui.waitForIdle()
         press(start); choose("Select several"); press(Y); assertEquals(psx.map { it.id }.toSet(), ids()); press(Y); assertEquals(emptySet<String>(), ids()); press(Y); press(start); choose("Add to favorites"); assertTrue(psx.all { store.stats.value.fav(it.id) })
         press(start); choose("Convert to CHD"); waitText("Convert to CHD?"); press(B); press(start); choose("Scrape artwork again"); waitText("again?"); press(B)
-        press(B); assertNull("B stops selecting", ids()); assertEquals(1, a.nav.pages.size); press(B); assertTrue(a.nav.pages.isEmpty())
+        press(B); assertNull("B stops selecting", ids()); assertEquals(1, a.nav.pages.size); press(x); assertEquals("X starts it with the game in front", setOf(psx.first { it.title == "Keep" }.id), ids()); assertNull(a.nav.ask); press(B); shot("87-list"); press(B); assertTrue(a.nav.pages.isEmpty())
         val one = AndroidApp("com.a", "x", "A", true); val two = AndroidApp("com.b", "x", "B", true); shadowOf(a).clearNextStartedActivities(); ui.runOnUiThread { a.uninstall(listOf(one, two)) }
         assertEquals("package:com.a", shadowOf(a).nextStartedActivityForResult.also { i -> ui.runOnUiThread { shadowOf(a).receiveResult(i.intent, 0, null) } }.intent.dataString); assertEquals("package:com.b", shadowOf(a).nextStartedActivityForResult.intent.dataString)
     }
