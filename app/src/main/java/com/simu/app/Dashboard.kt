@@ -71,8 +71,8 @@ fun photo(s: String): Any? = when {
             Pad.L -> sel.intValue = maxOf(0, sel.intValue - 5)
             Pad.R -> sel.intValue = minOf(tiles.lastIndex, sel.intValue + 5)
             Pad.A -> at?.open?.invoke()
-            Pad.X -> at?.x?.invoke()
-            Pad.Y, Pad.START -> search(nav)
+            Pad.X, Pad.START -> at?.x?.invoke() ?: simuMenu(a)
+            Pad.Y -> search(nav)
             Pad.B -> if (nav.tab != 0) nav.tab = 0 else return@OnPad false
         }
         true
@@ -102,10 +102,10 @@ fun photo(s: String): Any? = when {
         }
         if (!wide) info(Modifier.fillMaxWidth().padding(top = 12.dp))
         key(nav.tab) {
-            Deck(tiles.size, sel, 1.22f, Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), { tiles.getOrNull(it)?.open?.invoke() }, { tiles.getOrNull(it)?.title.orEmpty() }) { i -> tiles.getOrNull(i)?.let { TileView(it) } }
+            Deck(tiles.size, sel, 1.22f, Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), { tiles.getOrNull(it)?.open?.invoke() }, { tiles.getOrNull(it)?.title.orEmpty() }, { tiles.getOrNull(it)?.x?.invoke() ?: simuMenu(a) }) { i -> tiles.getOrNull(i)?.let { TileView(it) } }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Hints(*listOfNotNull(Pad.A to "Select", if (at?.x != null) Pad.X to "Options" else null, Pad.Y to "Search").toTypedArray(), modifier = Modifier.weight(1f))
+            Hints(Pad.A to "Select", Pad.START to "Options", Pad.Y to "Search", modifier = Modifier.weight(1f))
             val scan by app.store.library.collectAsStateWithLifecycle()
             val art by app.art.progress.collectAsStateWithLifecycle()
             T(art?.takeIf { it.total > 0 }?.let { "Finding covers: ${it.done} of ${it.total}" } ?: if (scan.scanning) "Looking for games" else if (tiles.isEmpty()) "" else "${sel.intValue + 1} of ${tiles.size}", 13.sp, look.dim)
@@ -142,7 +142,7 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
     val s by a.app.store.stats.collectAsStateWithLifecycle()
     val sys = Systems[g.system]!!
     val cover = remember(g.id, v) { a.app.art.cover(g) }
-    return Tile(g.title, listOf(lead + sys.name, duration(s.games[g.id]?.seconds ?: 0)).joinToString(" · "), Color(sys.color), null, cover, sys.short, true, more, { a.nav.open(GamePage(g)) }) { a.play(g) }
+    return Tile(g.title, listOf(lead + sys.name, duration(s.games[g.id]?.seconds ?: 0)).joinToString(" · "), Color(sys.color), null, cover, sys.short, true, more, { gameMenu(a, g) }) { a.play(g) }
 }
 
 @Composable private fun homeTiles(a: MainActivity): List<Tile> {
@@ -178,11 +178,11 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
     val v by app.art.version.collectAsStateWithLifecycle()
     val favs = lib.games.filter { s.fav(it.id) }
     return buildList {
-        if (favs.isNotEmpty()) add(Tile("Favorites", plural(favs.size, "game"), Color(0xFFB8323A), Icons.Default.Favorite) { a.nav.open(SystemPage("favorites")) })
+        if (favs.isNotEmpty()) add(Tile("Favorites", plural(favs.size, "game"), Color(0xFFB8323A), Icons.Default.Favorite, x = { systemMenu(a, "Favorites", null, favs) }) { a.nav.open(SystemPage("favorites")) })
         for (sys in Systems.all) {
             val games = lib.bySystem[sys.id] ?: continue
             val cover = remember(lib, v, sys.id) { games.maxByOrNull { s.games[it.id]?.last ?: 0 }?.let(app.art::cover) ?: games.firstNotNullOfOrNull(app.art::cover) }
-            add(Tile(sys.name, plural(games.size, "game"), Color(sys.color), image = cover, mark = sys.short, fit = true, more = coreName(app.emulators.chosen(sys)), x = { a.nav.open(ListPage("core:${sys.id}")) }) { a.nav.open(SystemPage(sys.id)) })
+            add(Tile(sys.name, plural(games.size, "game"), Color(sys.color), image = cover, mark = sys.short, fit = true, more = coreName(app.emulators.chosen(sys)), x = { systemMenu(a, sys.name, sys, games) }) { a.nav.open(SystemPage(sys.id)) })
         }
         add(Tile("Android", plural(apps.size, "app"), Color(0xFF2E8B57), Icons.Default.Android) { a.nav.open(SystemPage("android")) })
         if (lib.games.isEmpty()) add(0, Tile(if (lib.scanning) "Looking for games" else "No games yet", "Choose the folder your games are in", Color(0xFFB4541A), Icons.Default.CreateNewFolder) { if (a.files.value) pickRoot(a) else a.askFiles() })

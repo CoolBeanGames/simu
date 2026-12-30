@@ -24,6 +24,25 @@ class CoreTest {
         assertEquals(setOf("psx/FF7.m3u", "psx/Crash.cue", "psx/Tekken 3.chd", "psx/Loose.bin", "dreamcast/Sonic.gdi"), scan().toSet())
     }
 
+    @Test fun discsFindEachOther() {
+        assertEquals("Final Fantasy VII (USA)", Discs.base("Final Fantasy VII (USA) (Disc 2)")); assertEquals("X (USA) (Rev 1)", Discs.base("X (USA) (Disc 1 of 3) (Rev 1)"))
+        assertEquals(listOf("2", "1", "B", null), listOf("a (Disc 2)", "a [CD01]", "a (Disk B)", "a (USA)").map(Discs::number))
+        for (n in listOf("G (USA) (Disc 10).chd", "G (USA) (Disc 2).chd", "G (USA) (disc 1).chd", "G (Europe) (Disc 1).chd", "H (Disc 1)/H (Disc 1).cue", "H (Disc 2)/H (Disc 2).cue", "Alone (Disc 1).chd")) file("psx/$n")
+        fun games() = Scanner.scan(tmp.root)
+        fun set(start: String) = games().first { it.stem.startsWith(start) }.let { Discs.of(it, games()) }
+        assertEquals(listOf("G (USA) (disc 1)", "G (USA) (Disc 2)", "G (USA) (Disc 10)"), set("G (USA)").map { it.stem })
+        assertEquals(1, set("Alone").size)
+        assertEquals("psx/G (USA).m3u", Discs.write(set("G (USA)")).id); assertEquals("G (USA) (disc 1).chd\nG (USA) (Disc 2).chd\nG (USA) (Disc 10).chd\n", File(tmp.root, "psx/G (USA).m3u").readText())
+        assertEquals("psx/H.m3u", Discs.write(set("H")).id); assertEquals("H (Disc 1)/H (Disc 1).cue\nH (Disc 2)/H (Disc 2).cue\n", File(tmp.root, "psx/H.m3u").readText())
+        // Hidden, not deleted.
+        assertEquals(setOf("psx/G (USA).m3u", "psx/G (Europe) (Disc 1).chd", "psx/H.m3u", "psx/Alone (Disc 1).chd"), scan().toSet()); assertTrue(File(tmp.root, "psx/G (USA) (Disc 2).chd").exists())
+    }
+
+    @Test fun aConvertedGameHidesItsOriginal() {
+        file("psx/A.cue", "FILE A.bin BINARY"); file("psx/A.bin"); file("psx/A.chd"); file("psp/B.iso"); file("psp/B.chd"); file("psp/C.iso"); file("genesis/D.bin")
+        assertEquals(setOf("psx/A.chd", "psp/B.chd", "psp/C.iso", "genesis/D.bin"), scan().toSet())
+    }
+
     @Test fun foldersFindTheirSystem() {
         for ((name, id) in mapOf("PS1" to "psx", "Sega - Mega Drive - Genesis" to "genesis", "Super Nintendo" to "snes", "PSP" to "psp", "Mega_Drive" to "genesis", "Game Boy Advance" to "gba", "mame" to "arcade", "TurboGrafx-16" to "pce")) assertEquals(name, id, Systems.forFolder(name)?.id)
         file("my roms/a.sfc"); file("snes/b.sfc"); file("snes/.hidden/c.sfc"); file("snes/readme.txt"); file("loose.sfc")

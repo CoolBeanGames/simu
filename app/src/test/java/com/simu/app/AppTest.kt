@@ -5,6 +5,8 @@ import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.KeyEvent
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Compress
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import org.junit.After
@@ -75,6 +77,8 @@ abstract class UiTest {
     }
     protected fun install(vararg p: String) = p.forEach { shadowOf(a.packageManager).installPackage(android.content.pm.PackageInfo().apply { packageName = it; applicationInfo = android.content.pm.ApplicationInfo().apply { packageName = it; enabled = true } }) }
     protected fun started(): Intent = shadowOf(a).nextStartedActivity
+    /** Scrolls the open popup to a line. */
+    protected fun see(t: String) { ui.waitForIdle(); if (ui.onAllNodesWithText(t).fetchSemanticsNodes().isEmpty()) ui.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText(t)); ui.waitForIdle() }
     protected fun waitText(t: String) = ui.waitUntil(10_000) { ui.onAllNodesWithText(t, substring = true).fetchSemanticsNodes().isNotEmpty() }
 }
 
@@ -105,7 +109,7 @@ class GamesUiTest : UiTest() {
         assertEquals(1, store.stats.value.games["snes/Donkey Kong Country (USA).sfc"]!!.times)
         press(B, B); assertEquals(0, a.nav.tab)
         waitText("Last played"); shot("05-home")
-        press(X); assertTrue(a.nav.pages.last() is GamePage); shot("06-game")
+        press(X); shot("22-game-menu"); see("Scrape settings"); press(down, A); assertTrue(a.nav.pages.last() is GamePage); shot("06-game")
     }
 
     @Test fun installedCoresDecide() {
@@ -273,7 +277,7 @@ class SoundUiTest : UiTest() {
 
         val ten = (1..10).map { "snes/$it" }
         assertEquals("trophy", listOf(Sound.TROPHY), after { ten.forEach { g -> store.change { it.toggleFav(g, 5) } } })
-        waitText("Trophy unlocked: Shortlist · 25 XP"); shot("21-trophy")
+        waitText("Trophy unlocked"); waitText("Shortlist · 25 XP"); shot("21-trophy")
         val other = Stats().let { s -> (1..3).fold(s) { x, n -> x.toggleFav("nes/$n", 5) } }
         assertEquals("from another device", emptyList<Sound>(), after { store.change { s -> s.toggleFav("snes/1", 9) }; store.merge(other) })
 
@@ -281,5 +285,74 @@ class SoundUiTest : UiTest() {
         val apk = "new apk".encodeToByteArray()
         TestApp.web = { u -> if ("/releases/latest" in u) ByteArrayInputStream("""{"tag_name":"v99.0.0","assets":[{"name":"Simu-99.0.0.apk","browser_download_url":"https://x/a.apk","size":${apk.size}}]}""".encodeToByteArray()) else ByteArrayInputStream(apk) }
         assertEquals("update", listOf(Sound.UPDATE), after { a.app.updater.check(asked = true); waitText("Simu 99.0.0 is ready") })
+    }
+}
+
+class ToolsUiTest : UiTest() {
+    private val start = KeyEvent.KEYCODE_BUTTON_START
+    private val psx get() = store.library.value.bySystem["psx"].orEmpty()
+    private fun choose(text: String) { waitText(""); see(text); ui.onAllNodesWithText(text).onFirst().performClick(); ui.waitForIdle() }
+    private fun sector(n: Int) = ByteArray(2352).also { s -> for (k in 1..10) s[k] = -1; s[15] = 2; for (k in 16 until 2352) s[k] = (n * k / 50).toByte() }
+    private fun disc(name: String) { File(root, "psx/$name.bin").outputStream().use { o -> repeat(160) { o.write(sector(it)) } }; File(root, "psx/$name.cue").writeText("FILE \"$name.bin\" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n") }
+
+    @Test fun startMakesAPlaylistThatHidesTheDiscs() {
+        for (n in 1..3) File(root, "psx/Riven (USA) (Disc $n).chd").writeText("disc $n")
+        load(); assertEquals(5, psx.size)
+        val one = psx.first { it.title == "Riven (Disc 1)" }
+        store.change { it.toggleFav(one.id, 5) }
+        ui.runOnUiThread { a.nav.open(SystemPage("psx")); a.nav.spot("system/psx").intValue = psx.indexOf(one) }; ui.waitForIdle()
+        press(start); see("Generate playlist"); shot("23-playlist")
+        choose("Generate playlist"); ui.waitUntil(10_000) { psx.any { it.title == "Riven" } }; shot("24-notice")
+        assertEquals(listOf("Crash Bandicoot", "Final Fantasy VII", "Riven"), psx.map { it.title })
+        assertEquals("Riven (USA) (Disc 1).chd\nRiven (USA) (Disc 2).chd\nRiven (USA) (Disc 3).chd\n", File(root, "psx/Riven (USA).m3u").readText())
+        for (n in 1..3) assertEquals("disc $n", File(root, "psx/Riven (USA) (Disc $n).chd").readText())
+        assertTrue("the mark goes along", store.stats.value.fav("psx/Riven (USA).m3u")); assertEquals(1, store.stats.value.favs.values.count { it.on })
+        ui.runOnUiThread { gameMenu(a, psx.first { it.title == "Riven" }) }; choose("Remove playlist"); choose("Remove")
+        ui.waitUntil(10_000) { psx.size == 5 }; assertFalse(File(root, "psx/Riven (USA).m3u").exists())
+    }
+
+    @Test fun convertsAndAsksAboutTheOriginals() {
+        disc("Solo"); disc("Duo (Disc 1)"); disc("Duo (Disc 2)"); File(root, "psx/Duo.m3u").writeText("Duo (Disc 1).cue\nDuo (Disc 2).cue\n"); File(root, "psx/Bad.cue").writeText("FILE gone.bin BINARY\n")
+        load()
+        ui.runOnUiThread { gameMenu(a, psx.first { it.title == "Solo" }) }; choose("Convert to CHD"); waitText("Your original files are kept"); shot("25-convert")
+        press(A); waitText("Conversion finished"); shot("26-converted")
+        assertTrue(File(root, "psx/Solo.chd").length() > 0); assertTrue(File(root, "psx/Solo.bin").exists()); assertTrue(psx.any { it.id == "psx/Solo.chd" }); assertTrue(psx.none { it.id == "psx/Solo.cue" })
+        press(A); assertNull(a.nav.ask); assertTrue("kept by default", File(root, "psx/Solo.cue").exists())
+        // The whole folder: the discs of a playlist too, and the playlist then names the new files.
+        ui.runOnUiThread { systemMenu(a, "PlayStation", Systems["psx"], psx) }; choose("Convert all to CHD"); waitText("3 discs"); press(A); waitText("Conversion finished"); waitText("gone.bin")
+        assertEquals("Duo (Disc 1).chd\nDuo (Disc 2).chd\n", File(root, "psx/Duo.m3u").readText())
+        assertEquals(setOf("Bad", "Crash Bandicoot", "Duo", "Final Fantasy VII", "Solo"), psx.map { it.title }.toSet())
+        choose("Delete the originals"); ui.waitUntil(10_000) { !File(root, "psx/Duo (Disc 2).bin").exists() && !File(root, "psx/Duo (Disc 1).cue").exists() }
+        assertTrue(File(root, "psx/Duo (Disc 1).chd").length() > 0); assertTrue("not part of it", File(root, "psx/Solo.bin").exists() && File(root, "psx/Bad.cue").exists())
+        assertTrue(File(root, "psx").list()!!.none { it.endsWith(".part") })
+    }
+
+    @Test fun popupsLookTheSameAndShowProgress() {
+        load()
+        val w = kotlinx.coroutines.flow.MutableStateFlow<Work?>(Work("", "1 of 3 · Final Fantasy VII (USA) (Disc 1)", .42f)); var stopped = 0
+        ui.runOnUiThread { a.nav.ask = Progress("Convert to CHD", Icons.Default.Compress, w) { stopped++ } }; waitText("42%"); shot("27-progress")
+        press(B); assertNull(a.nav.ask); assertEquals("hiding isn't stopping", 0, stopped)
+        ui.runOnUiThread { a.nav.ask = Progress("Convert to CHD", Icons.Default.Compress, w) { stopped++ } }; waitText("42%"); press(down, A); assertEquals(1, stopped)
+        ui.runOnUiThread { a.nav.ask = Progress("Convert to CHD", Icons.Default.Compress, w) {} }; waitText("42%"); w.value = null; ui.waitUntil(5000) { a.nav.ask == null }
+        // A game that can't start says why, until it is read.
+        ui.runOnUiThread { a.play(psx.first()) }; waitText("RetroArch isn't installed"); shot("28-problem"); press(A); assertNull(a.nav.ask)
+    }
+
+    @Test fun everyWayToOpenTheMenu() {
+        load(); press(down)
+        for (k in listOf(start, KeyEvent.KEYCODE_BUTTON_THUMBR, X)) { press(k); see("Scrape missing covers"); press(B); assertNull(a.nav.ask) }
+        press(right, right, right, right)      // its panel to the front
+        ui.onNodeWithContentDescription("PlayStation").performTouchInput { longClick() }; assertTrue((a.nav.ask as Choose).title.startsWith("PlayStation ·")); see("Convert all to CHD"); shot("29-system-menu"); press(B)
+        @OptIn(ExperimentalTestApi::class) ui.onNodeWithContentDescription("PlayStation").performMouseInput { rightClick() }; assertTrue((a.nav.ask as Choose).title.startsWith("PlayStation ·")); see("Convert all to CHD"); press(B)
+        ui.runOnUiThread { a.nav.tab = 3 }; ui.waitForIdle(); press(start); shot("30-simu-menu"); see("Artwork for every game".uppercase())
+        choose("Scrape settings"); waitText("Sources, asked in this order".uppercase()); waitText("Scrape missing covers"); shot("31-scrape-settings")
+    }
+
+    @Test fun scrapesOneGame() {
+        val png = java.io.ByteArrayOutputStream().also { o -> Bitmap.createBitmap(30, 40, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 90, o) }.toByteArray()
+        TestApp.web = { u -> if (u.endsWith("Named_Boxarts/")) ByteArrayInputStream("<a href=\"Crash%20Bandicoot%20%28USA%29.png\">".encodeToByteArray()) else if (u.endsWith(".png")) ByteArrayInputStream(png) else throw IOException("offline") }
+        load(); ui.waitUntil(10_000) { a.app.art.progress.value == null }
+        val g = psx.first { it.title == "Crash Bandicoot" }; a.app.art.remove(g); assertNull(a.app.art.cover(g))
+        ui.runOnUiThread { gameMenu(a, g) }; choose("Scrape cover"); waitText("Cover found"); assertNotNull(a.app.art.cover(g)); ui.waitUntil(5000) { a.nav.ask == null }
     }
 }

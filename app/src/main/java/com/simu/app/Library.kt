@@ -51,6 +51,8 @@ object Scanner {
         val files = dir.walkTopDown().maxDepth(5).onEnter { it == dir || (!it.name.startsWith(".") && !File(it, ".nomedia-games").exists()) }.filter { it.isFile && !it.name.startsWith(".") }.toList()
         val hidden = HashSet<String>()
         for (f in files) parts(f).forEach { hidden += key(it) }
+        // A converted game: the originals may still be there.
+        if ("chd" in system.exts) for (f in files) if (f.extension.equals("chd", true)) Chd.SOURCES.forEach { hidden += key(File(f.parentFile, "${f.nameWithoutExtension}.$it")) }
         return files.filter { it.extension.lowercase() in system.exts && key(it) !in hidden }
             .map { Game(system.id, it.path, it.relativeTo(dir).invariantSeparatorsPath) }
     }

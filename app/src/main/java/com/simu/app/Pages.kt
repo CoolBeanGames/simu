@@ -70,9 +70,8 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
             Pad.L, Pad.UP -> sel.intValue = jump(games.map { it.title }, sel.intValue, -1)
             Pad.R, Pad.DOWN -> sel.intValue = jump(games.map { it.title }, sel.intValue, 1)
             Pad.A -> at?.let(a::play)
-            Pad.X -> at?.let { a.nav.open(GamePage(it)) }
+            Pad.X, Pad.START -> if (at != null) gameMenu(a, at) else simuMenu(a)
             Pad.Y -> at?.let { g -> app.store.change { it.toggleFav(g.id, System.currentTimeMillis()) } }
-            Pad.START -> search(a.nav)
             Pad.B -> a.nav.back()
         }
         true
@@ -83,9 +82,9 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
             T(at.title, 18.sp, weight = FontWeight.Medium)
             val play = s.games[at.id]
             T(listOfNotNull(if (p is SystemPage && p.id != "favorites") null else Systems[at.system]!!.name, duration(play?.seconds ?: 0), if (s.fav(at.id)) "Favorite" else null).joinToString(" · "), 13.sp, look.dim)
-            Deck(games.size, sel, .74f, Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), { a.play(games[it]) }, { games.getOrNull(it)?.title.orEmpty() }) { i -> games.getOrNull(i)?.let { Cover(app, it, v) } }
+            Deck(games.size, sel, .74f, Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), { a.play(games[it]) }, { games.getOrNull(it)?.title.orEmpty() }, { games.getOrNull(it)?.let { g -> gameMenu(a, g) } }) { i -> games.getOrNull(i)?.let { Cover(app, it, v) } }
         } else Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { T(if (p is SearchPage) "No game matches." else "No games here.", 16.sp, look.dim) }
-        Hints(*(if (at != null) arrayOf(Pad.A to "Play", Pad.B to "Back", Pad.X to "Options", Pad.Y to "Favorite", Pad.L to "", Pad.R to "Letter", Pad.START to "Search") else arrayOf(Pad.B to "Back", Pad.START to "Search")))
+        Hints(*(if (at != null) arrayOf(Pad.A to "Play", Pad.B to "Back", Pad.START to "Options", Pad.Y to "Favorite", Pad.L to "", Pad.R to "Letter") else arrayOf(Pad.B to "Back", Pad.START to "Options")))
     }
 }
 
@@ -113,7 +112,7 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
             Pad.L, Pad.UP -> sel.intValue = jump(apps.map { it.label }, sel.intValue, -1)
             Pad.R, Pad.DOWN -> sel.intValue = jump(apps.map { it.label }, sel.intValue, 1)
             Pad.A -> at?.let(a::play)
-            Pad.X -> at?.let { a.app.emulators.openInfo(a, it.pkg) }
+            Pad.X, Pad.START -> at?.let { appMenu(a, it) }
             Pad.B -> a.nav.back()
             else -> Unit
         }
@@ -122,7 +121,7 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
     Column(Modifier.fillMaxSize()) {
         Title("Android", if (apps.isEmpty()) "" else "${sel.intValue + 1} of ${apps.size}")
         T(at?.label ?: "No apps", 18.sp, weight = FontWeight.Medium)
-        Deck(apps.size, sel, 1f, Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), { a.play(apps[it]) }, { apps.getOrNull(it)?.label.orEmpty() }) { i ->
+        Deck(apps.size, sel, 1f, Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), { a.play(apps[it]) }, { apps.getOrNull(it)?.label.orEmpty() }, { apps.getOrNull(it)?.let { x -> appMenu(a, x) } }) { i ->
             apps.getOrNull(i)?.let { x ->
                 val icon by produceState(icons[x.pkg], x.pkg) { if (value == null) value = withContext(Dispatchers.IO) { a.app.emulators.icon(x.pkg) }.also { icons[x.pkg] = it } }
                 Glass(if (x.isGame) Color(0xFF5B9A10) else Color(0xFF4A6572)) {
@@ -131,7 +130,7 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
                 }
             }
         }
-        Hints(Pad.A to "Open", Pad.B to "Back", Pad.X to "App info", Pad.L to "", Pad.R to "Letter")
+        Hints(Pad.A to "Open", Pad.B to "Back", Pad.START to "Options", Pad.L to "", Pad.R to "Letter")
     }
 }
 
@@ -156,9 +155,9 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
         Title(g.title, "${sys.name} · ${duration(play?.seconds ?: 0)}")
         Row(Modifier.weight(1f).fillMaxWidth(), Arrangement.spacedBy(18.dp)) {
             Box(Modifier.fillMaxHeight().widthIn(max = 240.dp).aspectRatio(.74f, true)) { Cover(app, g, v) }
-            Menu(items, a.nav.spot(p.key), Modifier.weight(1f)) { if (it == Pad.B) a.nav.back(); true }
+            Menu(items, a.nav.spot(p.key), Modifier.weight(1f)) { if (it == Pad.B) a.nav.back() else if (it == Pad.X || it == Pad.START) gameMenu(a, g); true }
         }
-        Hints(Pad.A to "Select", Pad.B to "Back")
+        Hints(Pad.A to "Select", Pad.B to "Back", Pad.START to "Options")
     }
 }
 
@@ -166,7 +165,7 @@ fun day(t: Long): String = DateFormat.getDateInstance(DateFormat.MEDIUM).format(
 
 @Composable private fun Listing(a: MainActivity, p: Page, title: String, detail: String, items: List<Item>, x: Pair<String, () -> Unit>? = null) = Column(Modifier.fillMaxSize()) {
     Title(title, detail)
-    Menu(items, a.nav.spot(p.key), Modifier.weight(1f).fillMaxWidth()) { if (it == Pad.B) a.nav.back() else if (it == Pad.X) x?.second?.invoke(); true }
+    Menu(items, a.nav.spot(p.key), Modifier.weight(1f).fillMaxWidth()) { if (it == Pad.B) a.nav.back() else if (it == Pad.X) x?.second?.invoke() else if (it == Pad.START) simuMenu(a); true }
     Hints(*listOfNotNull(Pad.A to "Select", Pad.B to "Back", x?.let { Pad.X to it.first }).toTypedArray())
 }
 
@@ -186,7 +185,7 @@ fun day(t: Long): String = DateFormat.getDateInstance(DateFormat.MEDIUM).format(
     val scope = app.store.scope
     val found by produceState<List<ArtChoice>?>(null, p) { value = withContext(Dispatchers.IO) { app.art.all(p.game, p.title) } }
     val list = found.orEmpty()
-    fun use(n: Int) { list.getOrNull(n)?.let { c -> scope.launch { val ok = runCatching { app.art.use(p.game, c) }.getOrDefault(false); app.store.toast.value = if (ok) "Cover changed" else "That picture couldn't be loaded." }; a.nav.back() } }
+    fun use(n: Int) { list.getOrNull(n)?.let { c -> scope.launch { val ok = runCatching { app.art.use(p.game, c) }.getOrDefault(false); app.store.say(if (ok) "Cover changed" else "That picture couldn't be loaded.") }; a.nav.back() } }
     fun other() { a.nav.ask = Type("Search for a cover", start = p.title) { t -> if (t.isNotBlank()) { a.nav.back(); a.nav.open(CoverPage(p.game, t.trim())) } } }
     OnPad { b ->
         when (b) {
@@ -253,7 +252,7 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
     val ra by app.ra.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     fun ask(title: String, text: String = "", start: String = "", secret: Boolean = false, done: (String) -> Unit) { a.nav.ask = Type(title, text, start, secret, done) }
-    fun confirm(title: String, text: String, yes: String, op: () -> Unit) { a.nav.ask = Choose(title, text, listOf(Item("Cancel") {}, Item(yes, onClick = op))) }
+    fun confirm(title: String, text: String, yes: String, op: () -> Unit) { a.nav.ask = Choose(title, text, items = listOf(Item("Cancel") {}, Item(yes, onClick = op))) }
     fun flip(title: String, detail: String, key: String, default: Boolean) = toggle(title, detail, settings[key]?.let { it == "1" } ?: default) { store.settings[key] = if (it) "1" else "0" }
 
     when {
@@ -265,6 +264,9 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
             Listing(a, p, "Games", plural(lib.games.size, "game"), buildList {
                 add(Item("Games folder", settings["root"] ?: "Not chosen yet") { if (a.files.value) pickRoot(a) else a.askFiles() })
                 add(Item("Rescan", if (lib.scanning) "Looking for games" else lib.error ?: "Do this after adding or removing games. It also happens when you open Simu") { store.rescan { app.art.fetchMissing() } })
+                add(Item("Options for every game", "Playlists and covers. Convert to CHD from the options of a system or game") { simuMenu(a) })
+                val work by app.converter.state.collectAsStateWithLifecycle()
+                work?.let { add(Item("Converting to CHD", it.detail, "${(it.part * 100).toInt()}%") { showConverting(a) }) }
                 if (folders.isNotEmpty()) add(head("Folders"))
                 val assigned = store.assigned()
                 folders.forEach { f ->
@@ -291,7 +293,11 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
             val busy by app.art.progress.collectAsStateWithLifecycle()
             Listing(a, p, "Artwork", busy?.let { "${it.done} of ${it.total}, ${it.found} found" }.orEmpty(), buildList {
                 add(flip("Find covers by itself", "For new games, whenever Simu looks for games", "art.auto", true))
-                if (busy != null) add(Item("Stop") { app.art.cancel() }) else add(Item("Find missing covers now", "Also asks again for games nothing was found for") { app.art.fetchMissing(again = true) })
+                if (busy != null) add(Item("Scraping covers", "Select to see the progress or stop") { showScraping(a) })
+                else {
+                    add(Item("Scrape missing covers", "For every game. Also asks again for games nothing was found for") { scrape(a, lib.games.filter { app.art.cover(it) == null }) })
+                    add(Item("Scrape all covers again", "Replaces the covers of every game") { confirm("Scrape ${plural(lib.games.size, "game")} again?", "New covers replace the old ones, also those you chose yourself. Where nothing is found, the old cover stays.", "Scrape") { scrape(a, lib.games) } })
+                }
                 add(head("Sources, asked in this order"))
                 ArtSource.entries.forEach { s ->
                     val ready = remember(secrets, ra.user) { app.art.ready(s) }
@@ -316,7 +322,7 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
         ) else listOf(
             Item("Sign in", "With your user name and web API key") {
                 ask("RetroAchievements user name") { user -> if (user.isNotBlank()) ask("Web API key", "On retroachievements.org: Settings › Keys. Simu never needs your password.") { key ->
-                    store.scope.launch { store.toast.value = app.ra.signIn(user, key) ?: "Signed in" }
+                    store.scope.launch { store.say(app.ra.signIn(user, key) ?: "Signed in") }
                 } }
             },
             Item("Find your web API key", "retroachievements.org/settings") { a.browse("https://retroachievements.org/settings") },
@@ -353,7 +359,7 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
             val s by app.account.state.collectAsStateWithLifecycle()
             val me = s.me
             fun name() = ask("Choose your user name", "Lowercase letters, numbers and _. It's the same in every Sink app and can't be changed later.") { t ->
-                if (SinkAccount.HANDLE.matches(t)) app.account.create(t) else store.toast.value = "Only a-z, 0-9 and _, at most 40 characters."
+                if (SinkAccount.HANDLE.matches(t)) app.account.create(t) else store.say("Only a-z, 0-9 and _, at most 40 characters.")
             }
             Listing(a, p, "Sink account", if (s.busy) "One moment" else "", buildList {
                 s.error?.let { add(Item("Something went wrong", it)) }
@@ -382,7 +388,8 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
             },
             Item("Choose a song", "Any music file on this device") { a.pickSong() },
             if (app.music.song.collectAsStateWithLifecycle().value) flip("Simu's own theme", "Plays instead of your song, which is kept", "music.theme", false).let { x -> Item(x.title, x.detail, x.value) { x.onClick!!(); app.music.update(again = true) } } else null,
-            if (app.sounds.any) flip("Sounds", "For moving, selecting, going back, trophies and updates", "sounds", true) else null,
+            flip("Sounds", "For moving, selecting, going back, trophies and updates", "sounds", true),
+            if (app.sounds.others) flip("Simu's own sounds", "Play instead of the sounds from your personal build, which are kept", "sounds.theme", false).let { x -> Item(x.title, x.detail, x.value) { x.onClick!!(); app.sounds.load() } } else null,
             settings["home.offered"].let { toggle("Use as home screen", "Optional. Android then asks which home screen to use", a.offersHome()) { on -> a.offerHome(on); store.settings["home.offered"] = if (on) "1" else "" } },
         ))
 

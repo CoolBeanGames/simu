@@ -63,6 +63,7 @@
             </intent-filter>
         </activity-alias>
         <service android:name=".FtpService" android:exported="false" android:foregroundServiceType="dataSync" />
+        <service android:name=".WorkService" android:exported="false" android:foregroundServiceType="dataSync" />
         <receiver android:name=".InstallReceiver" android:exported="false" />
         <!-- Hands one game file at a time to PPSSPP. -->
         <provider

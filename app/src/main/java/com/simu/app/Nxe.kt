@@ -1,13 +1,16 @@
 package com.simu.app
 
 import android.view.KeyEvent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -21,6 +24,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -34,6 +44,11 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -55,6 +70,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.drop
 import kotlin.math.floor
 import kotlin.math.pow
@@ -78,7 +94,7 @@ fun padOf(key: Int, swap: Boolean): Pad? = when (key) {
     KeyEvent.KEYCODE_BUTTON_Y -> if (swap) Pad.X else Pad.Y
     KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_PAGE_UP -> Pad.L
     KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_PAGE_DOWN -> Pad.R
-    KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU -> Pad.START
+    KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_BUTTON_THUMBR -> Pad.START
     else -> null
 }
 
@@ -152,7 +168,8 @@ private val Font = FontFamily.SansSerif
 // ---- Panels ----
 
 /** The row of panels that recedes to the right. sel is the one in front. */
-@Composable fun Deck(count: Int, sel: MutableIntState, aspect: Float, modifier: Modifier = Modifier, onOpen: (Int) -> Unit, name: (Int) -> String, panel: @Composable BoxScope.(Int) -> Unit) {
+@OptIn(ExperimentalFoundationApi::class)
+@Composable fun Deck(count: Int, sel: MutableIntState, aspect: Float, modifier: Modifier = Modifier, onOpen: (Int) -> Unit, name: (Int) -> String, onMenu: ((Int) -> Unit)? = null, panel: @Composable BoxScope.(Int) -> Unit) {
     if (count == 0) return
     val pads = LocalPads.current
     HearMoves(sel)
@@ -186,11 +203,21 @@ private val Font = FontFamily.SansSerif
                         // A layer of its own, inside the others: a faded layer is cut off at its edges, and the reflection lies outside them.
                         .graphicsLayer { val d = i - pos; alpha = if (d < 0) (1 + d * 1.2f).coerceIn(0f, 1f) else (3f - d * .28f).coerceIn(0f, 1f) }
                         .semantics { contentDescription = name(i); selected = i == sel.intValue }
-                        .clickable(remember { MutableInteractionSource() }, null) { if (sel.intValue == i) { pads.heard(Pad.A); onOpen(i) } else sel.intValue = i },
+                        .rightClick { onMenu?.let { sel.intValue = i; pads.heard(Pad.START); it(i) } }
+                        .combinedClickable(remember { MutableInteractionSource() }, null, onLongClick = onMenu?.let { { sel.intValue = i; pads.heard(Pad.START); it(i) } }) { if (sel.intValue == i) { pads.heard(Pad.A); onOpen(i) } else sel.intValue = i },
                 ) { panel(i) }
             }
         }
     }
+}
+
+/** The other button of a mouse. */
+@Composable private fun Modifier.rightClick(op: () -> Unit): Modifier {
+    val now by rememberUpdatedState(op)
+    return pointerInput(Unit) { awaitPointerEventScope { while (true) {
+        val e = awaitPointerEvent(PointerEventPass.Initial)
+        if (e.type == PointerEventType.Press && e.buttons.isSecondaryPressed) { e.changes.forEach { it.consume() }; now() }
+    } } }
 }
 
 private fun Modifier.clipToSides() = clip(object : Shape {
@@ -249,9 +276,10 @@ class Item(val title: String, val detail: String = "", val value: String = "", v
 fun head(title: String) = Item(title, head = true)
 fun toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) = Item(title, detail, if (on) "On" else "Off") { set(!on) }
 
-@Composable fun Menu(items: List<Item>, sel: MutableIntState, modifier: Modifier = Modifier, onPad: (Pad) -> Boolean? = { false }) {
+@Composable fun Menu(items: List<Item>, sel: MutableIntState, modifier: Modifier = Modifier, tight: Boolean = false, onPad: (Pad) -> Boolean? = { false }) {
     val look = LocalLook.current
     val list = rememberLazyListState()
+    val density = LocalDensity.current.density
     val pads = LocalPads.current
     HearMoves(sel)
     val now by rememberUpdatedState(items)
@@ -266,7 +294,8 @@ fun toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) =
     }
     LaunchedEffect(sel.intValue) {
         val seen = list.layoutInfo.visibleItemsInfo
-        val fits = seen.firstOrNull { it.index == sel.intValue }?.let { it.offset >= 0 && it.offset + it.size <= list.layoutInfo.viewportEndOffset } == true
+        val cue = if (sel.intValue < items.lastIndex) 26 * density else 0f      // the last bit is under the arrow
+        val fits = seen.firstOrNull { it.index == sel.intValue }?.let { it.offset >= 0 && it.offset + it.size + cue <= list.layoutInfo.viewportEndOffset } == true
         if (!fits) list.animateScrollToItem(maxOf(0, sel.intValue - 2))
     }
     OnPad { p ->
@@ -279,15 +308,15 @@ fun toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) =
             else -> onPad(p)
         }
     }
-    LazyColumn(modifier.clip(RoundedCornerShape(6.dp)).background(look.card), list, PaddingValues(vertical = 6.dp)) {
+    Box(modifier) { LazyColumn(Modifier.clip(RoundedCornerShape(6.dp)).background(look.card), list, PaddingValues(vertical = if (tight) 2.dp else 6.dp)) {
         itemsIndexed(items) { i, x ->
-            if (x.head) T(x.title.uppercase(), 11.sp, look.accent, FontWeight.Bold, modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp))
+            if (x.head) T(x.title.uppercase(), 11.sp, look.accent, FontWeight.Bold, modifier = Modifier.padding(start = 16.dp, top = if (tight) 6.dp else 12.dp, bottom = if (tight) 1.dp else 4.dp))
             else {
                 val on = i == sel.intValue
                 val fg = if (on) Color.White else look.text
                 Row(
                     Modifier.fillMaxWidth().then(if (on) Modifier.background(Brush.verticalGradient(listOf(lerp(look.swirl, Color.Black, .22f), lerp(look.swirl, Color.Black, .48f)))) else Modifier)
-                        .semantics { selected = on }.clickable(x.onClick != null) { pads.heard(Pad.A); sel.intValue = i; x.onClick?.invoke() }.padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 32.dp),
+                        .semantics { selected = on }.clickable(x.onClick != null) { pads.heard(Pad.A); sel.intValue = i; x.onClick?.invoke() }.padding(horizontal = 16.dp, vertical = if (tight) 4.dp else 8.dp).heightIn(min = if (tight) 26.dp else 32.dp),
                     Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
                 ) {
                     if (x.image != null) Picture(x.image, Modifier.size(40.dp).clip(RoundedCornerShape(4.dp)))
@@ -298,6 +327,11 @@ fun toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) =
                     if (x.value.isNotEmpty()) T(x.value, 13.sp, if (on) fg else look.accent, FontWeight.SemiBold, modifier = Modifier.widthIn(max = 200.dp))
                 }
             }
+        }
+    }
+        // There is more below.
+        if (list.canScrollForward) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(26.dp).background(Brush.verticalGradient(listOf(look.card.copy(alpha = 0f), look.card.copy(alpha = 1f)))), Alignment.BottomCenter) {
+            Icon(Icons.Default.KeyboardArrowDown, "More below", Modifier.size(22.dp), look.accent)
         }
     }
 }
@@ -312,46 +346,97 @@ fun toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) =
 
 // ---- Questions on top of a page ----
 
-/** Drawn inside the window instead of as dialogs, so the gamepad works in them the same way. */
+/** Every popup in Simu is one of these, drawn by Popup. Inside the window instead of as dialogs, so the gamepad works in them the same way. */
 sealed interface Ask
-class Choose(val title: String, val text: String = "", val items: List<Item>) : Ask
+class Choose(val title: String, val text: String = "", val icon: ImageVector = Icons.Default.Tune, val items: List<Item>) : Ask
 class Type(val title: String, val text: String = "", val start: String = "", val secret: Boolean = false, val done: (String) -> Unit) : Ask
+/** Something that is running; closes by itself when work becomes null. B hides it, and the work goes on. */
+class Progress(val title: String, val icon: ImageVector, val work: StateFlow<Work?>, val stop: () -> Unit) : Ask
+
+/** The round green badge of popups and messages. */
+@Composable private fun Badge(icon: ImageVector, size: Dp, color: Color = Color(0xFF6DB61B)) = Box(
+    Modifier.size(size).clip(CircleShape).background(Brush.verticalGradient(listOf(Color(0xFFF4F7F2), Color(0xFFB4BDB2)))).padding(size * .08f).clip(CircleShape)
+        .background(Brush.verticalGradient(listOf(lerp(color, Color.White, .35f), color, lerp(color, Color.Black, .35f)))), Alignment.Center,
+) { Icon(icon, null, Modifier.size(size * .52f), Color.White) }
+
+private val BAND = listOf(Color(0xFF5D665C), Color(0xFF363D36), Color(0xFF232823))
+
+/** The one frame around all of them: a dark glass band with badge and title, the content, and the buttons. */
+@Composable fun Popup(title: String, icon: ImageVector, close: () -> Unit, hints: List<Pair<Pad, String>>, content: @Composable ColumnScope.() -> Unit) {
+    val look = LocalLook.current
+    val pads = LocalPads.current
+    val show = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { show.animateTo(1f, spring(dampingRatio = .8f, stiffness = Spring.StiffnessMedium)) }
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .55f)).clickable(remember { MutableInteractionSource() }, null) { pads.heard(Pad.B); close() }.imePadding(), Alignment.Center) {
+        Column(
+            Modifier.padding(12.dp).widthIn(max = 520.dp).fillMaxWidth().graphicsLayer { alpha = show.value.coerceIn(0f, 1f); scaleX = .9f + .1f * show.value; scaleY = scaleX }
+                .clip(RoundedCornerShape(10.dp)).background(look.card.copy(alpha = 1f)).border(2.dp, Color.White.copy(alpha = .8f), RoundedCornerShape(10.dp)).clickable(remember { MutableInteractionSource() }, null) {},
+        ) {
+            Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(BAND)).padding(horizontal = 14.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Badge(icon, 34.dp)
+                T(title, 19.sp, Color.White, FontWeight.Light, 2, Modifier.weight(1f))
+            }
+            Box(Modifier.fillMaxWidth().height(3.dp).background(Brush.horizontalGradient(listOf(look.swirl, look.swirl.copy(alpha = .15f)))))
+            Column(Modifier.weight(1f, false).padding(start = 14.dp, end = 14.dp, top = 10.dp), Arrangement.spacedBy(8.dp), content = content)
+            Hints(*hints.toTypedArray(), modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+        }
+    }
+}
 
 @Composable fun AskOverlay(ask: Ask, close: () -> Unit) {
     val look = LocalLook.current
     val pads = LocalPads.current
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .5f)).clickable(remember { MutableInteractionSource() }, null) { pads.heard(Pad.B); close() }.imePadding(), Alignment.Center) {
-        Column(
-            Modifier.padding(12.dp).widthIn(max = 520.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(look.card.copy(alpha = 1f)).border(2.dp, Color.White.copy(alpha = .8f), RoundedCornerShape(8.dp))
-                .clickable(remember { MutableInteractionSource() }, null) {}.padding(16.dp),
-            Arrangement.spacedBy(8.dp),
-        ) {
-            when (ask) {
-                is Choose -> {
-                    T(ask.title, 20.sp, weight = FontWeight.Light, lines = 2)
-                    if (ask.text.isNotEmpty()) T(ask.text, 13.sp, look.dim, lines = 8)
-                    val sel = remember(ask) { mutableIntStateOf(0) }
-                    Menu(ask.items.map { x -> Item(x.title, x.detail, x.value, x.image, x.head, x.onClick?.let { { close(); it() } }) }, sel, Modifier.weight(1f, false)) { if (it == Pad.B) close(); true }
-                    Hints(Pad.A to "Select", Pad.B to "Back")
+    when (ask) {
+        is Choose -> Popup(ask.title, ask.icon, close, listOf(Pad.A to "Select", Pad.B to "Back")) {
+            if (ask.text.isNotEmpty()) T(ask.text, 13.sp, look.dim, lines = 9)
+            val sel = remember(ask) { mutableIntStateOf(0) }
+            Menu(ask.items.map { x -> Item(x.title, x.detail, x.value, x.image, x.head, x.onClick?.let { { close(); it() } }) }, sel, Modifier.weight(1f, false), true) { if (it == Pad.B || it == Pad.START) close(); true }
+        }
+        is Progress -> {
+            val w by ask.work.collectAsState()
+            LaunchedEffect(w == null) { if (w == null) close() }
+            Popup(ask.title, ask.icon, close, listOf(Pad.A to "Select", Pad.B to "Hide")) {
+                T(w?.detail.orEmpty(), 14.sp, lines = 2)
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    Bar(w?.part ?: 0f, Modifier.weight(1f))
+                    T("${((w?.part ?: 0f) * 100).toInt()}%", 14.sp, look.accent, FontWeight.SemiBold)
                 }
-                is Type -> {
-                    T(ask.title, 20.sp, weight = FontWeight.Light)
-                    if (ask.text.isNotEmpty()) T(ask.text, 13.sp, look.dim, lines = 4)
-                    var v by remember(ask) { mutableStateOf(TextFieldValue(ask.start, TextRange(ask.start.length))) }
-                    val focus = remember { FocusRequester() }
-                    fun done() { close(); ask.done(v.text) }
-                    OnPad { when (it) { Pad.A, Pad.START -> { done(); true }; Pad.B -> { close(); true }; else -> null } }
-                    BasicTextField(
-                        v, { v = it }, Modifier.fillMaxWidth().focusRequester(focus).testTag("text").background(Color.White, RoundedCornerShape(4.dp)).border(2.dp, look.accent, RoundedCornerShape(4.dp)).padding(12.dp),
-                        singleLine = true, textStyle = TextStyle(Color(0xFF222222), 17.sp),
-                        visualTransformation = if (ask.secret) PasswordVisualTransformation() else VisualTransformation.None,
-                        keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, false, if (ask.secret) KeyboardType.Password else KeyboardType.Text, ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { pads.heard(Pad.A); done() }),
-                    )
-                    LaunchedEffect(ask) { focus.requestFocus() }
-                    Hints(Pad.A to "Done", Pad.B to "Cancel")
-                }
+                Menu(listOf(Item("Hide", "It goes on while you do something else", onClick = close), Item("Stop") { ask.stop(); close() }), remember(ask) { mutableIntStateOf(0) }, Modifier.weight(1f, false), true) { if (it == Pad.B) close(); true }
             }
+        }
+        is Type -> {
+            var v by remember(ask) { mutableStateOf(TextFieldValue(ask.start, TextRange(ask.start.length))) }
+            fun done() { close(); ask.done(v.text) }
+            Popup(ask.title, Icons.Default.Keyboard, close, listOf(Pad.A to "Done", Pad.B to "Cancel")) {
+                if (ask.text.isNotEmpty()) T(ask.text, 13.sp, look.dim, lines = 4)
+                val focus = remember { FocusRequester() }
+                OnPad { when (it) { Pad.A, Pad.START -> { done(); true }; Pad.B -> { close(); true }; else -> null } }
+                BasicTextField(
+                    v, { v = it }, Modifier.fillMaxWidth().focusRequester(focus).testTag("text").background(Color.White, RoundedCornerShape(4.dp)).border(2.dp, look.accent, RoundedCornerShape(4.dp)).padding(12.dp),
+                    singleLine = true, textStyle = TextStyle(Color(0xFF222222), 17.sp),
+                    visualTransformation = if (ask.secret) PasswordVisualTransformation() else VisualTransformation.None,
+                    keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, false, if (ask.secret) KeyboardType.Password else KeyboardType.Text, ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { pads.heard(Pad.A); done() }),
+                )
+                LaunchedEffect(ask) { focus.requestFocus() }
+            }
+        }
+    }
+}
+
+/** A short message in the same style: a glass capsule that opens from its badge. */
+@Composable fun BoxScope.NoticeView(n: Notice) {
+    val show = remember(n) { Animatable(0f) }
+    LaunchedEffect(n) { show.animateTo(1f, spring(dampingRatio = .75f, stiffness = Spring.StiffnessMediumLow)) }
+    Row(
+        Modifier.align(Alignment.BottomCenter).padding(24.dp).widthIn(max = 560.dp).graphicsLayer { alpha = (show.value * 2).coerceIn(0f, 1f); scaleX = .35f + .65f * show.value; scaleY = .8f + .2f * show.value }
+            .clip(CircleShape).background(Brush.verticalGradient(BAND)).border(2.dp, Color.White.copy(alpha = .55f), CircleShape).padding(start = 6.dp, end = 24.dp, top = 6.dp, bottom = 6.dp),
+        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+    ) {
+        Badge(if (n.title.isEmpty()) Icons.Default.Info else Icons.Default.EmojiEvents, 42.dp, if (n.title.isEmpty()) Color(0xFF6DB61B) else Color(0xFFD99A00))
+        Column {
+            if (n.title.isNotEmpty()) T(n.title, 14.sp, Color.White, FontWeight.SemiBold)
+            T(n.text, 13.sp, Color.White.copy(alpha = .92f), lines = 4)
         }
     }
 }

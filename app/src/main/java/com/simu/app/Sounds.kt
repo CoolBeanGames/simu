@@ -9,16 +9,18 @@ import java.io.File
 enum class Sound(val volume: Float) { CHANGE(.35f), SELECT(.35f), BACK(.45f), TROPHY(.8f), UPDATE(.7f) }
 
 /**
- * Short sounds for the menus. The files (change.wav, select.wav...) only come along in a personal build, as assets in "sounds".
- * They are kept in private storage, so updates without them don't take them away. Without files everything stays silent.
+ * Short sounds for the menus: Simu's own (assets in "menu", made by tools/sounds.py), or others that came along in a personal build as assets
+ * in "sounds". Those are kept in private storage, so updates without them don't take them away.
  */
-open class Sounds(ctx: Context, private val settings: Settings) {
+open class Sounds(private val ctx: Context, private val settings: Settings) {
     private val dir = File(ctx.filesDir, "sounds")
     private val ids = HashMap<Sound, Int>()
     private val loaded = HashSet<Int>()
     private var waiting: Pair<Sound, Long>? = null
     private var acted = 0L
     private var pool: SoundPool? = null
+    /** Whether there are sounds besides Simu's own. */
+    val others: Boolean
 
     init {
         try {
@@ -29,16 +31,22 @@ open class Sounds(ctx: Context, private val settings: Settings) {
                 tmp.replace(File(dir, n))
             }
         } catch (e: Exception) { Log.w("Sounds", e) }
-        val have = Sound.entries.associateWith { File(dir, "${it.name.lowercase()}.wav") }.filterValues { it.length() > 0 }
-        if (have.isNotEmpty()) pool = SoundPool.Builder().setMaxStreams(4)
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build().also { p ->
-                p.setOnLoadCompleteListener { _, id, status -> ready(id, status == 0) }
-                synchronized(this) { have.forEach { (s, f) -> ids[s] = p.load(f.path, 1) } }
-            }
+        others = Sound.entries.all { file(it).length() > 0 }
+        load()
     }
 
-    /** Whether this copy of Simu has sounds at all. */
-    val any get() = ids.isNotEmpty()
+    private fun file(s: Sound) = File(dir, "${s.name.lowercase()}.wav")
+
+    /** Also after the choice between the two sets changed. */
+    @Synchronized fun load() {
+        pool?.release(); ids.clear(); loaded.clear()
+        try {
+            val p = SoundPool.Builder().setMaxStreams(4).setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build()
+            pool = p
+            p.setOnLoadCompleteListener { from, id, status -> if (from === pool) ready(id, status == 0) }
+            for (s in Sound.entries) ids[s] = if (others && !settings.on("sounds.theme")) p.load(file(s).path, 1) else ctx.assets.openFd("menu/${s.name.lowercase()}.wav").use { p.load(it, 1) }
+        } catch (e: Exception) { Log.w("Sounds", e) }
+    }
 
     fun play(s: Sound) {
         if (!settings.on("sounds", true)) return

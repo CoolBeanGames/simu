@@ -9,7 +9,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -52,11 +55,19 @@ class ArtStore(private val ctx: Context, private val store: Store, private val r
     /** Looks once for every game without a cover; again = also those nothing was found for before. */
     fun fetchMissing(again: Boolean = false) {
         if (!again && !store.settings.on("art.auto", true)) return
-        synchronized(this) { if (_progress.value != null) return; _progress.value = ArtProgress(0, 0, 0) }
+        scrape(store.library.value.games.filter { g -> fileOf(g.id).let { !it.exists() || (again && it.length() == 0L) } })
+    }
+
+    /** The same for a popup. */
+    val work = _progress.map { p -> p?.let { Work("Scraping covers", if (it.total == 0) "Getting ready" else "${it.done} of ${it.total} · ${it.found} found", it.done / maxOf(1f, it.total.toFloat())) } }.stateIn(store.scope, SharingStarted.Eagerly, null)
+
+    /** Asks the sources for these games, whether they have a cover or not. False when a search is already running. */
+    fun scrape(games: List<Game>, then: (Int) -> Unit = {}): Boolean {
+        synchronized(this) { if (_progress.value != null) return false; _progress.value = ArtProgress(0, 0, 0) }
         stop = false
         store.scope.launch {
+            var found = 0
             try {
-                val games = store.library.value.games.filter { g -> fileOf(g.id).let { !it.exists() || (again && it.length() == 0L) } }
                 _progress.value = ArtProgress(0, games.size, 0)
                 val four = Semaphore(4)
                 coroutineScope {
@@ -66,11 +77,16 @@ class ArtStore(private val ctx: Context, private val store: Store, private val r
                         _progress.update { it?.copy(done = it.done + 1, found = it.found + if (got) 1 else 0) }
                     } } }.awaitAll()
                 }
+                found = _progress.value?.found ?: 0
             } finally {
                 _progress.value = null
             }
+            then(found)
         }
+        return true
     }
+
+    fun copy(from: Game, to: Game) { cover(from)?.let { it.copyTo(fileOf(to.id), overwrite = true); version.update { v -> v + 1 } } }
 
     fun cancel() { stop = true }
 

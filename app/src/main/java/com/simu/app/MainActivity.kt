@@ -28,6 +28,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -78,7 +80,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(saved)
         enableEdgeToEdge()
         turn()
-        pads.heard = { if (it == Pad.A) app.sounds.play(Sound.SELECT) else if (it == Pad.B) app.sounds.play(Sound.BACK) }
+        pads.heard = { if (it == Pad.A || it == Pad.START) app.sounds.play(Sound.SELECT) else if (it == Pad.B) app.sounds.play(Sound.BACK) }
         pads.moved = { app.sounds.play(Sound.CHANGE) }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() { if (!pads.send(Pad.B) && !isHome()) moveTaskToBack(true) }
@@ -89,10 +91,10 @@ class MainActivity : ComponentActivity() {
     private val songPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) app.store.scope.launch {
             val ok = app.music.choose(uri)
-            runOnUiThread { if (ok) app.music.update(again = true) else app.store.toast.value = "Android can't play that file." }
+            runOnUiThread { if (ok) app.music.update(again = true) else app.store.say("Android can't play that file.") }
         }
     }
-    fun pickSong() { runCatching { songPicker.launch(arrayOf("audio/*")) }.onFailure { app.store.toast.value = "This device has no file picker." } }
+    fun pickSong() { runCatching { songPicker.launch(arrayOf("audio/*")) }.onFailure { app.store.say("This device has no file picker.") } }
 
     override fun onPause() { super.onPause(); app.music.hide() }
     override fun onStop() { super.onStop(); if (!isChangingConfigurations) app.left() }
@@ -162,10 +164,10 @@ class MainActivity : ComponentActivity() {
         if (on) runCatching { startActivity(Intent(ACTION_HOME_SETTINGS)) }
     }
 
-    fun browse(url: String) { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure { app.store.toast.value = "Open $url in a browser" } }
+    fun browse(url: String) { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure { app.store.say("Open $url in a browser") } }
 
-    fun play(g: Game) { app.emulators.launch(this, g)?.let { app.store.toast.value = it } }
-    fun play(a: AndroidApp) { app.emulators.launch(this, a)?.let { app.store.toast.value = it } }
+    fun play(g: Game) { app.emulators.launch(this, g)?.let { why -> nav.ask = Choose("Couldn't start ${g.title}", why, Icons.Default.Warning, listOf(Item("OK") {}, Item("Emulator settings") { nav.open(ListPage("emulators")) })) } }
+    fun play(a: AndroidApp) { app.emulators.launch(this, a)?.let { app.store.say(it) } }
 }
 
 @Composable fun Root(a: MainActivity) {
@@ -191,14 +193,16 @@ class MainActivity : ComponentActivity() {
                     // Where Android allows it, the update goes in by itself when Simu is left. Otherwise ask, once per version.
                     if (settings["update.auto"] == "0" || settings["update.asked"] == v || a.app.updater.canInstallQuietly() || nav.ask != null) return@LaunchedEffect
                     a.app.store.settings["update.asked"] = v
-                    nav.ask = Choose("Simu $v is ready", "Android asks you to confirm this first update. Later ones go in by themselves when you leave Simu.", listOf(Item("Update now") { a.app.updater.install() }, Item("Later") {}))
+                    nav.ask = Choose("Simu $v is ready", "Android asks you to confirm this first update. Later ones go in by themselves when you leave Simu.", items = listOf(Item("Update now") { a.app.updater.install() }, Item("Later") {}))
                 }
-                val toast by a.app.store.toast.collectAsStateWithLifecycle()
-                toast?.let { t ->
-                    LaunchedEffect(t) { delay(2500L + t.length * 40); a.app.store.toast.value = null }
-                    Box(Modifier.align(Alignment.BottomCenter).padding(24.dp).widthIn(max = 560.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xEE1E241E)).padding(horizontal = 20.dp, vertical = 12.dp)) { T(t, 14.sp, Color.White, lines = 5) }
+                val done by a.app.converter.done.collectAsStateWithLifecycle()
+                LaunchedEffect(done, nav.ask) { done?.let { if (nav.ask == null) { a.app.converter.done.value = null; nav.ask = converted(a, it) } } }
+                val notice by a.app.store.notice.collectAsStateWithLifecycle()
+                notice?.let { t ->
+                    LaunchedEffect(t) { delay(2500L + (t.title + t.text).length * 40); a.app.store.notice.compareAndSet(t, null) }
                 }
                 nav.ask?.let { q -> key(q) { AskOverlay(q) { if (nav.ask === q) nav.ask = null } } }
+                notice?.let { NoticeView(it) }
             }
         }
     }

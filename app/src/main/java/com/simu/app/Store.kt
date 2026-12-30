@@ -51,6 +51,9 @@ data class Library(val games: List<Game> = emptyList(), val scanning: Boolean = 
     val byId by lazy { games.associateBy { it.id } }
 }
 
+/** A short message. With a title it is about a trophy. */
+data class Notice(val text: String, val title: String = "")
+
 /** The person's games, settings and history on this device. */
 class Store(private val ctx: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -72,7 +75,8 @@ class Store(private val ctx: Context) {
     fun ownXp() = buildProfile(_stats.value).xp
 
     /** Shown for a moment at the bottom of the screen. */
-    val toast = MutableStateFlow<String?>(null)
+    val notice = MutableStateFlow<Notice?>(null)
+    fun say(text: String) { notice.value = Notice(text) }
 
     private fun statsOf(owner: String) = AtomicFile(File(ctx.filesDir, if (owner.isEmpty()) "stats.json" else "stats-$owner.json"))
     private fun read(f: AtomicFile) = f.text()?.let { t -> runCatching { Stats.fromJson(t) }.onFailure { Log.w("Store", it) }.getOrNull() } ?: Stats()
@@ -150,6 +154,7 @@ open class App : Application() {
     lateinit var updater: Updater
     lateinit var music: Music
     lateinit var sounds: Sounds
+    lateinit var converter: Converter
     val accountsReady get() = BuildConfig.GOOGLE_CLIENT.isNotEmpty() && BuildConfig.OWN_KEY.isNotEmpty()
 
     /** Tests replace these. */
@@ -169,10 +174,11 @@ open class App : Application() {
         account = AccountStore(this, store, a, o)
         updater = Updater(this, ::download)
         music = Music(this, store)
+        converter = Converter(this)
         sounds = Sounds(this, store.settings)
         store.onAwards = { got ->
             sounds.play(Sound.TROPHY)
-            store.toast.value = (if (got.size == 1) "Trophy unlocked: " else "Trophies unlocked: ") + got.joinToString { it.title } + " · ${got.sumOf { it.xp }} XP"
+            store.notice.value = Notice(got.joinToString { it.title } + " · ${got.sumOf { it.xp }} XP", if (got.size == 1) "Trophy unlocked" else "Trophies unlocked")
         }
         runCatching {
             getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
@@ -181,11 +187,19 @@ open class App : Application() {
         }
     }
 
+    /** A playlist or converted file takes the place of a game: its favorite mark, cover and emulator go along. Play time stays with the old file. */
+    fun inherit(from: Game, to: Game) {
+        val now = System.currentTimeMillis()
+        store.change(quiet = true) { s -> if (s.fav(from.id) && !s.fav(to.id)) s.toggleFav(from.id, now).toggleFav(to.id, now) else s }
+        store.settings["core:${from.id}"].let { if (it.isNotEmpty()) store.settings["core:${to.id}"] = it }
+        art.copy(from, to)
+    }
+
     private var refreshed = 0L
 
     /** Simu went off screen: the moment to put in an update without getting in anyone's way. Not while a game runs or files are moving. */
     fun left() {
-        if (store.settings["session"].isEmpty() && FtpService.address.value == null && !drive.state.value.busy && store.settings.on("update.auto", true)) updater.installQuietly()
+        if (store.settings["session"].isEmpty() && converter.state.value == null && FtpService.address.value == null && !drive.state.value.busy && store.settings.on("update.auto", true)) updater.installQuietly()
     }
 
     /** Coming back to Simu, from a game or anything else. */

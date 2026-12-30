@@ -7,7 +7,7 @@
 - RetroAchievements count toward the level, but for far less XP than anything else (1 each).
 - Google Drive sync and being the home screen are optional.
 - The games folder gets the folders in `Scanner.STARTERS` at every scan, unless the system already has one under another name.
-- Quiet looping background music while Simu is open: an original theme (`tools/theme.py`), approved by the owner. The owner's own song and menu sounds are Microsoft's, so they are never published: they come in a personal build (below).
+- Quiet looping background music while Simu is open: an original theme (`tools/theme.py`), approved by the owner. Simu's menu sounds (`tools/sounds.py`) are original and approved too. The owner's own song and menu sounds are Microsoft's, so they are never published: they come in a personal build (below).
 - Commit and release every change; the app updates itself from GitHub.
 
 ## Limits to respect
@@ -21,6 +21,8 @@ From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, S
 |---|---|
 | `Systems.kt`, `Library.kt` | The consoles with their cores and numbers at each service; scanning folders |
 | `Store.kt`, `Stats.kt`, `Profile.kt` | App class, settings, library; history that merges between devices; XP and awards |
+| `Discs.kt`, `Chd.kt` | Playlists for games on several discs, conversion jobs; writing CHD files |
+| `Options.kt` | The menus behind Start, long press and right click |
 | `Emulators.kt`, `GameProvider.kt` | Starting games and apps; handing a file to PPSSPP |
 | `RetroAchievements.kt`, `Art.kt` | Achievements and matching games to them; cover sources |
 | `Account.kt`, `SinkAccount.kt`, `Firebase.kt` | Sign-in and sync over REST, from Game Tracker |
@@ -29,6 +31,10 @@ From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, S
 | `MainActivity.kt`, `Dashboard.kt`, `Pages.kt` | Navigation, the tabs, everything opened from them |
 
 ## Good to know
+- Popups: always `nav.ask` with a `Choose`, `Type` or `Progress`, all drawn by `Popup` in `Nxe.kt`. Short messages: `store.say(...)`. Never another kind of dialog.
+- CHD: written in Kotlin with zlib only (no LZMA or FLAC, so CDs with much music shrink less than with chdman). Every file is read back and compared before it gets its name. After changing `Chd.kt`, run the tests and `python tools/chd.py path/to/chdman.exe` (chdman comes with MAME for Windows). Not supported: `.gdi`, `.ccd`, `.cso`, and cue sheets with WAVE or MP3 files.
+- Converting never deletes. A `.chd` hides a `.cue`, `.iso`, `.bin` or `.img` of the same name next to it; deleting the originals is the person's choice in the popup at the end.
+- A playlist or CHD is a new `Game.id`. `App.inherit` brings the favorite mark, cover and emulator along, but not play time.
 - Gamepad: `MainActivity.dispatchKeyEvent` turns keys into `Pad`, and the newest `OnPad` on screen hears them first. There is no Compose focus, and questions are drawn in the window instead of as dialogs, so this holds everywhere.
 - RetroArch answers `QUERY_INSTALLED_CORES` with its cores. Older versions don't, and then the first core in the list is assumed.
 - RetroArch's config can't be read on Android 11+, so save folders are its defaults unless the person picks others.
