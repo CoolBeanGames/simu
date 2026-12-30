@@ -1,5 +1,6 @@
 package com.simu.app
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -40,8 +41,12 @@ fun duration(seconds: Long) = when {
 fun number(n: Int): String = "%,d".format(n)
 fun plural(n: Int, one: String, many: String = one + "s") = "${number(n)} ${if (n == 1) one else many}"
 
-/** A Sink picture is a data URL. */
-fun photo(s: String): Any? = if (s.startsWith("data:")) runCatching { java.nio.ByteBuffer.wrap(Base64.getMimeDecoder().decode(s.substringAfter(','))) }.getOrNull() else s.ifEmpty { null }
+/** A Sink picture is a small JPEG in base64: with "data:image/jpeg;base64," in front, or, from Sink itself, without. */
+fun photo(s: String): Any? = when {
+    s.isEmpty() -> null
+    s.startsWith("https://") -> s
+    else -> runCatching { Base64.getMimeDecoder().decode(s.substringAfter("base64,")).let { BitmapFactory.decodeByteArray(it, 0, it.size) } }.getOrNull()
+}
 
 /** Achievements of a library game, once they are loaded. */
 @Composable fun raGame(app: App, g: Game?): RaGame? {

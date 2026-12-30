@@ -212,6 +212,21 @@ class SettingsUiTest : UiTest() {
         assertFalse("not installed by itself yet, so Android has to ask", a.app.updater.canInstallQuietly())
     }
 
+    @Test fun theProfilePictureShowsInTheCorner() {
+        val jpeg = java.io.ByteArrayOutputStream().also { o -> Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFFF00FF.toInt()) }.compress(Bitmap.CompressFormat.JPEG, 90, o) }.toByteArray()
+        val plain = java.util.Base64.getEncoder().encodeToString(jpeg)
+        assertTrue(photo("data:image/jpeg;base64,$plain") is Bitmap); assertTrue(photo(plain) is Bitmap); assertNull(photo("")); assertNull(photo("nonsense"))
+        val s = Session("u", "r")
+        File(a.noBackupFilesDir, "account.json").writeText(Identity(s, "ann", "k".repeat(30), s, "Ann", plain, "hi").toJson())
+        val (x, y) = a.app.projects()
+        ui.runOnUiThread { a.app.account = AccountStore(a.app, store, x, y); a.nav.open(ListPage("account")) }
+        ui.waitForIdle(); press(B); waitText("Ann"); Thread.sleep(500); shot("20-photo")
+        // Magenta in the top right corner, which nothing else in Simu has.
+        val b = android.graphics.BitmapFactory.decodeFile("build/screens/20-photo.png")
+        val seen = (b.width * 3 / 4 until b.width).sumOf { i -> (0 until b.height / 5).count { j -> b.getPixel(i, j).let { c -> android.graphics.Color.red(c) > 230 && android.graphics.Color.green(c) < 40 && android.graphics.Color.blue(c) > 230 } } }
+        assertTrue("$seen", seen > 4000)
+    }
+
     @Test fun searchTypesAndFinds() {
         load(); press(Y); ui.onNodeWithTag("text").performTextInput("metroid"); shot("16-search")
         ui.onNodeWithTag("text").performImeAction()

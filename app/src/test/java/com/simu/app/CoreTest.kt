@@ -36,6 +36,17 @@ class CoreTest {
         assertEquals(Systems.all.size, Systems.all.map { it.id }.toSet().size)
     }
 
+    @Test fun missingFoldersAreMade() {
+        file("PS1/Crash.chd"); file("snes/a.sfc", "keep"); file("my roms/b.gb")
+        fun names() = tmp.root.list()!!.toSet()
+        Scanner.addFolders(tmp.root, mapOf("my roms" to "gb"))
+        assertEquals(setOf("PS1", "snes", "my roms", "nes", "psp", "gbc", "gba", "n64", "gcn", "dreamcast", "genesis", "saturn", "jaguar"), names())
+        assertEquals("keep", File(tmp.root, "snes/a.sfc").readText())
+        file("gcn/Metroid Prime.rvz"); assertTrue("gc/Metroid Prime.rvz" in scan())
+        val before = names(); Scanner.addFolders(tmp.root, mapOf("my roms" to "gb")); assertEquals(before, names())
+        val empty = tmp.newFolder("empty"); Scanner.addFolders(empty); assertEquals(Scanner.STARTERS.toSet(), empty.list()!!.toSet())
+    }
+
     @Test fun titlesReadWell() {
         assertEquals("The Legend of Zelda - A Link to the Past", titleOf("Legend of Zelda, The - A Link to the Past (USA) (Rev 1)"))
         assertEquals("Final Fantasy VII (Disc 2)", titleOf("Final Fantasy VII (USA) (Disc 2) [!]"))
