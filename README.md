@@ -6,6 +6,7 @@ An Android front end for emulators, styled after the Xbox 360's NXE dashboard. I
 - **Achievements:** sign in to RetroAchievements with your user name and web API key.
 - **Account:** the shared Sink account. Play history, favorites and level follow you.
 - **Artwork:** covers, screenshots, logos and square pictures, also for Android games, from pictures on the device, Libretro Thumbnails, RetroAchievements and Google Play; with your own keys also ScreenScraper, SteamGridDB, TheGamesDB and IGDB.
+- **Bulk select:** mark several games, then delete, scrape, convert or make playlists for all of them.
 - **Batteries:** the device, a wireless gamepad and Bluetooth headphones, in the corner of every screen.
 - **Your own touch:** a song per game that plays while it is in front, and a picture per system.
 - **Optional:** save sync with Google Drive, an FTP server for copying games, use as home screen.

@@ -33,12 +33,13 @@ fun gameMenu(a: MainActivity, g: Game) {
         Item("Play") { a.play(g) },
         Item("Details", "Achievements, emulator and file") { a.nav.open(GamePage(g)) },
         favorite(a, g),
+        several(a, g),
         discs?.let { d -> if (d.size > 1) Item("Generate playlist", "Puts ${d.size} discs behind one entry and hides them") { makePlaylists(a, listOf(d)) } else Item("Generate playlist", "No other disc of this game was found") },
         if (g.file.extension.equals("m3u", true)) Item("Remove playlist", "Shows the discs one by one again") { removePlaylist(a, g) } else null,
         if (app.converter.sources(listOf(g)).isNotEmpty()) Item("Convert to CHD", "The same game in a smaller file") { convert(a, listOf(g), g.title) } else null,
         *artwork(a, g),
         head("File"),
-        if (g.file.extension.equals("m3u", true)) Item("Delete with all discs", "The playlist and every disc in it") { delete(a, g) } else Item("Delete", "Removes the game from this device") { delete(a, g) },
+        if (g.file.extension.equals("m3u", true)) Item("Delete with all discs", "The playlist and every disc in it") { delete(a, listOf(g)) } else Item("Delete", "Removes the game from this device") { delete(a, listOf(g)) },
         head("Simu"),
         Item("Search") { search(a.nav) },
     ))
@@ -60,6 +61,7 @@ fun systemMenu(a: MainActivity, id: String, title: String, all: List<Entry>) {
     val games = all.filterIsInstance<Game>()
     val sets = playlists(games)
     a.nav.ask = Choose("$title · ${plural(all.size, "game")}", "", Icons.Default.Folder, items = listOfNotNull(
+        if (all.isNotEmpty()) Item("Select several", "Then delete, scrape, convert or make playlists in one go") { SystemPage(id).let { a.nav.open(it); a.nav.pick(it, emptySet()) } } else null,
         system?.let { Item("Play with", value = coreName(app.emulators.chosen(it))) { a.nav.open(ListPage("core:${it.id}")) } },
         if (sets.isNotEmpty() || id in DISCS) allPlaylists(a, sets) else null,
         if (system != null && "chd" in system.exts) Item("Convert all to CHD", "Every .cue, .iso and .bin in this folder") { convert(a, games, title) } else null,
@@ -90,7 +92,7 @@ fun simuMenu(a: MainActivity) {
 }
 
 fun appMenu(a: MainActivity, x: AndroidApp) {
-    a.nav.ask = Choose(x.label, "", Icons.Default.Android, items = listOf(Item("Open") { a.play(x) }, favorite(a, x), Item("App info") { a.app.emulators.openInfo(a, x.pkg) }, *artwork(a, x), Item("Uninstall", "Android asks you to confirm") { a.uninstall(x) }, head("Simu"), Item("Search your games") { search(a.nav) }))
+    a.nav.ask = Choose(x.label, "", Icons.Default.Android, items = listOfNotNull(Item("Open") { a.play(x) }, favorite(a, x), several(a, x), Item("App info") { a.app.emulators.openInfo(a, x.pkg) }, *artwork(a, x), Item("Uninstall", "Android asks you to confirm") { a.uninstall(x) }, head("Simu"), Item("Search your games") { search(a.nav) }))
 }
 
 // ---- Artwork ----
@@ -154,25 +156,78 @@ private fun removePlaylist(a: MainActivity, g: Game) {
 }
 
 /** Lists what goes, and only then deletes. Saves, history and artwork stay. */
-private fun delete(a: MainActivity, g: Game) {
+private fun delete(a: MainActivity, going: List<Game>) {
     val app = a.app
     if (app.converter.state.value != null) { app.store.say("Wait until the conversion is finished."); return }
+    val what = going.singleOrNull()?.title ?: plural(going.size, "game")
     app.store.scope.launch {
-        val files = Discs.files(g, app.store.library.value.games)
-        val old = if (g.file.extension.equals("chd", true)) Chd.SOURCES.any { File(g.file.parentFile, "${g.stem}.$it").isFile } else false
+        val files = Discs.files(going, app.store.library.value.games)
+        val old = going.any { g -> g.file.extension.equals("chd", true) && Chd.SOURCES.any { File(g.file.parentFile, "${g.stem}.$it").isFile } }
         a.ui {
-            if (files.isEmpty()) a.nav.ask = Choose("Nothing to delete", "The files of ${g.title} aren't there any more, or another game uses them.", Icons.Default.Warning, listOf(Item("OK") {}))
-            else a.nav.ask = Choose("Delete ${g.title}?", "This deletes ${plural(files.size, "file")}, ${size(files.sumOf { it.length() })}. It can't be undone. Your saves stay." + (if (old) " The files it was converted from stay too, and show up again." else "") + "\n" + files.take(8).joinToString("\n") { it.name } + if (files.size > 8) "\nand ${files.size - 8} more" else "", Icons.Default.Warning,
+            if (files.isEmpty()) a.nav.ask = Choose("Nothing to delete", "The files of $what aren't there any more, or another game uses them.", Icons.Default.Warning, listOf(Item("OK") {}))
+            else a.nav.ask = Choose("Delete $what?", "This deletes ${plural(files.size, "file")}, ${size(files.sumOf { it.length() })}. It can't be undone. Your saves stay." + (if (old) " Files that were converted stay too, and show up again." else "") + "\n" + files.take(8).joinToString("\n") { it.name } + if (files.size > 8) "\nand ${files.size - 8} more" else "", Icons.Default.Warning,
                 listOf(Item("Cancel") {}, Item(if (files.size == 1) "Delete" else "Delete ${files.size} files") {
+                    a.nav.picking = null
                     app.store.scope.launch {
                         val left = files.count { !it.delete() && it.exists() }
-                        app.store.say(if (left == 0) "${g.title} deleted" else "${plural(left, "file")} couldn't be deleted.")
-                        a.ui { a.nav.pages.removeAll { it is GamePage && it.game.id == g.id } }
+                        app.store.say(if (left == 0) "$what deleted" else "${plural(left, "file")} couldn't be deleted.")
+                        a.ui { a.nav.pages.removeAll { p -> p is GamePage && going.any { it.id == p.game.id } } }
                         app.store.rescan()
                     }
                 }))
         }
     }
+}
+
+// ---- Bulk select ----
+
+/** Only in a list, where there is more to select. */
+private fun several(a: MainActivity, e: Entry): Item? {
+    val p = a.nav.pages.lastOrNull()
+    return if (p is SystemPage || p is SearchPage) Item("Select several", "Then delete, scrape, convert or make playlists in one go") { a.nav.pick(p, setOf(e.id)) } else null
+}
+
+fun togglePick(nav: Nav, p: Page, e: Entry) { nav.picked(p)?.let { nav.pick(p, if (e.id in it) it - e.id else it + e.id) } }
+
+/** The buttons of a list while bulk select is on; false for those that do what they always do. */
+fun picking(a: MainActivity, p: Page, list: List<Entry>, at: Entry?, b: Pad): Boolean {
+    val on = a.nav.picked(p) ?: return false
+    when (b) {
+        Pad.X, Pad.A -> at?.let { togglePick(a.nav, p, it) }
+        Pad.Y -> a.nav.pick(p, if (list.all { it.id in on }) emptySet() else list.mapTo(HashSet()) { it.id })
+        Pad.START -> pickedMenu(a, p, list)
+        Pad.B -> a.nav.picking = null
+        else -> return false
+    }
+    return true
+}
+
+fun pickedMenu(a: MainActivity, p: Page, list: List<Entry>) {
+    val app = a.app
+    val ids = a.nav.picked(p) ?: return
+    val all = list.filter { it.id in ids }
+    if (all.isEmpty()) { app.store.say("Nothing is selected. Press X on a game to select it."); return }
+    val games = all.filterIsInstance<Game>(); val apps = all.filterIsInstance<AndroidApp>()
+    val lib = app.store.library.value.games
+    // One disc is enough to mean the whole game.
+    val sets = games.filter(Discs::canList).groupBy { it.system to Discs.base(it.stem).lowercase() }.values.map { Discs.of(it.first(), lib) }.filter { it.size > 1 }
+    val stats = app.store.stats.value
+    fun mark(on: Boolean) = app.store.change { s -> val now = System.currentTimeMillis(); all.filter { s.fav(it.id) != on }.fold(s) { x, e -> x.toggleFav(e.id, now) } }
+    a.nav.ask = Choose("${number(all.size)} selected", "", Icons.Default.Checklist, items = listOfNotNull(
+        if (all.any { !stats.fav(it.id) }) Item("Add to favorites") { mark(true) } else Item("Remove from favorites") { mark(false) },
+        if (games.isEmpty()) null else if (sets.isEmpty()) Item("Make playlists", "No selected game has several discs without a playlist") { app.store.say("Nothing to do: no selected game has several discs without a playlist.") }
+        else Item("Make playlists", "${plural(sets.size, "game")} on several discs: one entry each, and the discs are hidden") { makePlaylists(a, sets) },
+        if (games.isEmpty()) null else Item("Convert to CHD", "Every selected .cue, .iso and .bin") { convert(a, games, plural(games.size, "selected game")) },
+        head("Artwork"),
+        Item("Scrape missing artwork") { scrape(a, all.filter(app.art::lacks), ArtStore.Only.MISSING) },
+        Item("Scrape artwork again") { again(a, all) },
+        head("File"),
+        if (games.isEmpty()) null else Item("Delete ${plural(games.size, "game")}", "Playlists go with all their discs") { delete(a, games) },
+        if (apps.isEmpty()) null else Item("Uninstall ${plural(apps.size, "app")}", "Android asks you to confirm each one") { a.nav.picking = null; a.uninstall(apps) },
+        head("Select"),
+        Item("Clear the selection") { a.nav.pick(p, emptySet()) },
+        Item("Stop selecting") { a.nav.picking = null },
+    ))
 }
 
 // ---- CHD ----

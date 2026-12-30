@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
@@ -261,6 +262,13 @@ private fun Modifier.reflected(on: Boolean) = if (!on) this else drawWithContent
         drawPath(Path().apply { moveTo(0f, 0f); lineTo(size.width, 0f); lineTo(size.width, size.height * .22f); quadraticTo(size.width * .4f, size.height * .30f, 0f, size.height * .52f); close() }, Color.White.copy(alpha = .13f))
     }
     content()
+}
+
+/** Over a panel while bulk select is on. */
+@Composable fun BoxScope.PickMark(on: Boolean) {
+    val c = Color(0xFF6DB61B)
+    Box(Modifier.matchParentSize().clip(RoundedCornerShape(5.dp)).background(if (on) c.copy(alpha = .22f) else Color.Black.copy(alpha = .25f)).then(if (on) Modifier.border(4.dp, c, RoundedCornerShape(5.dp)) else Modifier))
+    Box(Modifier.align(Alignment.TopEnd).padding(10.dp).size(30.dp).clip(CircleShape).background(if (on) c else Color.Black.copy(alpha = .5f)).border(2.dp, Color.White, CircleShape), Alignment.Center) { if (on) Icon(Icons.Default.Check, "Selected", Modifier.size(20.dp), Color.White) }
 }
 
 @Composable fun BoxScope.PanelLabel(title: String, detail: String = "") = Column(

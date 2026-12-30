@@ -69,10 +69,13 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
     val sel = a.nav.spot(p.key)
     val v by app.art.version.collectAsStateWithLifecycle()
     val s by app.store.stats.collectAsStateWithLifecycle()
-    val at = games.getOrNull(sel.intValue)
+    // The list gets shorter when games are deleted or unmarked.
+    LaunchedEffect(games.size) { if (games.isNotEmpty()) sel.intValue = minOf(sel.intValue, games.lastIndex) }
+    val at = games.getOrNull(minOf(sel.intValue, games.lastIndex))
     Over(a.nav, at)
+    val picked = a.nav.picked(p)
     OnPad { b ->
-        when (b) {
+        if (!picking(a, p, games, at, b)) when (b) {
             Pad.LEFT -> sel.intValue = maxOf(0, sel.intValue - 1)
             Pad.RIGHT -> sel.intValue = (sel.intValue + 1).coerceIn(0, maxOf(0, games.lastIndex))
             Pad.L, Pad.UP -> sel.intValue = jump(games.map { it.title }, sel.intValue, -1)
@@ -85,14 +88,14 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
         true
     }
     Column(Modifier.fillMaxSize()) {
-        Title(title, if (games.isEmpty()) "" else "${sel.intValue + 1} of ${games.size}")
+        Title(title, if (games.isEmpty()) "" else "${sel.intValue + 1} of ${games.size}" + pickedText(picked, games))
         if (at != null) {
             T(at.title, 18.sp, weight = FontWeight.Medium)
             val play = s.games[at.id]
             T(listOfNotNull(if (p is SystemPage && p.id != "favorites") null else (at as? Game)?.let { Systems[it.system]!!.name } ?: "Android", duration(play?.seconds ?: 0), if (s.fav(at.id)) "Favorite" else null).joinToString(" · "), 13.sp, look.dim)
-            Deck(games.size, sel, .74f, Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), { open(a, games[it]) }, { games.getOrNull(it)?.title.orEmpty() }, { games.getOrNull(it)?.let { g -> menu(a, g) } }) { i -> games.getOrNull(i)?.let { if (it is Game) Cover(app, it, v) else if (it is AndroidApp) AppPanel(app, it, v, true) } }
+            Deck(games.size, sel, .74f, Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), { if (picked != null) togglePick(a.nav, p, games[it]) else open(a, games[it]) }, { games.getOrNull(it)?.title.orEmpty() }, { games.getOrNull(it)?.let { g -> if (picked != null) pickedMenu(a, p, games) else menu(a, g) } }) { i -> games.getOrNull(i)?.let { if (it is Game) Cover(app, it, v) else if (it is AndroidApp) AppPanel(app, it, v, true); if (picked != null) PickMark(it.id in picked) } }
         } else Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { T(if (p is SearchPage) "No game matches." else "No games here.", 16.sp, look.dim) }
-        Hints(*(if (at != null) arrayOf(Pad.A to "Play", Pad.B to "Back", Pad.START to "Options", Pad.Y to "Favorite", Pad.L to "", Pad.R to "Letter") else arrayOf(Pad.B to "Back", Pad.START to "Options")))
+        if (picked != null) PickHints(picked, games) else Hints(*(if (at != null) arrayOf(Pad.A to "Play", Pad.B to "Back", Pad.START to "Options", Pad.Y to "Favorite", Pad.L to "", Pad.R to "Letter") else arrayOf(Pad.B to "Back", Pad.START to "Options")))
     }
 }
 
@@ -111,12 +114,15 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
 @Composable private fun AppsPage(a: MainActivity, p: Page) {
     val apps by a.app.emulators.apps.collectAsStateWithLifecycle()
     val sel = a.nav.spot(p.key)
-    val at = apps.getOrNull(sel.intValue)
+    // The list gets shorter when games are deleted or unmarked.
+    LaunchedEffect(apps.size) { if (apps.isNotEmpty()) sel.intValue = minOf(sel.intValue, apps.lastIndex) }
+    val at = apps.getOrNull(minOf(sel.intValue, apps.lastIndex))
     val v by a.app.art.version.collectAsStateWithLifecycle()
     Over(a.nav, at)
+    val picked = a.nav.picked(p)
     val s by a.app.store.stats.collectAsStateWithLifecycle()
     OnPad { b ->
-        when (b) {
+        if (!picking(a, p, apps, at, b)) when (b) {
             Pad.LEFT -> sel.intValue = maxOf(0, sel.intValue - 1)
             Pad.RIGHT -> sel.intValue = (sel.intValue + 1).coerceIn(0, maxOf(0, apps.lastIndex))
             Pad.L, Pad.UP -> sel.intValue = jump(apps.map { it.label }, sel.intValue, -1)
@@ -130,15 +136,18 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
         true
     }
     Column(Modifier.fillMaxSize()) {
-        Title("Android", if (apps.isEmpty()) "" else "${sel.intValue + 1} of ${apps.size}")
+        Title("Android", if (apps.isEmpty()) "" else "${sel.intValue + 1} of ${apps.size}" + pickedText(picked, apps))
         T(at?.label ?: "No apps", 18.sp, weight = FontWeight.Medium)
         T(if (at != null && s.fav(at.id)) "Favorite" else "", 13.sp, LocalLook.current.dim)
-        Deck(apps.size, sel, 1f, Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), { a.play(apps[it]) }, { apps.getOrNull(it)?.label.orEmpty() }, { apps.getOrNull(it)?.let { x -> appMenu(a, x) } }) { i ->
-            apps.getOrNull(i)?.let { AppPanel(a.app, it, v) }
+        Deck(apps.size, sel, 1f, Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), { if (picked != null) togglePick(a.nav, p, apps[it]) else a.play(apps[it]) }, { apps.getOrNull(it)?.label.orEmpty() }, { apps.getOrNull(it)?.let { x -> if (picked != null) pickedMenu(a, p, apps) else appMenu(a, x) } }) { i ->
+            apps.getOrNull(i)?.let { AppPanel(a.app, it, v); if (picked != null) PickMark(it.id in picked) }
         }
-        Hints(Pad.A to "Open", Pad.B to "Back", Pad.START to "Options", Pad.Y to "Favorite", Pad.L to "", Pad.R to "Letter")
+        if (picked != null) PickHints(picked, apps) else Hints(Pad.A to "Open", Pad.B to "Back", Pad.START to "Options", Pad.Y to "Favorite", Pad.L to "", Pad.R to "Letter")
     }
 }
+
+private fun pickedText(on: Set<String>?, list: List<Entry>) = if (on == null) "" else " · ${number(list.count { it.id in on })} selected"
+@Composable private fun PickHints(on: Set<String>, list: List<Entry>) = Hints(Pad.X to "Select", Pad.Y to if (list.all { it.id in on }) "None" else "All", Pad.START to "Actions", Pad.B to "Done", Pad.L to "", Pad.R to "Letter")
 
 private val icons = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
 

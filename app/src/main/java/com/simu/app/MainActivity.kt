@@ -56,6 +56,9 @@ data class FolderPage(val path: String, val done: (String) -> Unit) : Page { ove
 /** A plain list, such as one group of settings. */
 data class ListPage(val id: String) : Page { override val key get() = "list/$id" }
 
+/** Several entries of one page, chosen to do something with all of them. */
+data class Picking(val page: String, val ids: Set<String>)
+
 class Nav {
     var tab by mutableIntStateOf(0)
     val pages = mutableStateListOf<Page>()
@@ -65,8 +68,14 @@ class Nav {
     private val spots = HashMap<String, MutableIntState>()
     /** Remembers which entry of each page was selected. */
     fun spot(key: String) = spots.getOrPut(key) { mutableIntStateOf(0) }
-    fun open(p: Page) { spots.remove(p.key); pages += p }
-    fun back(): Boolean = pages.removeLastOrNull() != null
+    fun open(p: Page) { spots.remove(p.key); if (picking?.page == p.key) picking = null; pages += p }
+    fun back(): Boolean = pages.removeLastOrNull()?.also { if (picking?.page == it.key) picking = null } != null
+
+    /** Bulk select, while it is on. */
+    var picking by mutableStateOf<Picking?>(null)
+    /** The marked ids of a page, or null when bulk select is off there. */
+    fun picked(p: Page): Set<String>? = picking?.takeIf { it.page == p.key }?.ids
+    fun pick(p: Page, ids: Set<String>) { picking = Picking(p.key, ids) }
 }
 
 class MainActivity : ComponentActivity() {
@@ -234,6 +243,11 @@ class MainActivity : ComponentActivity() {
         nav.ask = Choose("Once, before the first game", netherHelp(Emulators.folder(g)), Icons.Default.Warning, listOf(Item("Open NetherSX2") { app.emulators.open(this, pkg) }, Item("Done, play ${g.title}") { app.store.settings["nether.told"] = "1"; start(g) }))
     }
     private fun start(g: Game) { app.emulators.launch(this, g)?.let { why -> nav.ask = Choose("Couldn't start ${g.title}", why, Icons.Default.Warning, listOf(Item("OK") {}, Item("Emulator settings") { nav.open(ListPage("emulators")) })) } }
+    private val leaving = ArrayDeque<AndroidApp>()
+    private val uninstalled = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { uninstallNext() }
+    private fun uninstallNext() { val x = leaving.removeFirstOrNull() ?: return; runCatching { uninstalled.launch(Intent(Intent.ACTION_DELETE, Uri.parse("package:${x.pkg}"))) } }
+    /** Android asks about each app, one after the other. */
+    fun uninstall(list: List<AndroidApp>) { leaving.clear(); leaving += list; uninstallNext() }
     fun uninstall(x: AndroidApp) { runCatching { startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:${x.pkg}"))) } }
     fun play(a: AndroidApp) { app.emulators.launch(this, a)?.let { app.store.say(it) } }
 }

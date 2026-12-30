@@ -54,12 +54,15 @@ object Discs {
      * Every file a game consists of: a playlist with its discs, a disc sheet with its tracks. Only what lies in the system's folder, whatever
      * a playlist names, and nothing that another game in the list needs too.
      */
-    fun files(g: Game, games: List<Game>): List<File> {
+    fun files(g: Game, games: List<Game>) = files(listOf(g), games)
+    /** The same for several games that go together: what only they share goes too. */
+    fun files(going: List<Game>, games: List<Game>): List<File> {
         fun all(f: File, seen: LinkedHashMap<String, File>) { if (seen.put(f.canonicalPath, f) == null) Scanner.parts(f).forEach { all(it, seen) } }
         fun of(x: Game) = LinkedHashMap<String, File>().also { all(x.file, it) }
-        val home = folder(g).canonicalPath + File.separator
-        val mine = of(g).filter { (path, f) -> path.startsWith(home) && f.isFile }
-        val others = games.filter { it.system == g.system && it.id != g.id }.flatMapTo(HashSet()) { of(it).keys }
+        val mine = LinkedHashMap<String, File>()
+        for (g in going) { val home = folder(g).canonicalPath + File.separator; mine += of(g).filter { (path, f) -> path.startsWith(home) && f.isFile } }
+        val ids = going.mapTo(HashSet()) { it.id }; val systems = going.mapTo(HashSet()) { it.system }
+        val others = games.filter { it.system in systems && it.id !in ids }.flatMapTo(HashSet()) { of(it).keys }
         return mine.filterKeys { it !in others }.values.toList()
     }
 

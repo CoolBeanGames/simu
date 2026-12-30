@@ -342,6 +342,28 @@ class ToolsUiTest : UiTest() {
         ui.runOnUiThread { gameMenu(a, game("Solo")) }; choose("Delete"); waitText("This deletes 2 files"); choose("Delete 2 files"); waitText("Solo deleted"); assertFalse(File(root, "psx/Solo.bin").exists()); assertTrue(File(root, "psx/Shared.bin").exists())
     }
 
+    @Test fun severalGamesAtOnce() {
+        for (n in 1..2) disc("Riven (Disc $n)"); disc("Solo"); disc("Keep"); load(); val before = File(root, "psx").list()!!.toSet()
+        fun ids() = a.nav.picked(SystemPage("psx"))
+        val x = KeyEvent.KEYCODE_BUTTON_X; val start = KeyEvent.KEYCODE_BUTTON_START
+        fun at(t: String) { ui.runOnUiThread { a.nav.spot("system/psx").intValue = psx.indexOfFirst { it.title.startsWith(t) || it.stem == t } }; ui.waitForIdle() }
+        ui.runOnUiThread { a.nav.open(SystemPage("psx")) }; ui.waitForIdle(); at("Riven (Disc 1)"); press(start); choose("Select several")
+        val riven = psx.first { it.stem == "Riven (Disc 1)" }; val solo = psx.first { it.title == "Solo" }
+        assertEquals(setOf(riven.id), ids()); press(x); assertEquals(emptySet<String>(), ids()); press(start); assertNull(a.nav.ask); waitText("Nothing is selected"); press(x)
+        at("Solo"); press(x); assertEquals(setOf(riven.id, solo.id), ids()); shot("76-bulk"); press(A); assertEquals("A never starts a game here", setOf(riven.id), ids()); press(x)
+        press(start); see("Convert to CHD"); see("Delete 2 games"); shot("77-bulk-menu"); choose("Make playlists"); ui.waitUntil(10_000) { psx.any { it.title == "Riven" } }; ui.waitForIdle()
+        assertEquals("the hidden disc no longer counts", 1, psx.count { it.id in ids()!! }); at("Riven"); press(x)
+        press(start); choose("Delete 2 games"); waitText("This deletes 7 files"); shot("78-bulk-delete"); press(A); assertNotNull("cancel keeps the selection", ids()); assertTrue(File(root, "psx/Solo.cue").exists())
+        press(start); choose("Delete 2 games"); waitText("This deletes 7 files"); choose("Delete 7 files"); waitText("2 games deleted"); assertNull(ids())
+        assertEquals(before.filter { "Riven" !in it && "Solo" !in it }.toSet(), File(root, "psx").list()!!.toSet())
+        ui.waitUntil(10_000) { psx.none { it.title == "Solo" } }; ui.waitForIdle()
+        press(start); choose("Select several"); press(Y); assertEquals(psx.map { it.id }.toSet(), ids()); press(Y); assertEquals(emptySet<String>(), ids()); press(Y); press(start); choose("Add to favorites"); assertTrue(psx.all { store.stats.value.fav(it.id) })
+        press(start); choose("Convert to CHD"); waitText("Convert to CHD?"); press(B); press(start); choose("Scrape artwork again"); waitText("again?"); press(B)
+        press(B); assertNull("B stops selecting", ids()); assertEquals(1, a.nav.pages.size); press(B); assertTrue(a.nav.pages.isEmpty())
+        val one = AndroidApp("com.a", "x", "A", true); val two = AndroidApp("com.b", "x", "B", true); shadowOf(a).clearNextStartedActivities(); ui.runOnUiThread { a.uninstall(listOf(one, two)) }
+        assertEquals("package:com.a", shadowOf(a).nextStartedActivityForResult.also { i -> ui.runOnUiThread { shadowOf(a).receiveResult(i.intent, 0, null) } }.intent.dataString); assertEquals("package:com.b", shadowOf(a).nextStartedActivityForResult.intent.dataString)
+    }
+
     @Test fun batteriesShowInTheCornerOfEveryScreen() {
         load(); assertEquals(50, Batteries.percent(100, 200)); assertNull(Batteries.percent(-1, 100))
         @Suppress("DEPRECATION") a.app.sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra("level", 43).putExtra("scale", 50).putExtra("plugged", 1)); shadowOf(android.os.Looper.getMainLooper()).idle(); a.app.batteries.again()
