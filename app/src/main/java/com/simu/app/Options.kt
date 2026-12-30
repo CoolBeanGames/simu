@@ -156,28 +156,58 @@ private fun removePlaylist(a: MainActivity, g: Game) {
     }))
 }
 
+/** A deletion that is running. It stops between two games, never in the middle of one. */
+object Deletion {
+    val state = kotlinx.coroutines.flow.MutableStateFlow<Work?>(null)
+    @Volatile var stop = false
+    const val TITLE = "Deleting games"
+
+    /** How many files are gone, and how many couldn't be deleted. */
+    fun run(files: List<File>, games: List<Game>): Pair<Int, Int> {
+        val first = games.mapTo(HashSet()) { it.path }
+        var gone = 0; var left = 0
+        for ((n, f) in files.withIndex()) {
+            if (stop && f.path in first) break
+            state.value = Work(TITLE, "${number(n)} of ${plural(files.size, "file")} · ${f.name}", n / files.size.toFloat())
+            if (f.delete() || !f.exists()) gone++ else left++
+        }
+        return gone to left
+    }
+}
+fun showDeleting(a: MainActivity) { a.nav.ask = Progress(Deletion.TITLE, Icons.Default.Delete, Deletion.state) { Deletion.stop = true } }
+
 /** Lists what goes, and only then deletes. Saves, history and artwork stay. */
 fun delete(a: MainActivity, going: List<Game>) {
     val app = a.app
     if (app.converter.state.value != null) { app.store.say("Wait until the conversion is finished."); return }
+    if (Deletion.state.value != null) { showDeleting(a); return }
     val what = going.singleOrNull()?.title ?: plural(going.size, "game")
+    Deletion.stop = false
+    // Playlists and disc sheets are read for this, which takes a moment for hundreds of games.
+    if (going.size > 50) { Deletion.state.value = Work(Deletion.TITLE, "Checking which files belong to $what", 0f); showDeleting(a) }
     app.store.scope.launch {
         val files = Discs.files(going, app.store.library.value.games)
         val old = going.any { g -> g.file.extension.equals("chd", true) && Chd.SOURCES.any { File(g.file.parentFile, "${g.stem}.$it").isFile } }
         val bytes = files.sumOf { it.length() }
+        if (Deletion.stop) { Deletion.state.value = null; return@launch }
         a.ui {
             if (files.isEmpty()) a.nav.ask = Choose("Nothing to delete", "The files of $what aren't there any more, or another game uses them.", Icons.Default.Warning, listOf(Item("OK") {}))
             else a.nav.ask = Choose("Delete $what?", "This deletes ${plural(files.size, "file")}, ${size(bytes)}. It can't be undone. Your saves stay." + (if (old) " Files that were converted stay too, and show up again." else "") + "\n" + files.take(8).joinToString("\n") { it.name } + if (files.size > 8) "\nand ${files.size - 8} more" else "", Icons.Default.Warning,
                 listOf(Item("Cancel") {}, Item(if (files.size == 1) "Delete" else "Delete ${files.size} files") {
                     a.nav.picking = null
+                    Deletion.stop = false
+                    Deletion.state.value = Work(Deletion.TITLE, "0 of ${plural(files.size, "file")}", 0f)
+                    // A few files are gone before anyone could read it.
+                    if (files.size > 10) showDeleting(a)
                     app.store.scope.launch {
-                        if (files.size > 50) app.store.say("Deleting ${number(files.size)} files")
-                        val left = files.count { !it.delete() && it.exists() }
-                        app.store.say(if (left == 0) "$what deleted" else "${plural(left, "file")} couldn't be deleted.")
+                        val (gone, left) = try { Deletion.run(files, going) } finally { Deletion.state.value = null }
+                        app.store.say(if (left > 0) "${plural(left, "file")} couldn't be deleted." else if (gone < files.size) "Stopped. ${number(gone)} of ${plural(files.size, "file")} deleted" else "$what deleted")
                         a.ui { a.nav.pages.removeAll { p -> p is GamePage && going.any { it.id == p.game.id } } }
                         app.store.rescan()
                     }
                 }))
+            // Only now, or the end of the check would close the question.
+            Deletion.state.value = null
         }
     }
 }

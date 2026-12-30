@@ -380,6 +380,18 @@ class ToolsUiTest : UiTest() {
         assertTrue(File(root, "gba/Seven.gba").exists()); assertTrue(File(root, "gba/Five (USA).gba").exists()); assertTrue(File(root, "nes/Eight (Japan).nes").exists())
     }
 
+    @Test fun deletingManyShowsHowFarItIs() {
+        for (n in 1..60) disc("Many $n (Japan)"); load(); val many = psx.filter { "Many" in it.title }; assertEquals(60, many.size)
+        val all = Discs.files(many, psx); assertEquals(120, all.size)
+        // Stopped before it began: nothing goes. Stopped during a game: that game goes completely.
+        Deletion.stop = true; assertEquals(0 to 0, Deletion.run(all, many)); assertEquals(1 to 0, Deletion.run(listOf(File(root, "psx/Many 1 (Japan).bin")), many)); assertTrue(File(root, "psx/Many 1 (Japan).cue").exists()); Deletion.stop = false; Deletion.state.value = null
+        ui.runOnUiThread { byTag(a) }; choose("Japan"); press(KeyEvent.KEYCODE_BUTTON_X); waitText("This deletes 119 files"); assertNull("the check is over", Deletion.state.value); assertTrue(a.nav.ask is Choose)
+        press(B); Deletion.state.value = Work(Deletion.TITLE, "37 of 119 files · Many 19 (Japan).bin", .31f); press(KeyEvent.KEYCODE_BUTTON_X); waitText("37 of 119 files"); waitText("31%"); see("Stop"); shot("89-deleting")
+        press(B); ui.runOnUiThread { a.nav.pages.clear() }; waitText("Deleting: 37 of 119 files"); shot("90-deleting-home"); assertEquals(120 - 1, all.count { it.exists() }); Deletion.state.value = null; ui.waitForIdle()
+        ui.runOnUiThread { byTag(a) }; choose("Japan"); press(KeyEvent.KEYCODE_BUTTON_X); waitText("This deletes 119 files"); press(down, A); waitText("60 games deleted")
+        assertTrue(all.none { it.exists() }); assertNull(Deletion.state.value); ui.waitForIdle(); assertNull(a.nav.ask); ui.waitUntil(10_000) { psx.none { "Many" in it.title } }
+    }
+
     @Test fun severalGamesAtOnce() {
         for (n in 1..2) disc("Riven (Disc $n)"); disc("Solo"); disc("Keep"); load(); val before = File(root, "psx").list()!!.toSet()
         fun ids() = a.nav.picked(SystemPage("psx"))
