@@ -91,12 +91,19 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
         Title(title, if (games.isEmpty()) "" else "${sel.intValue + 1} of ${games.size}" + pickedText(picked, games))
         if (at != null) {
             T(at.title, 18.sp, weight = FontWeight.Medium)
+            FileName(app, at)
             val play = s.games[at.id]
             T(listOfNotNull(if (p is SystemPage && p.id != "favorites") null else (at as? Game)?.let { Systems[it.system]!!.name } ?: "Android", duration(play?.seconds ?: 0), if (s.fav(at.id)) "Favorite" else null).joinToString(" · "), 13.sp, look.dim)
             Deck(games.size, sel, .74f, Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), { if (picked != null) togglePick(a.nav, p, games[it]) else open(a, games[it]) }, { games.getOrNull(it)?.title.orEmpty() }, { games.getOrNull(it)?.let { g -> if (picked != null) pickedMenu(a, p, games) else menu(a, g) } }) { i -> games.getOrNull(i)?.let { if (it is Game) Cover(app, it, v) else if (it is AndroidApp) AppPanel(app, it, v, true); if (picked != null) PickMark(it.id in picked) } }
         } else Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { T(if (p is SearchPage) "No game matches." else "No games here.", 16.sp, look.dim) }
         if (picked != null) PickHints(picked, games) else Hints(*(if (at != null) arrayOf(Pad.A to "Play", Pad.B to "Back", Pad.START to "Options", Pad.Y to "Favorite", Pad.L to "", Pad.R to "Letter") else arrayOf(Pad.B to "Back", Pad.START to "Options")))
     }
+}
+
+/** Below a game's title: its region and version are only in the name of its file. Two lines, because they are at its end. */
+@Composable fun FileName(app: App, e: Entry?) {
+    val settings by app.store.settings.all.collectAsStateWithLifecycle()
+    if (e is Game && settings["filenames"] != "0") T(e.file.name, 12.sp, LocalLook.current.dim, lines = 2)
 }
 
 @Composable private fun BoxScope.Cover(app: App, g: Game, v: Int) {
@@ -437,6 +444,7 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
             Item("Rotation", value = when (settings["turn"]) { "auto" -> "Follow the device"; "portrait" -> "Portrait"; else -> "Landscape" }) {
                 a.nav.ask = Choose("Rotation", items = listOf("" to "Landscape", "auto" to "Follow the device", "portrait" to "Portrait").map { (k, t) -> Item(t) { store.settings["turn"] = k; a.turn() } })
             },
+            flip("File names", "Below the titles of games, with their region and version", "filenames", true),
             flip("Swap A and B", "Also X and Y. For controllers with the Nintendo layout", "swap", false),
             flip("Music", "Plays while Simu is open, and stops for games and other music", "music", true).let { x -> Item(x.title, x.detail, x.value) { x.onClick!!(); app.music.update(asked = true) } },
             Item("Music volume", value = (Music.LEVELS[settings["music.level"].orEmpty()] ?: Music.LEVELS.getValue("")).first) {

@@ -88,6 +88,7 @@ fun photo(s: String): Any? = when {
         Column(m.padding(top = 6.dp), Arrangement.spacedBy(2.dp)) {
             if (at != null) {
                 T(at.title, 21.sp, weight = FontWeight.Light, lines = 2)
+                FileName(app, at.over)
                 T(at.detail, 13.sp, look.dim, lines = 2)
                 if (at.more.isNotEmpty()) T(at.more, 13.sp, look.accent, FontWeight.Medium, 2)
             }

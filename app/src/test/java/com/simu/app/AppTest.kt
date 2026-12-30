@@ -116,6 +116,14 @@ class GamesUiTest : UiTest() {
         press(X); shot("22-game-menu"); see("Scrape settings"); press(down, A); assertTrue(a.nav.pages.last() is GamePage); shot("06-game")
     }
 
+    @Test fun fileNamesShowTheRegion() {
+        val long = "A Very Long Name of a Game That Goes On and On - The Second Part of the Whole Story, Special Edition for Everyone Who Waited (Europe) (En,Fr,De,Es,It) (Rev 2).sfc"; File(root, "snes/$long").writeText("x")
+        load(); store.change { it.played("d", "snes/Super Metroid (USA).sfc", 60, 5, true) }; waitText("Super Metroid (USA).sfc"); shot("79-file-name-home")
+        ui.runOnUiThread { a.nav.open(SystemPage("snes")) }; waitText(long); shot("80-file-name")
+        ui.runOnUiThread { a.nav.open(ListPage("display")) }; ui.waitForIdle(); see("File names"); ui.onAllNodesWithText("File names").onFirst().performClick(); assertEquals("0", store.settings["filenames"])
+        press(B); ui.onNodeWithText(long).assertDoesNotExist(); press(B); ui.onNodeWithText("Super Metroid (USA).sfc").assertDoesNotExist()
+    }
+
     @Test fun installedCoresDecide() {
         install("com.retroarch"); load()
         a.sendBroadcast(Intent("com.retroarch.INSTALLED_CORES_RESULT").putExtra("CORES", arrayOf("bsnes_libretro_android.so", "evil_libretro_android.so")))
@@ -187,7 +195,7 @@ class SettingsUiTest : UiTest() {
         ui.runOnUiThread { a.nav.open(ListPage("display")) }; ui.waitForIdle()
         press(A); assertTrue(a.nav.ask is Choose); press(down, down, down, A); assertEquals("night", store.settings["look"]); assertNull(a.nav.ask); shot("14-night")
         press(down, A, down, down, A); assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT, a.requestedOrientation)
-        press(down, A); assertEquals("1", store.settings["swap"]); press(A); assertTrue("A is now back", a.nav.pages.isEmpty())
+        press(down, down, A); assertEquals("1", store.settings["swap"]); press(A); assertTrue("A is now back", a.nav.pages.isEmpty())
         for (id in listOf("emulators", "art", "art:ss", "ra", "drive", "ftp", "account", "about", "level", "played", "ragames", "recent", "core:psp")) {
             ui.runOnUiThread { a.nav.open(ListPage(id)) }; ui.waitForIdle(); shot("15-${id.replace(':', '-')}"); ui.runOnUiThread { a.nav.back() }
         }
