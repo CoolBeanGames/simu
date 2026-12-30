@@ -155,6 +155,7 @@ open class App : Application() {
     lateinit var music: Music
     lateinit var sounds: Sounds
     lateinit var songs: Songs
+    lateinit var batteries: Batteries
     lateinit var converter: Converter
     val accountsReady get() = BuildConfig.GOOGLE_CLIENT.isNotEmpty() && BuildConfig.OWN_KEY.isNotEmpty()
 
@@ -177,6 +178,7 @@ open class App : Application() {
         updater = Updater(this, ::download)
         music = Music(this, store)
         songs = Songs(this)
+        batteries = Batteries(this, store.scope)
         converter = Converter(this)
         sounds = Sounds(this, store.settings)
         store.onAwards = { got ->

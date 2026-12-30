@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -351,8 +352,30 @@ fun toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) =
     }
 }
 
+/** A file with its date: a new picture under the same name is loaded again. */
+@Composable private fun fresh(model: Any?): Any? {
+    if (model !is java.io.File) return model
+    val at = model.lastModified()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    return remember(model.path, at) { coil.request.ImageRequest.Builder(ctx).data(model).setParameter("at", at).build() }
+}
+
 @Composable fun Picture(model: Any?, modifier: Modifier = Modifier, fit: Boolean = false, align: Alignment = Alignment.Center) =
-    coil.compose.AsyncImage(model, null, modifier, alignment = align, contentScale = if (fit) androidx.compose.ui.layout.ContentScale.Fit else androidx.compose.ui.layout.ContentScale.Crop)
+    coil.compose.AsyncImage(fresh(model), null, modifier, alignment = align, contentScale = if (fit) androidx.compose.ui.layout.ContentScale.Fit else androidx.compose.ui.layout.ContentScale.Crop)
+
+/** Something is on its way. */
+@Composable fun Spinner(size: Dp, modifier: Modifier = Modifier) = CircularProgressIndicator(modifier.size(size).testTag("spinner"), LocalLook.current.accent, size / 10, LocalLook.current.dim.copy(alpha = .25f))
+
+/** A picture that shows whether it is still loading, or couldn't be. */
+@Composable fun BoxScope.LoadingPicture(model: Any, modifier: Modifier) {
+    var state by remember(model) { mutableStateOf<coil.compose.AsyncImagePainter.State>(coil.compose.AsyncImagePainter.State.Empty) }
+    coil.compose.AsyncImage(fresh(model), null, modifier, onState = { state = it }, contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+    when (state) {
+        is coil.compose.AsyncImagePainter.State.Loading -> Spinner(36.dp, Modifier.align(Alignment.Center))
+        is coil.compose.AsyncImagePainter.State.Error -> T("Couldn't load", 13.sp, Color.White.copy(alpha = .7f), modifier = Modifier.align(Alignment.Center))
+        else -> Unit
+    }
+}
 
 @Composable fun Bar(part: Float, modifier: Modifier = Modifier) {
     val look = LocalLook.current

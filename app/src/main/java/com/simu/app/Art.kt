@@ -5,15 +5,20 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.util.Log
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -24,12 +29,15 @@ import java.io.File
 /** The pictures a game can have. key is part of the file name: never change it. */
 enum class Kind(val key: String, val title: String, val aspect: Float, val max: Int) {
     BOX("", "cover", .8f, 900),
-    /** Behind the lists while the game is in front, and the "last played" panel. */
+    /** Behind the lists while the game is in front; also the "last played" panel when there is no square picture. */
     SCREEN("screen", "screenshot", 1.6f, 1600),
     LOGO("logo", "logo", 1.6f, 900),
-    /** Android games, and small pictures in lists. */
+    /** The "last played" panel, Android games, and small pictures in lists. */
     SQUARE("square", "square picture", 1f, 600),
 }
+
+/** A panel of the games tab, for choosing its picture: a system, "favorites" or "android". Its picture is stored as a SCREEN. */
+data class Panel(val of: String, override val title: String) : Entry { override val id get() = "panel:$of" }
 
 /** A picture to choose from. url is an address or a file path. */
 data class ArtChoice(val url: String, val source: String, val kind: String = "Box")
@@ -45,6 +53,9 @@ enum class ArtSource(val id: String, val title: String, val about: String, val n
     TGDB("tgdb", "TheGamesDB", "Needs an API key", listOf("tgdb.key" to "API key"), "https://thegamesdb.net"),
     IGDB("igdb", "IGDB", "Needs a free Twitch developer app", listOf("igdb.id" to "Client ID", "igdb.secret" to "Client secret"), "https://dev.twitch.tv/console/apps"),
 }
+
+/** What the sources had so far, for choosing by hand. failed: those that couldn't be asked. */
+data class ArtSearch(val sources: Int, val answered: Int = 0, val found: List<ArtChoice> = emptyList(), val failed: List<String> = emptyList()) { val busy get() = answered < sources }
 
 data class ArtProgress(val done: Int, val total: Int, val found: Int)
 
@@ -65,9 +76,20 @@ class ArtStore(private val ctx: Context, private val store: Store, private val r
     fun lacks(e: Entry) = Kind.entries.any { art(e, it) == null }
 
     /** The person's own picture for a panel of the games tab, such as a system. */
-    fun panel(id: String): File? = fileOf(PANEL + id, Kind.SCREEN).takeIf { it.length() > 0 }
-    fun setPanel(id: String, data: ByteArray) = save(PANEL + id, Kind.SCREEN, data)
-    fun removePanel(id: String) { fileOf(PANEL + id, Kind.SCREEN).delete(); version.update { it + 1 } }
+    fun panel(id: String): File? = art(Panel(id, ""), Kind.SCREEN)
+    /** Wide enough to fill a panel. Icons and tall pictures are shown whole instead. */
+    fun isWide(f: File) = BitmapFactory.Options().apply { inJustDecodeBounds = true; BitmapFactory.decodeFile(f.path, this) }.run { outWidth > outHeight * 1.05f }
+
+    /** The picture that comes back from the browser through "Share": what it is for is remembered for an hour, also when Android closes Simu meanwhile. */
+    fun expect(e: Entry, k: Kind) { store.settings["share.for"] = "${System.currentTimeMillis()} ${k.name} ${e.id}" }
+    /** Null when nobody asked for a picture, false when it isn't one. */
+    fun shared(data: () -> ByteArray): Boolean? {
+        val (at, k, id) = store.settings["share.for"].split(' ', limit = 3).takeIf { it.size == 3 } ?: return null
+        if (System.currentTimeMillis() - at.toLong() !in 0..3_600_000) return null
+        val ok = runCatching { save(id, Kind.valueOf(k), data()) }.getOrDefault(false)
+        if (ok) store.settings["share.for"] = ""
+        return ok
+    }
 
     fun on(s: ArtSource) = store.settings.on("art.${s.id}", true) && ready(s)
     fun ready(s: ArtSource) = if (s == ArtSource.RA) ra.signedIn else s.needs.all { store.secrets[it.first].isNotEmpty() }
@@ -168,14 +190,61 @@ class ArtStore(private val ctx: Context, private val store: Store, private val r
     fun remove(e: Entry, k: Kind) { fileOf(e.id, k).writeBytes(ByteArray(0)); version.update { it + 1 } }
 
     /** Everything every source has for a game, for choosing by hand. title: search for something else than the file's name. */
-    suspend fun all(e: Entry, k: Kind, title: String = nameOf(e)): List<ArtChoice> = coroutineScope {
-        ArtSource.entries.filter(::on).map { s -> async { runCatching { choices(e, s, k, first = false, title) }.onFailure { Log.w("Art", "${s.id}: ${it.javaClass.simpleName}") }.getOrDefault(emptyList()) } }.awaitAll().flatten().distinctBy { it.url }
-    }
+    fun all(e: Entry, k: Kind, title: String = nameOf(e)): Flow<ArtSearch> = channelFlow {
+        val sources = ArtSource.entries.filter(::on)
+        val now = MutableStateFlow(ArtSearch(sources.size))
+        send(now.value)
+        for (s in sources) launch {
+            val got = runCatching { choices(e, s, k, first = false, title) }.onFailure { Log.w("Art", "${s.id}: ${it.javaClass.simpleName}") }
+            // A source that says "not found" did answer.
+            val lost = got.exceptionOrNull().let { it != null && (it as? HttpError)?.status != 404 }
+            send(now.updateAndGet { x -> x.copy(answered = x.answered + 1, found = (x.found + got.getOrDefault(emptyList())).distinctBy { it.url }, failed = if (lost) x.failed + s.title else x.failed) })
+        }
+    }.flowOn(Dispatchers.IO)
 
     fun nameOf(e: Entry) = ((e as? Game)?.takeIf { Systems[it.system]!!.isArcade }?.let { arcadeTitle(ctx, it.stem) })?.let(::titleOf) ?: e.title.replace(Regex("\\s*\\((?:disc|disk|side)[^)]*\\)", RegexOption.IGNORE_CASE), "")
 
+    /** Pictures for a panel of the games tab. */
+    private fun panelChoices(p: Panel, s: ArtSource, title: String): List<ArtChoice> {
+        val sys = Systems[p.of]
+        fun key(name: String) = store.secrets[name]
+        return when (s) {
+            // From its own games: what was played last comes first.
+            ArtSource.LOCAL -> {
+                val stats = store.stats.value
+                val games = when (p.of) { "favorites" -> store.library.value.games.filter { stats.fav(it.id) }; "android" -> apps().filter { it.isGame }; else -> store.library.value.bySystem[p.of].orEmpty() }
+                games.sortedByDescending { stats.games[it.id]?.last ?: 0 }.flatMap { g -> listOf(Kind.SCREEN, Kind.SQUARE, Kind.BOX).mapNotNull { k -> art(g, k)?.let { ArtChoice(it.path, g.title, k.title.replaceFirstChar { c -> c.uppercase() }) } }.take(1) }.take(12)
+            }
+            ArtSource.LIBRETRO -> listOf("systematic", "dot-art", "automatic", "monochrome").flatMap { look -> sys?.thumbs.orEmpty().take(1).map { ArtChoice("https://raw.githubusercontent.com/libretro/retroarch-assets/master/xmb/$look/png/${enc(it)}.png", "RetroArch", "Icon") } }
+            ArtSource.TGDB -> {
+                if (sys == null || sys.tgdb == 0) return emptyList()
+                val d = JSONObject(http.text("https://api.thegamesdb.net/v1/Platforms/Images?apikey=${enc(key("tgdb.key"))}&platforms_id=${sys.tgdb}")).getJSONObject("data")
+                val base = d.getJSONObject("base_url").getString("original")
+                d.optJSONObject("images")?.optJSONArray(sys.tgdb.toString())?.objects().orEmpty().map { ArtChoice(base + it.getString("filename"), s.title, it.optString("type").replaceFirstChar { c -> c.uppercase() }) }.take(20)
+            }
+            ArtSource.IGDB -> {
+                if (sys == null || sys.igdb == 0) return emptyList()
+                JSONArray(http.text("https://api.igdb.com/v4/platforms", mapOf("Client-ID" to key("igdb.id"), "Authorization" to "Bearer ${twitch()}"), "POST", "fields name,platform_logo.image_id; where id = ${sys.igdb};".encodeToByteArray()))
+                    .objects().mapNotNull { it.optJSONObject("platform_logo") }.map { ArtChoice("https://images.igdb.com/igdb/image/upload/t_720p/${it.getString("image_id")}.png", s.title, "Logo") }
+            }
+            ArtSource.SCREENSCRAPER -> {
+                if (sys == null || sys.ss == 0) return emptyList()
+                val all = JSONObject(http.text("https://api.screenscraper.fr/api2/systemesListe.php?devid=${enc(key("ss.devid"))}&devpassword=${enc(key("ss.devpassword"))}&softname=Simu&output=json&ssid=${enc(key("ss.user"))}&sspassword=${enc(key("ss.password"))}")).getJSONObject("response").getJSONArray("systemes").objects()
+                all.firstOrNull { it.optInt("id") == sys.ss }?.optJSONArray("medias")?.objects().orEmpty().filter { it.optString("format").lowercase() in setOf("png", "jpg", "jpeg") }.map { ArtChoice(it.getString("url"), s.title, it.optString("type").replaceFirstChar { c -> c.uppercase() }) }.take(20)
+            }
+            ArtSource.STEAMGRID -> {
+                val auth = mapOf("Authorization" to "Bearer ${key("sgdb.key")}")
+                val api = "https://www.steamgriddb.com/api/v2"
+                val hit = JSONObject(http.text("$api/search/autocomplete/${enc(title)}", auth)).getJSONArray("data").objects().firstOrNull() ?: return emptyList()
+                listOf("heroes" to "Background", "grids" to "Fan art").flatMap { (path, kind) -> JSONObject(http.text("$api/$path/game/${hit.getInt("id")}", auth)).getJSONArray("data").objects().take(8).map { ArtChoice(it.getString("url"), s.title, "$kind for ${hit.getString("name")}") } }
+            }
+            ArtSource.RA, ArtSource.PLAY -> emptyList()
+        }
+    }
+
     /** first: only what is good enough to take without asking. An Android app has no system, and only the sources that go by title or package know it. */
     private fun choices(e: Entry, s: ArtSource, k: Kind, first: Boolean, title: String = nameOf(e), asked: Asked = Asked()): List<ArtChoice> {
+        if (e is Panel) return panelChoices(e, s, title)
         val g = e as? Game
         val sys = g?.let { Systems[it.system]!! }
         fun key(name: String) = store.secrets[name]
@@ -299,7 +368,9 @@ class ArtStore(private val ctx: Context, private val store: Store, private val r
     }
 
     companion object {
-        private const val PANEL = "panel:"
+        /** What to type into an image search. */
+        fun words(e: Entry, k: Kind, title: String) = listOf(title, if (e is Panel) (if (Systems[e.of] != null) "console" else "wallpaper") else (e as? Game)?.let { Systems[it.system]!!.name.substringBefore(" /") } ?: "Android game",
+            if (e is Panel) "" else when (k) { Kind.BOX -> "box art"; Kind.SCREEN -> "screenshot"; Kind.LOGO -> "logo png"; Kind.SQUARE -> "icon" }).filter { it.isNotEmpty() }.joinToString(" ")
 
         /** Addresses in a Google Play page: the app's icon, or its screenshots in order. The part after "=" is the size. */
         fun playPictures(html: String, k: Kind): List<String> = if (k == Kind.SQUARE) Regex("<meta property=\"og:image\" content=\"(https://play-lh\\.googleusercontent\\.com/[^\"=]+)").findAll(html).map { it.groupValues[1] + "=s512" }.take(1).toList()

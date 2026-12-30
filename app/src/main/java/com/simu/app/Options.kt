@@ -3,6 +3,7 @@ package com.simu.app
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import kotlinx.coroutines.launch
+import java.io.File
 
 /** The menus behind Start, a long press or a right click. */
 
@@ -19,8 +20,8 @@ private fun artwork(a: MainActivity, e: Entry) = listOfNotNull(
 ).toTypedArray()
 
 fun changeArt(a: MainActivity, e: Entry) {
-    a.nav.ask = Choose("Artwork of ${e.title}", "", Icons.Default.Image, Kind.entries.map { k ->
-        Item(k.title.replaceFirstChar { it.uppercase() }, when (k) { Kind.BOX -> "In lists"; Kind.SCREEN -> "The background, and the last played panel"; Kind.LOGO -> "On the last played panel"; Kind.SQUARE -> "For Android games and small pictures" }, if (a.app.art.art(e, k) != null) "✓" else "None") { a.nav.open(ArtPage(e, k, a.app.art.nameOf(e))) }
+    a.nav.ask = Choose("Artwork of ${e.title}", "", Icons.Default.Image, listOf(Item("Choose all", "Cover, screenshot, logo and square picture, one after another") { Kind.entries.let { a.nav.open(ArtPage(e, it.first(), a.app.art.nameOf(e), it.drop(1))) } }) + Kind.entries.map { k ->
+        Item(k.title.replaceFirstChar { it.uppercase() }, when (k) { Kind.BOX -> "In lists"; Kind.SCREEN -> "The background"; Kind.LOGO -> "On the last played panel"; Kind.SQUARE -> "The last played panel, Android games and small pictures" }, if (a.app.art.art(e, k) != null) "✓" else "None") { a.nav.open(ArtPage(e, k, a.app.art.nameOf(e))) }
     })
 }
 
@@ -37,6 +38,8 @@ fun gameMenu(a: MainActivity, g: Game) {
         if (g.file.extension.equals("m3u", true)) Item("Remove playlist", "Shows the discs one by one again") { removePlaylist(a, g) } else null,
         if (app.converter.sources(listOf(g)).isNotEmpty()) Item("Convert to CHD", "The same game in a smaller file") { convert(a, listOf(g), g.title) } else null,
         *artwork(a, g),
+        head("File"),
+        if (g.file.extension.equals("m3u", true)) Item("Delete with all discs", "The playlist and every disc in it") { delete(a, g) } else Item("Delete", "Removes the game from this device") { delete(a, g) },
         head("Simu"),
         Item("Search") { search(a.nav) },
     ))
@@ -50,11 +53,11 @@ fun systemMenu(a: MainActivity, id: String, title: String, all: List<Entry>) {
     val sets = playlists(games)
     a.nav.ask = Choose("$title · ${plural(all.size, "game")}", "", Icons.Default.Folder, items = listOfNotNull(
         system?.let { Item("Play with", value = coreName(app.emulators.chosen(it))) { a.nav.open(ListPage("core:${it.id}")) } },
-        if (sets.isNotEmpty()) Item("Generate playlists", "${plural(sets.size, "game")} on several discs") { makePlaylists(a, sets) } else null,
+        if (sets.isNotEmpty() || id in DISCS) allPlaylists(a, sets) else null,
         if (system != null && "chd" in system.exts) Item("Convert all to CHD", "Every .cue, .iso and .bin in this folder") { convert(a, games, title) } else null,
         head("Artwork"),
-        Item(if (app.art.panel(id) == null) "Choose a picture for this panel" else "Change the picture of this panel", "From this device") { a.pickPicture { app.art.setPanel(id, it) } },
-        if (app.art.panel(id) != null) Item("Remove the picture of this panel") { app.art.removePanel(id) } else null,
+        Item(if (app.art.panel(id) == null) "Choose a picture for this panel" else "Change the picture of this panel", "From the artwork sources, Google or this device") { a.nav.open(ArtPage(Panel(id, title), Kind.SCREEN, title.substringBefore(" /"))) },
+        if (app.art.panel(id) != null) Item("Remove the picture of this panel") { app.art.remove(Panel(id, title), Kind.SCREEN) } else null,
         Item("Scrape missing artwork") { scrape(a, all.filter(app.art::lacks), ArtStore.Only.MISSING) },
         Item("Scrape all artwork again") { again(a, all) },
         Item("Scrape settings") { a.nav.open(ListPage("art")) },
@@ -70,7 +73,7 @@ fun simuMenu(a: MainActivity) {
     a.nav.ask = Choose("Simu · ${plural(games.size, "game")}", "", Icons.Default.Tune, items = listOfNotNull(
         Item("Search") { search(a.nav) },
         Item("Look for new games") { app.store.rescan { app.art.fetchMissing() } },
-        playlists(games).let { s -> if (s.isNotEmpty()) Item("Generate playlists", "${plural(s.size, "game")} on several discs") { makePlaylists(a, s) } else null },
+        allPlaylists(a, playlists(games)),
         head("Artwork for every game"),
         Item("Scrape missing artwork") { scrape(a, app.art.everything().filter(app.art::lacks), ArtStore.Only.MISSING) },
         Item("Scrape all artwork again") { again(a, app.art.everything()) },
@@ -79,7 +82,7 @@ fun simuMenu(a: MainActivity) {
 }
 
 fun appMenu(a: MainActivity, x: AndroidApp) {
-    a.nav.ask = Choose(x.label, "", Icons.Default.Android, items = listOf(Item("Open") { a.play(x) }, Item("App info") { a.app.emulators.openInfo(a, x.pkg) }, *artwork(a, x), head("Simu"), Item("Search your games") { search(a.nav) }))
+    a.nav.ask = Choose(x.label, "", Icons.Default.Android, items = listOf(Item("Open") { a.play(x) }, Item("App info") { a.app.emulators.openInfo(a, x.pkg) }, *artwork(a, x), Item("Uninstall", "Android asks you to confirm") { a.uninstall(x) }, head("Simu"), Item("Search your games") { search(a.nav) }))
 }
 
 // ---- Artwork ----
@@ -107,7 +110,20 @@ fun again(a: MainActivity, list: List<Entry>) {
     a.nav.ask = Choose("Scrape ${plural(list.size, "game")} again?", "New pictures replace the old ones, also those you chose yourself. Where nothing is found, the old picture stays.", Icons.Default.Image, listOf(Item("Scrape") { scrape(a, list, ArtStore.Only.ALL) }, Item("Cancel") {}))
 }
 
+/** Google has no way for apps to search its pictures, so the person does it in the browser and shares one back. */
+fun google(a: MainActivity, p: ArtPage) {
+    a.nav.ask = Choose("Search Google Images", "Your browser opens with a search. Hold down on a picture you like, choose Share image, and pick Simu.\nOr download it, come back and use “From this device”.", Icons.Default.Search, listOf(
+        Item("Open the browser") { a.app.art.expect(p.game, p.kind); a.browse("https://www.google.com/search?udm=2&q=${enc(ArtStore.words(p.game, p.kind, p.title))}") }, Item("Cancel") {}))
+}
+
 // ---- Playlists ----
+
+/** Systems whose games often come on several discs: they always offer to make playlists. */
+private val DISCS = setOf("psx", "ps2", "dreamcast")
+
+private fun allPlaylists(a: MainActivity, sets: List<List<Game>>) = Item("Make all playlists", if (sets.isEmpty()) "No game here has several discs without a playlist" else "${plural(sets.size, "game")} on several discs: one entry each, and the discs are hidden") {
+    if (sets.isEmpty()) a.app.store.say("Nothing to do: no game here has several discs without a playlist.") else makePlaylists(a, sets)
+}
 
 private fun playlists(games: List<Game>) = games.filter(Discs::canList).groupBy { it.system to Discs.base(it.stem).lowercase() }.values.map { Discs.of(it.first(), games) }.filter { it.size > 1 }
 
@@ -127,6 +143,28 @@ private fun removePlaylist(a: MainActivity, g: Game) {
     a.nav.ask = Choose("Remove this playlist?", "Only the .m3u file is deleted. ${if (left == 0) "None of its discs were found, though." else "Its ${plural(left, "disc")} will be listed one by one."}", Icons.Default.Warning, listOf(Item("Cancel") {}, Item("Remove") {
         a.app.store.scope.launch { if (g.file.delete()) a.app.store.rescan() else a.app.store.say("The playlist couldn't be deleted.") }
     }))
+}
+
+/** Lists what goes, and only then deletes. Saves, history and artwork stay. */
+private fun delete(a: MainActivity, g: Game) {
+    val app = a.app
+    if (app.converter.state.value != null) { app.store.say("Wait until the conversion is finished."); return }
+    app.store.scope.launch {
+        val files = Discs.files(g, app.store.library.value.games)
+        val old = if (g.file.extension.equals("chd", true)) Chd.SOURCES.any { File(g.file.parentFile, "${g.stem}.$it").isFile } else false
+        a.ui {
+            if (files.isEmpty()) a.nav.ask = Choose("Nothing to delete", "The files of ${g.title} aren't there any more, or another game uses them.", Icons.Default.Warning, listOf(Item("OK") {}))
+            else a.nav.ask = Choose("Delete ${g.title}?", "This deletes ${plural(files.size, "file")}, ${size(files.sumOf { it.length() })}. It can't be undone. Your saves stay." + (if (old) " The files it was converted from stay too, and show up again." else "") + "\n" + files.take(8).joinToString("\n") { it.name } + if (files.size > 8) "\nand ${files.size - 8} more" else "", Icons.Default.Warning,
+                listOf(Item("Cancel") {}, Item(if (files.size == 1) "Delete" else "Delete ${files.size} files") {
+                    app.store.scope.launch {
+                        val left = files.count { !it.delete() && it.exists() }
+                        app.store.say(if (left == 0) "${g.title} deleted" else "${plural(left, "file")} couldn't be deleted.")
+                        a.ui { a.nav.pages.removeAll { it is GamePage && it.game.id == g.id } }
+                        app.store.rescan()
+                    }
+                }))
+        }
+    }
 }
 
 // ---- CHD ----

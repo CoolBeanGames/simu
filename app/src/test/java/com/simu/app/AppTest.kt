@@ -63,6 +63,9 @@ abstract class UiTest {
     protected val A = KeyEvent.KEYCODE_BUTTON_A; protected val B = KeyEvent.KEYCODE_BUTTON_B; protected val X = KeyEvent.KEYCODE_BUTTON_X; protected val Y = KeyEvent.KEYCODE_BUTTON_Y
     protected val up = KeyEvent.KEYCODE_DPAD_UP; protected val down = KeyEvent.KEYCODE_DPAD_DOWN; protected val right = KeyEvent.KEYCODE_DPAD_RIGHT
 
+    /** Lets a fade of the music finish. */
+    protected fun faded() { ui.waitForIdle(); shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1500)) }
+
     protected fun shot(name: String) {
         ui.waitForIdle()
         val v = a.window.decorView
@@ -236,11 +239,16 @@ class SoundUiTest : UiTest() {
         org.robolectric.shadows.ShadowMediaPlayer.setCreateListener { p, _ -> made = p }
         ui.runOnUiThread { a.app.music = Music(a.app, store); a.app.music.show() }
         val p = made!!
-        assertTrue(p.isPlaying); assertTrue(p.isLooping); assertEquals(.15f, shadowOf(p).leftVolume, 0f)
-        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED); assertFalse("silent behind a game", p.isPlaying)
+        assertTrue(p.isPlaying); assertTrue(p.isLooping); assertEquals("starts silent", 0f, shadowOf(p).leftVolume, .02f)
+        faded(); assertEquals(.15f, shadowOf(p).leftVolume, 0f)
+        // It fades: still there right after leaving, lower half way, then silent. Coming back in the middle turns it up again.
+        ui.runOnUiThread { a.app.music.hide() }; assertTrue(p.isPlaying)
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(350)); assertTrue(p.isPlaying); assertEquals(.075f, shadowOf(p).leftVolume, .02f)
+        ui.runOnUiThread { a.app.music.show() }; faded(); assertTrue(p.isPlaying); assertEquals(.15f, shadowOf(p).leftVolume, 0f)
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED); faded(); assertFalse("silent behind a game", p.isPlaying)
         ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED); assertTrue(p.isPlaying)
-        ui.runOnUiThread { store.settings["music"] = "0"; a.app.music.update() }; assertFalse(p.isPlaying)
-        ui.runOnUiThread { store.settings["music"] = "1"; store.settings["music.level"] = "medium"; a.app.music.update() }; assertTrue(p.isPlaying); assertEquals(.35f, shadowOf(p).leftVolume, 0f)
+        ui.runOnUiThread { store.settings["music"] = "0"; a.app.music.update() }; faded(); assertFalse(p.isPlaying)
+        ui.runOnUiThread { store.settings["music"] = "1"; store.settings["music.level"] = "medium"; a.app.music.update() }; faded(); assertTrue(p.isPlaying); assertEquals(.35f, shadowOf(p).leftVolume, 0f)
     }
 
     @Test fun theThemePlaysWithoutASong() {
@@ -251,7 +259,7 @@ class SoundUiTest : UiTest() {
         ui.runOnUiThread { a.app.music.hide(); a.app.music = Music(a.app, store); a.app.music.show() }
         assertFalse(a.app.music.song.value); assertTrue(made!!.isPlaying); assertTrue(made!!.isLooping); assertEquals(1, used.size)
         // Other music has the word when Simu opens, until the person asks for Simu's.
-        ui.runOnUiThread { a.app.music.hide(); shadowOf(a.getSystemService(android.media.AudioManager::class.java)).setIsMusicActive(true); a.app.music.show() }; assertFalse(made!!.isPlaying)
+        ui.runOnUiThread { a.app.music.hide() }; faded(); ui.runOnUiThread { shadowOf(a.getSystemService(android.media.AudioManager::class.java)).setIsMusicActive(true); a.app.music.show() }; assertFalse(made!!.isPlaying)
         ui.runOnUiThread { a.app.music.update() }; assertFalse(made!!.isPlaying)
         ui.runOnUiThread { a.app.music.update(asked = true) }; assertTrue(made!!.isPlaying)
     }
@@ -310,6 +318,39 @@ class ToolsUiTest : UiTest() {
         assertTrue("the mark goes along", store.stats.value.fav("psx/Riven (USA).m3u")); assertEquals(1, store.stats.value.favs.values.count { it.on })
         ui.runOnUiThread { gameMenu(a, psx.first { it.title == "Riven" }) }; choose("Remove playlist"); choose("Remove")
         ui.waitUntil(10_000) { psx.size == 5 }; assertFalse(File(root, "psx/Riven (USA).m3u").exists())
+    }
+
+    @Test fun allPlaylistsOfASystemAtOnce() {
+        for (g in listOf("Riven", "Myst")) for (n in 1..2) { File(root, "ps2").mkdirs(); File(root, "ps2/$g (Disc $n).iso").writeText("$g $n") }
+        File(root, "dreamcast").mkdirs(); File(root, "dreamcast/Sonic.chd").writeText("x"); load()
+        fun of(s: String) = store.library.value.bySystem[s].orEmpty()
+        ui.runOnUiThread { systemMenu(a, "ps2", "PlayStation 2", of("ps2")) }; see("Make all playlists"); shot("70-all-playlists"); choose("Make all playlists"); waitText("2 playlists made")
+        assertEquals(listOf("Myst", "Riven"), of("ps2").map { it.title }); assertEquals("Riven 2", File(root, "ps2/Riven (Disc 2).iso").readText())
+        ui.runOnUiThread { systemMenu(a, "dreamcast", "Dreamcast", of("dreamcast")) }; choose("Make all playlists"); waitText("Nothing to do")
+    }
+
+    @Test fun deletingTakesThePlaylistAndItsDiscsButNothingElse() {
+        disc("Riven (Disc 1)"); disc("Riven (Disc 2)"); disc("Shared"); disc("Solo"); val outside = File(root, "snes/Super Metroid (USA).sfc"); File(root, "psx/saves.srm").writeText("save")
+        File(root, "psx/Riven.m3u").writeText("Riven (Disc 1).cue\nRiven (Disc 2).cue\nShared.cue\n../snes/Super Metroid (USA).sfc\n"); File(root, "psx/Best of.m3u").writeText("Shared.cue\n")
+        load(); val before = File(root, "psx").list()!!.toSet()
+        fun there() = File(root, "psx").list()!!.toSet()
+        fun game(t: String) = psx.first { it.title == t }
+        ui.runOnUiThread { gameMenu(a, game("Riven")) }; choose("Delete with all discs"); waitText("This deletes 5 files"); shot("71-delete"); press(A); assertNull(a.nav.ask); assertEquals("Cancel comes first", before, there())
+        ui.runOnUiThread { a.nav.open(GamePage(game("Riven"))); gameMenu(a, game("Riven")) }; choose("Delete with all discs"); waitText("This deletes 5 files"); choose("Delete 5 files"); waitText("Riven deleted")
+        assertEquals(before - setOf("Riven.m3u", "Riven (Disc 1).cue", "Riven (Disc 1).bin", "Riven (Disc 2).cue", "Riven (Disc 2).bin"), there()); assertTrue(outside.exists())
+        ui.waitUntil(10_000) { psx.none { it.title.startsWith("Riven") } }; assertTrue(a.nav.pages.isEmpty())
+        ui.runOnUiThread { gameMenu(a, game("Solo")) }; choose("Delete"); waitText("This deletes 2 files"); choose("Delete 2 files"); waitText("Solo deleted"); assertFalse(File(root, "psx/Solo.bin").exists()); assertTrue(File(root, "psx/Shared.bin").exists())
+    }
+
+    @Test fun batteriesShowInTheCornerOfEveryScreen() {
+        load(); assertEquals(50, Batteries.percent(100, 200)); assertNull(Batteries.percent(-1, 100))
+        @Suppress("DEPRECATION") a.app.sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra("level", 43).putExtra("scale", 50).putExtra("plugged", 1)); shadowOf(android.os.Looper.getMainLooper()).idle(); a.app.batteries.again()
+        waitText("86%"); assertTrue(a.app.batteries.state.value.charging); ui.onNodeWithContentDescription("Gamepad").assertDoesNotExist(); ui.onNodeWithContentDescription("Headphones").assertDoesNotExist()
+        ui.runOnUiThread { a.app.batteries.stop() }; Thread.sleep(200)
+        a.app.batteries.state.value = Power(86, false, 12, 100); waitText("100%"); shot("72-battery-home")
+        for (p in listOf(SystemPage("snes"), ListPage("display"), GamePage(psx.first()))) { ui.runOnUiThread { a.nav.open(p) }; waitText("86%"); waitText("12%"); waitText("100%") }; shot("73-battery-game")
+        val r = ui.onNodeWithTag("power").fetchSemanticsNode().boundsInRoot; assertTrue("$r", r.right > 1500 && r.bottom < 60)
+        a.app.batteries.state.value = Power(86, locked = true); waitText("Show the battery of your headphones?"); press(B); assertEquals("1", store.settings["bluetooth.asked"]); a.app.batteries.state.value = Power(85, locked = true); ui.waitForIdle(); assertNull("asked once", a.nav.ask)
     }
 
     @Test fun convertsAndAsksAboutTheOriginals() {
@@ -377,6 +418,8 @@ class ArtUiTest : UiTest() {
         "play-lh" in u -> ByteArrayInputStream(pink)
         else -> throw IOException("offline")
     } } }
+    /** A picture is loaded in the background: looks until the screen stays the same. */
+    private fun settled(name: String) { var last = 0; var same = 0; for (n in 1..40) { Thread.sleep(150); shot(name); val now = File("build/screens/$name.png").readBytes().contentHashCode(); if (now == last) { if (++same == 4) return } else same = 0; last = now } }
     private fun settle() { ui.waitUntil(20_000) { a.app.art.progress.value == null }; ui.waitForIdle() }
 
     @Test fun aScreenshotFillsTheBackgroundAndTheLastPlayedPanel() {
@@ -385,11 +428,22 @@ class ArtUiTest : UiTest() {
         assertNotNull(a.app.art.art(g, Kind.SCREEN)); assertNotNull(a.app.art.art(g, Kind.LOGO)); assertNull(a.app.art.cover(g)); assertNull(a.app.art.art(other, Kind.SCREEN))
         val snes = store.library.value.bySystem["snes"]!!
         ui.runOnUiThread { a.nav.open(SystemPage("snes")); a.nav.spot("system/snes").intValue = snes.indexOf(g) }; ui.waitForIdle(); Thread.sleep(500)
-        ui.waitUntil(5000) { ui.onAllNodesWithTag("behind").fetchSemanticsNodes().isNotEmpty() }; Thread.sleep(500); shot("50-background")
+        ui.waitUntil(5000) { ui.onAllNodesWithTag("behind").fetchSemanticsNodes().isNotEmpty() }; settled("50-background")
         assertTrue(part("50-background", 1..2, 45..70) { r, _, b -> r > 200 && b > 200 } > 80); assertTrue("pink", part("50-background", 1..2, 45..70) { r, gr, _ -> r - gr > 80 } > 60)
         ui.runOnUiThread { a.nav.spot("system/snes").intValue = snes.indexOf(other) }; ui.waitForIdle(); ui.waitUntil(5000) { ui.onAllNodesWithTag("behind").fetchSemanticsNodes().isEmpty() }
-        press(B); store.change { it.played("d", g.id, 5000, 9, true) }; waitText("Last played"); Thread.sleep(500); shot("51-last-played")
+        press(B); store.change { it.played("d", g.id, 5000, 9, true) }; waitText("Last played"); settled("51-last-played")
         assertTrue("logo", part("51-last-played", 5..12, 42..45) { r, gr, b -> r < 60 && gr > 150 && b > 150 } > 90)
+        // A square picture goes before the screenshot, which stays in the background.
+        assertTrue(a.app.art.use(g, Kind.SQUARE, yellow)); settled("64-last-played-square")
+        assertTrue("square", part("64-last-played-square", 5..22, 52..60) { r, gr, b -> r > 150 && gr > 150 && b < 90 } > 90)
+        assertTrue("logo", part("64-last-played-square", 5..12, 42..45) { r, gr, b -> r < 60 && gr > 150 && b > 150 } > 90)
+        assertTrue(a.app.art.use(g, Kind.SQUARE, png(0xFF00FF00, 128, 128))); settled("65-replaced")
+        assertTrue("the new picture shows at once", part("65-replaced", 5..22, 52..60) { r, gr, b -> gr > 150 && r < 90 && b < 90 } > 90)
+        // Another game is played: this one moves back, with the same picture.
+        assertTrue(a.app.art.use(other, Kind.SQUARE, yellow)); store.change { it.played("d", other.id, 50, 99, true) }; ui.waitForIdle(); settled("66-two-games")
+        assertTrue("second game", part("66-two-games", 5..20, 45..58) { r, gr, b -> r > 150 && gr > 150 && b < 90 } > 90)
+        assertTrue("first game behind it", part("66-two-games", 28..38, 48..56) { r, gr, b -> gr > 120 && r < 90 && b < 90 } > 80)
+        assertTrue("background", part("64-last-played-square", 50..70, 45..70) { r, gr, b -> r > 200 && b > 200 && r - gr > 80 } > 80)
     }
 
     @Test fun oneGameIsScrapedAndThePersonPicksTheScreenshot() {
@@ -400,6 +454,30 @@ class ArtUiTest : UiTest() {
         waitText("1 of 2"); Thread.sleep(300); shot("53-pick-screenshot"); asked.clear()
         press(right, A); waitText("Screenshot changed"); assertTrue("$asked", asked.any { it.endsWith("%28Europe%29.png") }); assertTrue(a.nav.pages.isEmpty())
         ui.runOnUiThread { changeArt(a, g) }; ui.waitForIdle(); shot("54-artwork"); choose("Logo"); waitText("Choose a logo"); press(X); assertNull(a.app.art.art(g, Kind.LOGO))
+    }
+
+    @Test fun allArtworkIsChosenOneAfterAnother() {
+        libretro(); load(); settle(); val g = store.library.value.games.first { it.title == "Super Metroid" }
+        ui.runOnUiThread { changeArt(a, g) }; choose("Choose all"); val r1 = KeyEvent.KEYCODE_BUTTON_R1
+        fun at(k: Kind, n: Int) { val p = a.nav.pages.single() as ArtPage; assertEquals(k, p.kind); waitText("$n of 4 · Super Metroid") }
+        at(Kind.BOX, 1); press(r1)
+        at(Kind.SCREEN, 2); waitText("Libretro Thumbnails"); shot("67-choose-all"); press(A)
+        at(Kind.LOGO, 3); waitText("Libretro Thumbnails"); press(A)
+        at(Kind.SQUARE, 4); press(r1); assertTrue(a.nav.pages.isEmpty()); waitText("That was all the artwork")
+        ui.waitUntil(5000) { a.app.art.art(g, Kind.SCREEN) != null && a.app.art.art(g, Kind.LOGO) != null }
+        ui.runOnUiThread { changeArt(a, g) }; choose("Choose all"); at(Kind.BOX, 1); press(B); assertTrue("stops", a.nav.pages.isEmpty())
+    }
+
+    @Test fun choosingArtworkShowsWhatIsGoingOn() {
+        load(); settle(); val g = store.library.value.games.first { it.title == "Super Metroid" }
+        val hold = java.util.concurrent.CountDownLatch(1); val none = TestApp.web
+        TestApp.web = { u -> if ("Named_Snaps/" in u) hold.await(20, java.util.concurrent.TimeUnit.SECONDS); if (u.endsWith("/")) ByteArrayInputStream(ByteArray(0)) else none(u) }
+        File(a.cacheDir.path).listFiles()!!.filter { it.name.startsWith("thumbs-") }.forEach { it.delete() }; ui.runOnUiThread { a.app.art = ArtStore(a.app, store, a.app.ra, a.app.http) }
+        val page = ArtPage(g, Kind.SCREEN, "Super Metroid")
+        ui.runOnUiThread { a.nav.open(page) }; waitText("Looking for a screenshot"); ui.onNodeWithTag("spinner").assertExists(); shot("61-looking")
+        hold.countDown(); waitText("No screenshot found"); ui.onNodeWithTag("spinner").assertDoesNotExist(); shot("62-nothing"); press(B)
+        TestApp.web = none; ui.runOnUiThread { a.app.art = ArtStore(a.app, store, a.app.ra, a.app.http); File(a.cacheDir.path).listFiles()!!.filter { it.name.startsWith("thumbs-") }.forEach { it.delete() }; a.nav.open(page) }
+        waitText("Couldn't reach every source"); waitText("Libretro Thumbnails"); shot("63-offline"); press(B); assertTrue(a.nav.pages.isEmpty())
     }
 
     @Test fun androidGamesHaveArtworkToo() {
@@ -416,11 +494,25 @@ class ArtUiTest : UiTest() {
     }
 
     @Test fun aSystemCanHaveAPictureOfItsOwn() {
-        load(); assertTrue(a.app.art.setPanel("nes", pink)); assertFalse("no picture", a.app.art.setPanel("snes", "text".encodeToByteArray())); assertNull(a.app.art.panel("snes"))
-        assertTrue(a.app.art.setPanel("genesis", pink)); press(down); val at = Systems.all.filter { it.id in store.library.value.bySystem }.indexOfFirst { it.id == "genesis" }
+        load(); assertTrue(a.app.art.use(Panel("nes", ""), Kind.SCREEN, pink)); assertFalse("no picture", a.app.art.use(Panel("snes", ""), Kind.SCREEN, "text".encodeToByteArray())); assertNull(a.app.art.panel("snes"))
+        assertTrue(a.app.art.use(Panel("genesis", ""), Kind.SCREEN, pink)); press(down); val at = Systems.all.filter { it.id in store.library.value.bySystem }.indexOfFirst { it.id == "genesis" }
         ui.runOnUiThread { a.nav.spot("tab1").intValue = at }; ui.waitForIdle(); Thread.sleep(800); shot("57-system-picture")
         assertTrue(part("57-system-picture", 5..20, 45..60) { r, _, b -> r > 200 && b > 200 } > 80)
         press(KeyEvent.KEYCODE_BUTTON_START); see("Change the picture of this panel"); choose("Remove the picture of this panel"); assertNull(a.app.art.panel("genesis"))
+    }
+
+    @Test fun aConsolePictureComesFromTheSourcesOrTheBrowser() {
+        libretro(); load(); a.app.art.fetchMissing(); settle(); shadowOf(a).clearNextStartedActivities()
+        ui.runOnUiThread { systemMenu(a, "snes", "Super Nintendo", store.library.value.bySystem["snes"]!!) }; choose("Choose a picture for this panel"); waitText("1 of 5"); shot("68-console-picture")
+        val found = kotlinx.coroutines.runBlocking { var x = ArtSearch(0); a.app.art.all(Panel("snes", "Super Nintendo"), Kind.SCREEN).collect { x = it }; x.found }
+        assertEquals("its game's screenshot and RetroArch's icons", 5, found.size); assertEquals(1, found.count { !it.url.startsWith("https:") }); assertTrue(found.any { it.url.endsWith("/systematic/png/Nintendo%20-%20Super%20Nintendo%20Entertainment%20System.png") })
+        press(KeyEvent.KEYCODE_BUTTON_L1); waitText("Share image"); shot("69-google"); press(A)
+        assertEquals("https://www.google.com/search?udm=2&q=Super%20Nintendo%20console", started().dataString)
+        val uri = android.net.Uri.parse("content://browser/picture"); shadowOf(a.contentResolver).registerInputStreamSupplier(uri) { ByteArrayInputStream(yellow) }
+        fun share(u: android.net.Uri) { ui.runOnUiThread { org.robolectric.util.ReflectionHelpers.callInstanceMethod<Unit>(a, "onNewIntent", org.robolectric.util.ReflectionHelpers.ClassParameter.from(Intent::class.java, Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, u))) } }
+        share(android.net.Uri.fromFile(File(a.filesDir, "settings.json"))); waitText("couldn't be loaded"); assertNull(a.app.art.panel("snes"))
+        share(uri); waitText("Picture set"); assertNotNull(a.app.art.panel("snes")); ui.waitForIdle(); assertTrue(a.nav.pages.isEmpty()); assertFalse("an icon is shown whole", a.app.art.isWide(a.app.art.panel("snes")!!))
+        share(uri); waitText("First choose what the picture is for")
     }
 
     @Test fun theLatestAchievementFillsItsPanel() {
@@ -440,11 +532,11 @@ class ArtUiTest : UiTest() {
         val theme = made.last(); assertTrue(theme.isPlaying)
         assertTrue(a.app.songs.choose(snes[1], android.net.Uri.fromFile(tune))); assertNotNull(a.app.songs.of(snes[1])); assertNull(a.app.songs.of(snes[0]))
         ui.runOnUiThread { a.nav.open(SystemPage("snes")) }; ui.waitForIdle(); assertTrue("no song here", theme.isPlaying)
-        press(right); ui.waitUntil(5000) { !theme.isPlaying }; val song = made.last(); assertNotSame(theme, song); assertTrue(song.isPlaying); assertTrue(song.isLooping); assertEquals(.15f, shadowOf(song).leftVolume, 0f)
-        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED); assertFalse("silent behind a game", song.isPlaying); assertFalse(theme.isPlaying)
-        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED); assertTrue(song.isPlaying); assertFalse(theme.isPlaying)
-        press(right); ui.waitUntil(5000) { theme.isPlaying }; assertTrue(shadowOf(song).state == org.robolectric.shadows.ShadowMediaPlayer.State.END)
-        ui.runOnUiThread { store.settings["music"] = "0"; a.app.music.update() }; press(KeyEvent.KEYCODE_DPAD_LEFT); Thread.sleep(700); ui.waitForIdle(); assertFalse("music is off", theme.isPlaying || made.last().isPlaying)
+        press(right); ui.waitUntil(5000) { faded(); !theme.isPlaying }; val song = made.last(); assertNotSame(theme, song); assertTrue(song.isPlaying); assertTrue(song.isLooping); assertEquals(.15f, shadowOf(song).leftVolume, 0f)
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED); faded(); assertFalse("silent behind a game", song.isPlaying); assertFalse(theme.isPlaying)
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED); faded(); assertTrue(song.isPlaying); assertFalse(theme.isPlaying)
+        press(right); ui.waitUntil(5000) { faded(); theme.isPlaying }; assertTrue(shadowOf(song).state == org.robolectric.shadows.ShadowMediaPlayer.State.END)
+        ui.runOnUiThread { store.settings["music"] = "0"; a.app.music.update() }; press(KeyEvent.KEYCODE_DPAD_LEFT); Thread.sleep(700); faded(); assertFalse("music is off", theme.isPlaying || made.last().isPlaying)
         a.app.songs.remove(snes[1]); assertNull(a.app.songs.of(snes[1]))
     }
 
@@ -468,6 +560,7 @@ class ArtUiTest : UiTest() {
 class BootApp : TestApp() {
     override val boots = true
     override fun onCreate() {
+        song = null      // the one of the test before may still be fading
         org.robolectric.shadows.ShadowMediaPlayer.setMediaInfoProvider { org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(60_000, 0) }
         org.robolectric.shadows.ShadowMediaPlayer.setCreateListener { p, _ -> song = p }
         super.onCreate()
@@ -505,6 +598,15 @@ class BootUiTest : UiTest() {
         val steps = (1..20).map { ui.mainClock.advanceTimeBy(80); bright() }.drop(1)      // the first is from before the switch
         assertTrue("$steps", steps.first() < 20); assertTrue("$steps", steps.zipWithNext().all { (x, y) -> y >= x - 1 }); assertTrue("$steps", steps.any { it in 40..150 }); assertTrue("$steps", steps.last() > 150)
         ui.mainClock.autoAdvance = true
+    }
+
+    @Test fun skippingFadesPictureAndSound() {
+        ui.waitForIdle(); ui.mainClock.autoAdvance = false; val p = android.media.MediaPlayer()
+        ui.runOnUiThread { shadowOf(video()!!).onPreparedListener.onPrepared(p) }; assertEquals(.5f, shadowOf(p).leftVolume, 0f)
+        ui.mainClock.advanceTimeBy(50); ui.runOnUiThread { a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, A)) }
+        val steps = (1..6).map { ui.mainClock.advanceTimeBy(64); shadowOf(p).leftVolume }
+        assertTrue("$steps", steps.last() in .01f..(.3f) && steps.zipWithNext().all { (x, y) -> y <= x }); assertTrue("still the video", a.boot.value); assertFalse(music())
+        ui.mainClock.autoAdvance = true; ui.waitForIdle(); assertTrue(open()); assertTrue(music())
     }
 
     @Test fun aButtonSkipsItAndDoesNothingElse() {

@@ -6,6 +6,9 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -13,17 +16,17 @@ import java.io.File
 import java.io.InputStream
 
 /**
- * Quiet music while Simu is on screen. It never plays over someone else's music and stops the moment a game starts.
+ * Quiet music while Simu is on screen. It never plays over someone else's music and fades out when a game starts.
  * It plays Simu's own theme (asset "theme.ogg", made by tools/theme.py), or a song in private storage: chosen by the person, or brought along
  * by a personal build (asset "music").
  */
 class Music(private val ctx: Context, private val store: Store) {
     private val file = File(ctx.filesDir, "music")
     private val audio = ctx.getSystemService(AudioManager::class.java)
-    private var player: MediaPlayer? = null
+    private var player: Voice? = null
     private var shown = false
     /** The song of the game in front. Simu's own music waits where it was. */
-    private var guest: MediaPlayer? = null
+    private var guest: Voice? = null
     private var visiting: File? = null
     private var stamp = 0L
     private val current get() = guest ?: player
@@ -37,7 +40,7 @@ class Music(private val ctx: Context, private val store: Store) {
 
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
         .setAudioAttributes(LOOK).setWillPauseWhenDucked(false)
-        .setOnAudioFocusChangeListener { change -> if (change == AudioManager.AUDIOFOCUS_GAIN) { if (shown && !waits) begin() } else if (change != AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) current?.takeIf { it.isPlaying }?.pause() }
+        .setOnAudioFocusChangeListener { change -> if (change == AudioManager.AUDIOFOCUS_GAIN) { if (shown && !waits) begin() } else if (change != AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) current?.pause() }
         .build()
 
     init {
@@ -68,8 +71,9 @@ class Music(private val ctx: Context, private val store: Store) {
     /** Simu went away. */
     fun hide() {
         shown = false
-        current?.takeIf { it.isPlaying }?.pause()
-        audio.abandonAudioFocusRequest(focus)
+        // Others may play once it is silent, unless Simu is back by then.
+        val quiet = { if (current?.isPlaying != true) audio.abandonAudioFocusRequest(focus) }
+        current?.pause { quiet() } ?: quiet()
     }
 
     /** After a change in the settings. again: with another song. asked: the person wants music now, whatever else plays. */
@@ -92,21 +96,47 @@ class Music(private val ctx: Context, private val store: Store) {
         update()
     }
 
-    private fun open(source: MediaPlayer.() -> Unit): MediaPlayer? = MediaPlayer().run {
-        try { setAudioAttributes(LOOK); source(); isLooping = true; prepare(); this } catch (e: Exception) { Log.w("Music", e); release(); null }
+    private fun open(source: MediaPlayer.() -> Unit): Voice? = MediaPlayer().run {
+        try { setAudioAttributes(LOOK); source(); isLooping = true; prepare(); Voice(this) } catch (e: Exception) { Log.w("Music", e); release(); null }
     }
 
     private fun begin() {
         if (guest == null) guest = visiting?.let { f -> open { setDataSource(f.path) } }
         if (guest == null && player == null) player = open { if (song.value && !store.settings.on("music.theme")) setDataSource(file.path) else ctx.assets.openFd("theme.ogg").use { setDataSource(it.fileDescriptor, it.startOffset, it.length) } }
-        if (guest != null) player?.takeIf { it.isPlaying }?.pause()
-        level()
+        if (guest != null) player?.pause()
         current?.start()
+        level()
     }
 
-    private fun level() { val v = (LEVELS[store.settings["music.level"]] ?: LEVELS.getValue("")).second; current?.setVolume(v, v) }
+    private fun level() { current?.fade((LEVELS[store.settings["music.level"]] ?: LEVELS.getValue("")).second) }
+
+    /** One player that never starts or stops abruptly. */
+    private class Voice(private val p: MediaPlayer) {
+        private val main = Handler(Looper.getMainLooper())
+        private var now = 0f
+        private var gone = false
+        val isPlaying get() = !gone && p.isPlaying
+
+        fun start() { if (!p.isPlaying) { now = 0f; p.setVolume(0f, 0f); p.start() } }
+        fun pause(then: () -> Unit = {}) = if (isPlaying) fade(0f) { p.pause(); then() } else then()
+        fun release() { if (!gone) pause { gone = true; main.removeCallbacksAndMessages(null); p.release() } }
+
+        /** Another fade takes the place of this one, and then isn't called. */
+        fun fade(to: Float, then: () -> Unit = {}) {
+            main.removeCallbacksAndMessages(null)
+            val from = now; val began = SystemClock.uptimeMillis()
+            fun step() {
+                val part = ((SystemClock.uptimeMillis() - began) / FADE).coerceAtMost(1f)
+                now = from + (to - from) * part
+                p.setVolume(now, now)
+                if (part < 1) main.postDelayed(::step, 30) else then()
+            }
+            step()
+        }
+    }
 
     companion object {
+        const val FADE = 700f
         private val LOOK = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
         val LEVELS = linkedMapOf("" to ("Quiet" to .15f), "medium" to ("Medium" to .35f), "loud" to ("Loud" to .8f))
     }

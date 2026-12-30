@@ -50,6 +50,19 @@ object Discs {
         return Game(first.system, f.path, f.relativeTo(system).invariantSeparatorsPath)
     }
 
+    /**
+     * Every file a game consists of: a playlist with its discs, a disc sheet with its tracks. Only what lies in the system's folder, whatever
+     * a playlist names, and nothing that another game in the list needs too.
+     */
+    fun files(g: Game, games: List<Game>): List<File> {
+        fun all(f: File, seen: LinkedHashMap<String, File>) { if (seen.put(f.canonicalPath, f) == null) Scanner.parts(f).forEach { all(it, seen) } }
+        fun of(x: Game) = LinkedHashMap<String, File>().also { all(x.file, it) }
+        val home = folder(g).canonicalPath + File.separator
+        val mine = of(g).filter { (path, f) -> path.startsWith(home) && f.isFile }
+        val others = games.filter { it.system == g.system && it.id != g.id }.flatMapTo(HashSet()) { of(it).keys }
+        return mine.filterKeys { it !in others }.values.toList()
+    }
+
     /** The system's folder, which rel starts from. */
     fun folder(g: Game): File = (0..g.rel.count { it == '/' }).fold(g.file) { f, _ -> f.parentFile!! }
 }

@@ -2,8 +2,13 @@ package com.simu.app
 
 import android.content.Context
 import android.graphics.drawable.Drawable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.SearchOff
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -14,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -41,7 +47,7 @@ import java.util.Date
     is ListPage -> ListView(a, p)
 }
 
-@Composable private fun Title(text: String, detail: String = "") = Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), Arrangement.spacedBy(12.dp), Alignment.Bottom) {
+@Composable private fun Title(text: String, detail: String = "") = Row(Modifier.fillMaxWidth().padding(end = 170.dp, bottom = 6.dp), Arrangement.spacedBy(12.dp), Alignment.Bottom) {
     T(text, 28.sp, weight = FontWeight.Light, modifier = Modifier.weight(1f, false))
     if (detail.isNotEmpty()) T(detail, 13.sp, LocalLook.current.dim, modifier = Modifier.padding(bottom = 4.dp))
 }
@@ -191,30 +197,50 @@ fun day(t: Long): String = DateFormat.getDateInstance(DateFormat.MEDIUM).format(
     val app = a.app
     val sel = a.nav.spot(p.key)
     val k = p.kind
-    val found by produceState<List<ArtChoice>?>(null, p) { value = withContext(Dispatchers.IO) { app.art.all(p.game, k, p.title) } }
-    val list = found.orEmpty()
-    fun use(n: Int) { list.getOrNull(n)?.let { c -> app.store.scope.launch { val ok = runCatching { app.art.use(p.game, k, c) }.getOrDefault(false); app.store.say(if (ok) "${k.title.replaceFirstChar { it.uppercase() }} changed" else "That picture couldn't be loaded.") }; a.nav.back() } }
-    fun other() { a.nav.ask = Type("Search for a ${k.title}", start = p.title) { t -> if (t.isNotBlank()) { a.nav.back(); a.nav.open(p.copy(title = t.trim())) } } }
+    val search by produceState(ArtSearch(1), p) { app.art.all(p.game, k, p.title).conflate().collect { value = it } }
+    val list = search.found
+    val what = if (p.game is Panel) "picture" else k.title
+    /** Done with this picture: on to the next kind, with the title that was searched for. */
+    fun next() {
+        a.nav.back()
+        val to = p.rest?.firstOrNull()
+        if (to != null) a.nav.open(p.copy(kind = to, rest = p.rest.drop(1))) else if (p.rest != null) app.store.say("That was all the artwork for ${p.game.title}")
+    }
+    fun use(n: Int) { list.getOrNull(n)?.let { c -> app.store.scope.launch { val ok = runCatching { app.art.use(p.game, k, c) }.getOrDefault(false); if (!ok) app.store.say("That picture couldn't be loaded.") else if (p.rest == null) app.store.say("${what.replaceFirstChar { it.uppercase() }} changed") }; next() } }
+    fun other() { a.nav.ask = Type("Search for a $what", start = p.title) { t -> if (t.isNotBlank()) { a.nav.back(); a.nav.open(p.copy(title = t.trim())) } } }
     OnPad { b ->
         when (b) {
             Pad.LEFT -> sel.intValue = maxOf(0, sel.intValue - 1)
             Pad.RIGHT -> sel.intValue = (sel.intValue + 1).coerceIn(0, maxOf(0, list.lastIndex))
             Pad.A -> use(sel.intValue)
-            Pad.X -> { app.art.remove(p.game, k); a.nav.back() }
+            Pad.X -> { app.art.remove(p.game, k); next() }
             Pad.Y -> other()
-            Pad.START -> { a.nav.back(); a.pickPicture { app.art.use(p.game, k, it) } }
+            Pad.L -> google(a, p)
+            Pad.R -> if (p.rest != null) next()
+            Pad.START -> { next(); a.pickPicture { app.art.use(p.game, k, it) } }
             Pad.B -> a.nav.back()
             else -> Unit
         }
         true
     }
     Column(Modifier.fillMaxSize()) {
-        Title("Choose a ${k.title}", p.title)
-        T(list.getOrNull(sel.intValue)?.let { "${it.source} · ${it.kind} · ${sel.intValue + 1} of ${list.size}" } ?: if (found == null) "Asking every source" else "Nothing found. Try another title, turn on more sources in Settings › Artwork, or use a picture from this device.", 14.sp, LocalLook.current.dim, lines = 2)
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            Deck(list.size, sel, k.aspect, Modifier.fillMaxSize().padding(top = 8.dp), ::use, { list.getOrNull(it)?.source.orEmpty() }) { i -> list.getOrNull(i)?.let { c -> Glass(Color(0xFF15191A)) { Picture(if (c.url.startsWith("/")) File(c.url) else c.url, Modifier.matchParentSize().padding(if (k == Kind.LOGO) 20.dp else 3.dp), true) } } }
+        Title("Choose a $what", (if (p.rest != null) "${Kind.entries.size - p.rest.size} of ${Kind.entries.size} · " else "") + p.title)
+        Row(Modifier.heightIn(min = 22.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            T(list.getOrNull(sel.intValue)?.let { "${it.source} · ${it.kind} · ${sel.intValue + 1} of ${list.size}" }.orEmpty(), 14.sp, LocalLook.current.dim)
+            if (search.busy && list.isNotEmpty()) { Spinner(16.dp); T("Still looking: ${search.answered} of ${search.sources} sources answered", 13.sp, LocalLook.current.dim) }
         }
-        Hints(Pad.A to "Use", Pad.B to if (remember(p) { app.art.art(p.game, k) } != null) "Keep current" else "Back", Pad.X to "None", Pad.Y to "Other title", Pad.START to "From this device")
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            Deck(list.size, sel, k.aspect, Modifier.fillMaxSize().padding(top = 8.dp), ::use, { list.getOrNull(it)?.source.orEmpty() }) { i -> list.getOrNull(i)?.let { c -> Glass(Color(0xFF15191A)) { LoadingPicture(if (c.url.startsWith("/")) File(c.url) else c.url, Modifier.matchParentSize().padding(if (k == Kind.LOGO) 20.dp else 3.dp)) } } }
+            if (list.isEmpty()) Column(Modifier.align(Alignment.Center).widthIn(max = 460.dp).clip(RoundedCornerShape(8.dp)).background(LocalLook.current.card).padding(24.dp), Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally) {
+                val offline = search.failed.isNotEmpty()
+                if (search.busy) Spinner(44.dp) else Icon(if (offline) Icons.Default.CloudOff else Icons.Default.SearchOff, null, Modifier.size(44.dp), LocalLook.current.dim)
+                T(if (search.busy) "Looking for a $what" else if (offline) "Couldn't reach every source" else "No $what found", 18.sp, weight = FontWeight.Medium)
+                T(if (search.busy) "${search.answered} of ${search.sources} sources answered" else if (offline) "No answer from ${search.failed.joinToString(", ")}. Check your connection, then try again." else if (search.sources == 0) "Every source is off. Turn them on in Settings › Artwork." else "Try another title, turn on more sources in Settings › Artwork, search Google, or use a picture from this device.", 13.sp, LocalLook.current.dim, lines = 4)
+            }
+        }
+        val has = remember(p) { app.art.art(p.game, k) != null }
+        if (p.rest != null) Hints(Pad.A to "Use", Pad.R to if (has) "Keep current" else "Skip", Pad.X to "None", Pad.Y to "Other title", Pad.L to "Google", Pad.START to "Device", Pad.B to "Stop")
+        else Hints(Pad.A to "Use", Pad.B to if (has) "Keep current" else "Back", Pad.X to "None", Pad.Y to "Other title", Pad.L to "Google", Pad.START to "From this device")
     }
 }
 
@@ -403,6 +429,7 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
             if (app.music.song.collectAsStateWithLifecycle().value) flip("Simu's own theme", "Plays instead of your song, which is kept", "music.theme", false).let { x -> Item(x.title, x.detail, x.value) { x.onClick!!(); app.music.update(again = true) } } else null,
             flip("Sounds", "For moving, selecting, going back, trophies and updates", "sounds", true),
             if (app.sounds.others) flip("Simu's own sounds", "Play instead of the sounds from your personal build, which are kept", "sounds.theme", false).let { x -> Item(x.title, x.detail, x.value) { x.onClick!!(); app.sounds.load() } } else null,
+            if (!Batteries.allowed(a)) Item("Battery of headphones", "Allow access to nearby devices to see it in the corner", "Off") { a.askBluetooth() } else null,
             settings["home.offered"].let { toggle("Use as home screen", "Optional. Android then asks which home screen to use", a.offersHome()) { on -> a.offerHome(on); store.settings["home.offered"] = if (on) "1" else "" } },
         ))
 

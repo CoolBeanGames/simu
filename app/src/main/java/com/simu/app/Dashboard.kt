@@ -100,7 +100,7 @@ fun photo(s: String): Any? = when {
                 }
             }
             if (wide) info(Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
-            GamerTag(app) { nav.tab = 2 }
+            Box(Modifier.padding(top = 18.dp)) { GamerTag(app) { nav.tab = 2 } }
         }
         if (!wide) info(Modifier.fillMaxWidth().padding(top = 12.dp))
         key(nav.tab) {
@@ -147,11 +147,11 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
     val v by a.app.art.version.collectAsStateWithLifecycle()
     val s by a.app.store.stats.collectAsStateWithLifecycle()
     val sys = Systems[g.system]!!
-    // The last game shows itself large: a screenshot with the logo on it, once there is one.
-    val screen = remember(g.id, v, last) { if (last) a.app.art.art(g, Kind.SCREEN) else null }
-    val logo = remember(g.id, v, last) { if (screen != null) a.app.art.art(g, Kind.LOGO) else null }
+    // Recent games fill their panels: the square picture, or else the screenshot, with the logo on it.
+    val large = remember(g.id, v) { a.app.art.art(g, Kind.SQUARE) ?: a.app.art.art(g, Kind.SCREEN) }
+    val logo = remember(g.id, v) { if (large != null) a.app.art.art(g, Kind.LOGO) else null }
     val cover = remember(g.id, v) { a.app.art.cover(g) }
-    return Tile(g.title, listOf((if (last) "Last played · " else "") + sys.name, duration(s.games[g.id]?.seconds ?: 0)).joinToString(" · "), Color(sys.color), null, screen ?: cover, sys.short, screen == null, more, { gameMenu(a, g) }, logo, g) { a.play(g) }
+    return Tile(g.title, listOf((if (last) "Last played · " else "") + sys.name, duration(s.games[g.id]?.seconds ?: 0)).joinToString(" · "), Color(sys.color), null, large ?: cover, sys.short, large == null, more, { gameMenu(a, g) }, logo, g) { a.play(g) }
 }
 
 @Composable private fun homeTiles(a: MainActivity): List<Tile> {
@@ -192,7 +192,7 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
             val games = lib.bySystem[sys.id] ?: continue
             val cover = remember(lib, v, sys.id) { games.maxByOrNull { s.games[it.id]?.last ?: 0 }?.let(app.art::cover) ?: games.firstNotNullOfOrNull(app.art::cover) }
             val own = remember(v, sys.id) { app.art.panel(sys.id) }
-            add(Tile(sys.name, plural(games.size, "game"), Color(sys.color), image = own ?: cover, mark = sys.short, fit = own == null, more = coreName(app.emulators.chosen(sys)), x = { systemMenu(a, sys.id, sys.name, games) }) { a.nav.open(SystemPage(sys.id)) })
+            add(Tile(sys.name, plural(games.size, "game"), Color(sys.color), image = own ?: cover, mark = sys.short, fit = own?.let { f -> remember(v, sys.id) { !app.art.isWide(f) } } ?: true, more = coreName(app.emulators.chosen(sys)), x = { systemMenu(a, sys.id, sys.name, games) }) { a.nav.open(SystemPage(sys.id)) })
         }
         add(Tile("Android", plural(apps.size, "app"), Color(0xFF2E8B57), Icons.Default.Android, remember(v) { app.art.panel("android") }, x = { systemMenu(a, "android", "Android", apps.filter { it.isGame }) }) { a.nav.open(SystemPage("android")) })
         if (lib.games.isEmpty()) add(0, Tile(if (lib.scanning) "Looking for games" else "No games yet", "Choose the folder your games are in", Color(0xFFB4541A), Icons.Default.CreateNewFolder) { if (a.files.value) pickRoot(a) else a.askFiles() })

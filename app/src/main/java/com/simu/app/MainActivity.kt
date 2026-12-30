@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.IntentCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -49,8 +50,8 @@ data class SystemPage(val id: String) : Page { override val key get() = "system/
 data class SearchPage(val text: String) : Page { override val key get() = "search/$text" }
 data class GamePage(val game: Game) : Page { override val key get() = "game/${game.id}" }
 data class RaPage(val id: Int) : Page { override val key get() = "ra/$id" }
-/** Choosing one of a game's pictures. */
-data class ArtPage(val game: Entry, val kind: Kind, val title: String) : Page { override val key get() = "art/${kind.key}/${game.id}/$title" }
+/** Choosing one of a game's pictures. rest: those that come after it when choosing all of them, otherwise null. */
+data class ArtPage(val game: Entry, val kind: Kind, val title: String, val rest: List<Kind>? = null) : Page { override val key get() = "art/${kind.key}/${game.id}/$title" }
 data class FolderPage(val path: String, val done: (String) -> Unit) : Page { override val key get() = "folder/$path" }
 /** A plain list, such as one group of settings. */
 data class ListPage(val id: String) : Page { override val key get() = "list/$id" }
@@ -79,6 +80,8 @@ class MainActivity : ComponentActivity() {
     }
     private val oldFiles = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { files.value = hasFiles(this) }
     private val notify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { FtpService.start(this) }
+    private val bluetooth = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> app.batteries.again(); if (!ok) app.store.say("Allow “Nearby devices” for Simu in Android's settings to see it.") }
+    fun askBluetooth() { if (Build.VERSION.SDK_INT >= 31) bluetooth.launch(android.Manifest.permission.BLUETOOTH_CONNECT) }
     /** Whether Simu may use files; checked again every time it comes back. */
     val files = mutableStateOf(false)
 
@@ -87,8 +90,12 @@ class MainActivity : ComponentActivity() {
     /** It is over, and the dashboard comes up from black. */
     private val dark = mutableStateOf(false)
     @Composable fun Dawn() { if (dark.value) FromBlack { dark.value = false } }
+    /** The person doesn't want to see the rest: it fades, and then it is over. */
+    val skipped = mutableStateOf(false)
+    fun skip() { if (boot.value) skipped.value = true }
     fun booted() {
         if (!boot.value) return
+        skipped.value = false
         boot.value = false
         dark.value = true
         app.music.waits = false
@@ -98,14 +105,15 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
         // Something saved means Android brings Simu back, for example after a game that needed the memory. That is no fresh start.
-        boot.value = saved == null && app.boots
+        boot.value = saved == null && app.boots && intent?.action != Intent.ACTION_SEND
+        if (saved == null) shared(intent)
         app.music.waits = boot.value
         enableEdgeToEdge()
         turn()
         pads.heard = { if (it == Pad.A || it == Pad.START) app.sounds.play(Sound.SELECT) else if (it == Pad.B) app.sounds.play(Sound.BACK) }
         pads.moved = { app.sounds.play(Sound.CHANGE) }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() { if (boot.value) booted() else if (!pads.send(Pad.B) && !isHome()) moveTaskToBack(true) }
+            override fun handleOnBackPressed() { if (boot.value) skip() else if (!pads.send(Pad.B) && !isHome()) moveTaskToBack(true) }
         })
         setContent { CompositionLocalProvider(LocalPads provides pads) { Root(this) } }
     }
@@ -131,12 +139,13 @@ class MainActivity : ComponentActivity() {
         app.store.say(if (runCatching { use(contentResolver.openInputStream(uri)!!.use { it.readBytes() }) }.getOrDefault(false)) "Picture changed" else "That picture couldn't be loaded.")
     }
 
-    override fun onPause() { super.onPause(); app.music.hide() }
+    override fun onPause() { super.onPause(); app.music.hide(); app.batteries.stop() }
     override fun onStop() { super.onStop(); booted(); if (!isChangingConfigurations) app.left() }
 
     override fun onResume() {
         super.onResume()
         app.music.show()
+        app.batteries.start()
         files.value = hasFiles(this)
         app.emulators.refresh()
         app.resumed()
@@ -150,9 +159,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** A picture that another app, such as the browser, shares with Simu. Any app can send one, so it only goes where the person just asked for one. */
+    private fun shared(i: Intent?) {
+        if (i?.action != Intent.ACTION_SEND) return
+        val uri = IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java)?.takeIf { it.scheme == "content" }
+        app.store.scope.launch {
+            val ok = app.art.shared { contentResolver.openInputStream(uri!!)!!.use { it.readBytes() } }
+            if (ok == true) runOnUiThread { val p = nav.pages.lastOrNull(); if (p is ArtPage) { nav.back(); p.rest?.firstOrNull()?.let { nav.open(p.copy(kind = it, rest = p.rest.drop(1))) } } }
+            app.store.say(when (ok) { true -> "Picture set"; false -> "That picture couldn't be loaded. Try to share the image itself, not the page."; null -> "First choose what the picture is for: open Choose artwork, then Google." })
+        }
+    }
+
     /** The home button while Simu is the home screen. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        shared(intent)
         if (intent.hasCategory(Intent.CATEGORY_HOME)) { nav.ask = null; nav.pages.clear(); nav.tab = 0 }
     }
 
@@ -161,7 +182,7 @@ class MainActivity : ComponentActivity() {
         val moves = p in setOf(Pad.UP, Pad.DOWN, Pad.LEFT, Pad.RIGHT, Pad.L, Pad.R)
         if (boot.value) {
             // Not by a direction: a stick that drifts would do it.
-            if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0 && !moves) booted()
+            if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0 && !moves) skip()
             return true
         }
         if (e.action == KeyEvent.ACTION_DOWN) {
@@ -213,6 +234,7 @@ class MainActivity : ComponentActivity() {
         nav.ask = Choose("Once, before the first game", netherHelp(Emulators.folder(g)), Icons.Default.Warning, listOf(Item("Open NetherSX2") { app.emulators.open(this, pkg) }, Item("Done, play ${g.title}") { app.store.settings["nether.told"] = "1"; start(g) }))
     }
     private fun start(g: Game) { app.emulators.launch(this, g)?.let { why -> nav.ask = Choose("Couldn't start ${g.title}", why, Icons.Default.Warning, listOf(Item("OK") {}, Item("Emulator settings") { nav.open(ListPage("emulators")) })) } }
+    fun uninstall(x: AndroidApp) { runCatching { startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:${x.pkg}"))) } }
     fun play(a: AndroidApp) { app.emulators.launch(this, a)?.let { app.store.say(it) } }
 }
 
@@ -250,6 +272,13 @@ fun netherHelp(folder: String) = "NetherSX2 only opens games from folders you ga
                     Box(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp, vertical = 8.dp).graphicsLayer { alpha = show.value; translationX = (1 - show.value) * 60 * density }) {
                         if (page == null) Dashboard(a) else PageView(a, page)
                     }
+                }
+                PowerView(a.app.batteries, Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(end = 22.dp, top = 4.dp))
+                val power by a.app.batteries.state.collectAsStateWithLifecycle()
+                LaunchedEffect(power.locked, nav.ask) {
+                    if (!power.locked || nav.ask != null || settings["bluetooth.asked"] == "1") return@LaunchedEffect
+                    a.app.store.settings["bluetooth.asked"] = "1"
+                    nav.ask = Choose("Show the battery of your headphones?", "Android calls this access to nearby devices. Simu only uses it to read the battery level.", items = listOf(Item("Allow") { a.askBluetooth() }, Item("Not now") {}))
                 }
                 val update by a.app.updater.state.collectAsStateWithLifecycle()
                 LaunchedEffect(update.ready) {
