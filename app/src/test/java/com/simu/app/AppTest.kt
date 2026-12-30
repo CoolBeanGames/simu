@@ -185,21 +185,6 @@ class SettingsUiTest : UiTest() {
         }
     }
 
-    @Test fun musicPlaysQuietlyWhileSimuIsOpen() {
-        val f = File(a.filesDir, "music").apply { writeText("song") }
-        val source = org.robolectric.shadows.util.DataSource.toDataSource(f.path)
-        org.robolectric.shadows.ShadowMediaPlayer.addMediaInfo(source, org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(60_000, 0))
-        var made: android.media.MediaPlayer? = null
-        org.robolectric.shadows.ShadowMediaPlayer.setCreateListener { p, _ -> made = p }
-        ui.runOnUiThread { a.app.music = Music(a.app, store); a.app.music.show() }
-        val p = made!!
-        assertTrue(p.isPlaying); assertTrue(p.isLooping); assertEquals(.15f, shadowOf(p).leftVolume, 0f)
-        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED); assertFalse("silent behind a game", p.isPlaying)
-        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED); assertTrue(p.isPlaying)
-        ui.runOnUiThread { store.settings["music"] = "0"; a.app.music.update() }; assertFalse(p.isPlaying)
-        ui.runOnUiThread { store.settings["music"] = "1"; store.settings["music.level"] = "medium"; a.app.music.update() }; assertTrue(p.isPlaying); assertEquals(.35f, shadowOf(p).leftVolume, 0f)
-    }
-
     @Test fun updatesComeFromGitHub() {
         val apk = "new apk".encodeToByteArray()
         val sum = java.security.MessageDigest.getInstance("SHA-256").digest(apk).joinToString("") { "%02x".format(it) }
@@ -235,4 +220,66 @@ class SettingsUiTest : UiTest() {
     }
 
     @Test @Config(qualifiers = "w411dp-h891dp-port-xhdpi") fun fitsInPortrait() { load(); shot("17-portrait"); press(down, A); shot("18-portrait-system") }
+}
+
+class SoundUiTest : UiTest() {
+    @Test fun musicPlaysQuietlyWhileSimuIsOpen() {
+        val f = File(a.filesDir, "music").apply { writeText("song") }
+        val source = org.robolectric.shadows.util.DataSource.toDataSource(f.path)
+        org.robolectric.shadows.ShadowMediaPlayer.addMediaInfo(source, org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(60_000, 0))
+        var made: android.media.MediaPlayer? = null
+        org.robolectric.shadows.ShadowMediaPlayer.setCreateListener { p, _ -> made = p }
+        ui.runOnUiThread { a.app.music = Music(a.app, store); a.app.music.show() }
+        val p = made!!
+        assertTrue(p.isPlaying); assertTrue(p.isLooping); assertEquals(.15f, shadowOf(p).leftVolume, 0f)
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.STARTED); assertFalse("silent behind a game", p.isPlaying)
+        ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED); assertTrue(p.isPlaying)
+        ui.runOnUiThread { store.settings["music"] = "0"; a.app.music.update() }; assertFalse(p.isPlaying)
+        ui.runOnUiThread { store.settings["music"] = "1"; store.settings["music.level"] = "medium"; a.app.music.update() }; assertTrue(p.isPlaying); assertEquals(.35f, shadowOf(p).leftVolume, 0f)
+    }
+
+    @Test fun theThemePlaysWithoutASong() {
+        val used = ArrayList<String>()
+        org.robolectric.shadows.ShadowMediaPlayer.setMediaInfoProvider { used += it.toString(); org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(60_000, 0) }
+        var made: android.media.MediaPlayer? = null
+        org.robolectric.shadows.ShadowMediaPlayer.setCreateListener { p, _ -> made = p }
+        ui.runOnUiThread { a.app.music.hide(); a.app.music = Music(a.app, store); a.app.music.show() }
+        assertFalse(a.app.music.song.value); assertTrue(made!!.isPlaying); assertTrue(made!!.isLooping); assertEquals(1, used.size)
+        // Other music has the word when Simu opens, until the person asks for Simu's.
+        ui.runOnUiThread { a.app.music.hide(); shadowOf(a.getSystemService(android.media.AudioManager::class.java)).setIsMusicActive(true); a.app.music.show() }; assertFalse(made!!.isPlaying)
+        ui.runOnUiThread { a.app.music.update() }; assertFalse(made!!.isPlaying)
+        ui.runOnUiThread { a.app.music.update(asked = true) }; assertTrue(made!!.isPlaying)
+    }
+
+    @Test fun buttonsTrophiesAndUpdatesMakeTheirSound() {
+        val heard = java.util.Collections.synchronizedList(ArrayList<Sound>())
+        ui.runOnUiThread { a.app.sounds = object : Sounds(a.app, store.settings) { override fun start(s: Sound) { heard += s } } }
+        fun after(what: () -> Unit): List<Sound> { Thread.sleep(Sounds.TOGETHER + 50); heard.clear(); what(); ui.waitForIdle(); return heard.toList() }
+        assertEquals("tab", listOf(Sound.CHANGE), after { press(down) })
+        assertEquals("back to home", listOf(Sound.BACK), after { press(B) })
+        assertEquals("nothing to go back to", emptyList<Sound>(), after { press(B) })
+        assertEquals("panel", listOf(Sound.CHANGE), after { press(right) })
+        assertEquals("end of the row", emptyList<Sound>(), after { press(right, right, right).also { heard.clear() }; press(right) })
+        ui.runOnUiThread { a.nav.tab = 3; a.nav.pages.clear() }
+        assertEquals("open a page", listOf(Sound.SELECT), after { press(A) })
+        assertEquals("row", listOf(Sound.CHANGE), after { press(down) })
+        assertEquals("leave it", listOf(Sound.BACK), after { press(B) })
+        ui.runOnUiThread { a.nav.ask = Choose("Pick", items = listOf(Item("One") {}, Item("Two") {})) }; ui.waitForIdle()
+        assertEquals("tap", listOf(Sound.SELECT), after { ui.onNodeWithText("Two").performClick() })
+        ui.runOnUiThread { a.nav.ask = Choose("Pick", items = listOf(Item("One") {})) }; ui.waitForIdle()
+        assertEquals("tap Back", listOf(Sound.BACK), after { ui.onAllNodesWithText("Back").onLast().performClick() })
+        ui.runOnUiThread { a.nav.ask = Choose("Pick", items = listOf(Item("Only words"))) }; ui.waitForIdle()
+        assertEquals("a line that does nothing", emptyList<Sound>(), after { press(A) }); press(B)
+
+        val ten = (1..10).map { "snes/$it" }
+        assertEquals("trophy", listOf(Sound.TROPHY), after { ten.forEach { g -> store.change { it.toggleFav(g, 5) } } })
+        waitText("Trophy unlocked: Shortlist · 25 XP"); shot("21-trophy")
+        val other = Stats().let { s -> (1..3).fold(s) { x, n -> x.toggleFav("nes/$n", 5) } }
+        assertEquals("from another device", emptyList<Sound>(), after { store.change { s -> s.toggleFav("snes/1", 9) }; store.merge(other) })
+
+        store.settings["sounds"] = "0"; assertEquals("off", emptyList<Sound>(), after { press(down) }); store.settings["sounds"] = "1"
+        val apk = "new apk".encodeToByteArray()
+        TestApp.web = { u -> if ("/releases/latest" in u) ByteArrayInputStream("""{"tag_name":"v99.0.0","assets":[{"name":"Simu-99.0.0.apk","browser_download_url":"https://x/a.apk","size":${apk.size}}]}""".encodeToByteArray()) else ByteArrayInputStream(apk) }
+        assertEquals("update", listOf(Sound.UPDATE), after { a.app.updater.check(asked = true); waitText("Simu 99.0.0 is ready") })
+    }
 }

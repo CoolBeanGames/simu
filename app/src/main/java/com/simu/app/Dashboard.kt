@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.withContext
 import java.util.Base64
 
@@ -76,6 +77,8 @@ fun photo(s: String): Any? = when {
         }
         true
     }
+    val pads = LocalPads.current
+    LaunchedEffect(nav) { snapshotFlow { nav.tab }.drop(1).collect { pads.moved() } }
     val wide = LocalConfiguration.current.run { screenWidthDp > screenHeightDp }
     val info: @Composable (Modifier) -> Unit = { m ->
         Column(m.padding(top = 6.dp), Arrangement.spacedBy(2.dp)) {

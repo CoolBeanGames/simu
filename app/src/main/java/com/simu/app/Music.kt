@@ -13,13 +13,17 @@ import java.io.InputStream
 
 /**
  * Quiet music while Simu is on screen. It never plays over someone else's music and stops the moment a game starts.
- * The song is a file in private storage: chosen by the person, or brought along by a personal build (asset "music").
+ * It plays Simu's own theme (asset "theme.ogg", made by tools/theme.py), or a song in private storage: chosen by the person, or brought along
+ * by a personal build (asset "music").
  */
 class Music(private val ctx: Context, private val store: Store) {
     private val file = File(ctx.filesDir, "music")
     private val audio = ctx.getSystemService(AudioManager::class.java)
     private var player: MediaPlayer? = null
     private var shown = false
+    /** Other music was playing when Simu came on screen. */
+    private var yields = false
+    /** Whether there is a song besides the theme. */
     val song = MutableStateFlow(file.length() > 0)
 
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
@@ -43,13 +47,14 @@ class Music(private val ctx: Context, private val store: Store) {
         MediaPlayer().run { try { setDataSource(ctx, uri); prepare() } finally { release() } }
         keep(ctx.contentResolver.openInputStream(uri)!!)
         store.settings["music"] = "1"
+        store.settings["music.theme"] = ""
         true
     } catch (e: Exception) {
         Log.w("Music", e); false
     }
 
     /** Simu came on screen. */
-    fun show() { shown = true; update() }
+    fun show() { shown = true; yields = player?.isPlaying != true && audio.isMusicActive; update() }
 
     /** Simu went away. */
     fun hide() {
@@ -58,19 +63,20 @@ class Music(private val ctx: Context, private val store: Store) {
         audio.abandonAudioFocusRequest(focus)
     }
 
-    /** After a change in the settings. again: with another song. */
-    fun update(again: Boolean = false) {
+    /** After a change in the settings. again: with another song. asked: the person wants music now, whatever else plays. */
+    fun update(again: Boolean = false, asked: Boolean = again) {
         if (again) { player?.release(); player = null }
+        if (asked) yields = false
         if (!shown) return
         if (!store.settings.on("music", true)) { hide(); shown = true; return }
         if (player?.isPlaying == true) return level()
-        if (audio.isMusicActive) return
-        if (song.value && audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) begin()
+        if (yields) return
+        if (audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) begin()
     }
 
     private fun begin() {
         if (player == null) player = try {
-            MediaPlayer().apply { setAudioAttributes(LOOK); setDataSource(file.path); isLooping = true; prepare() }
+            MediaPlayer().apply { setAudioAttributes(LOOK); if (song.value && !store.settings.on("music.theme")) setDataSource(file.path) else ctx.assets.openFd("theme.ogg").use { setDataSource(it.fileDescriptor, it.startOffset, it.length) }; isLooping = true; prepare() }
         } catch (e: Exception) {
             Log.w("Music", e); return
         }

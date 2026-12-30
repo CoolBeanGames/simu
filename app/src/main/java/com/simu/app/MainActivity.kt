@@ -78,6 +78,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(saved)
         enableEdgeToEdge()
         turn()
+        pads.heard = { if (it == Pad.A) app.sounds.play(Sound.SELECT) else if (it == Pad.B) app.sounds.play(Sound.BACK) }
+        pads.moved = { app.sounds.play(Sound.CHANGE) }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() { if (!pads.send(Pad.B) && !isHome()) moveTaskToBack(true) }
         })
@@ -185,6 +187,7 @@ class MainActivity : ComponentActivity() {
                 val update by a.app.updater.state.collectAsStateWithLifecycle()
                 LaunchedEffect(update.ready) {
                     val v = update.ready ?: return@LaunchedEffect
+                    if (settings["update.heard"] != v) { a.app.store.settings["update.heard"] = v; a.app.sounds.play(Sound.UPDATE) }
                     // Where Android allows it, the update goes in by itself when Simu is left. Otherwise ask, once per version.
                     if (settings["update.auto"] == "0" || settings["update.asked"] == v || a.app.updater.canInstallQuietly() || nav.ask != null) return@LaunchedEffect
                     a.app.store.settings["update.asked"] = v

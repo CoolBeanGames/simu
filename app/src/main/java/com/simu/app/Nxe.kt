@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import kotlinx.coroutines.flow.drop
 import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -84,10 +85,16 @@ fun padOf(key: Int, swap: Boolean): Pad? = when (key) {
 /** Whoever came on screen last hears a button first. A handler answers true (done), false (ask the one below) or null (leave it to Android). */
 class Pads {
     private val handlers = ArrayList<(Pad) -> Boolean?>()
+    /** For the sounds: a button did something, or the selection moved. */
+    var heard: (Pad) -> Unit = {}
+    var moved: () -> Unit = {}
+    /** A handler sets this when the button had nothing to do after all. */
+    var idle = false
     fun add(h: (Pad) -> Boolean?) { handlers += h }
     fun remove(h: (Pad) -> Boolean?) { handlers -= h }
     fun send(p: Pad): Boolean {
-        for (h in handlers.toList().asReversed()) if ((h(p) ?: return false)) return true
+        idle = false
+        for (h in handlers.toList().asReversed()) if ((h(p) ?: return false)) { if (!idle) heard(p); return true }
         return false
     }
 }
@@ -102,6 +109,12 @@ val LocalPads = staticCompositionLocalOf { Pads() }
         pads.add(h)
         onDispose { pads.remove(h) }
     }
+}
+
+/** Sounds when a selection moves, however that happened. */
+@Composable fun HearMoves(sel: MutableIntState) {
+    val pads = LocalPads.current
+    LaunchedEffect(sel) { snapshotFlow { sel.intValue }.drop(1).collect { pads.moved() } }
 }
 
 // ---- Look ----
@@ -141,6 +154,8 @@ private val Font = FontFamily.SansSerif
 /** The row of panels that recedes to the right. sel is the one in front. */
 @Composable fun Deck(count: Int, sel: MutableIntState, aspect: Float, modifier: Modifier = Modifier, onOpen: (Int) -> Unit, name: (Int) -> String, panel: @Composable BoxScope.(Int) -> Unit) {
     if (count == 0) return
+    val pads = LocalPads.current
+    HearMoves(sel)
     LaunchedEffect(count) { if (sel.intValue >= count) sel.intValue = count - 1 }
     BoxWithConstraints(modifier.clipToSides()) {
         val w = minOf(maxHeight * .84f * aspect, maxWidth * .62f)
@@ -171,7 +186,7 @@ private val Font = FontFamily.SansSerif
                         // A layer of its own, inside the others: a faded layer is cut off at its edges, and the reflection lies outside them.
                         .graphicsLayer { val d = i - pos; alpha = if (d < 0) (1 + d * 1.2f).coerceIn(0f, 1f) else (3f - d * .28f).coerceIn(0f, 1f) }
                         .semantics { contentDescription = name(i); selected = i == sel.intValue }
-                        .clickable(remember { MutableInteractionSource() }, null) { if (sel.intValue == i) onOpen(i) else sel.intValue = i },
+                        .clickable(remember { MutableInteractionSource() }, null) { if (sel.intValue == i) { pads.heard(Pad.A); onOpen(i) } else sel.intValue = i },
                 ) { panel(i) }
             }
         }
@@ -237,6 +252,8 @@ fun toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) =
 @Composable fun Menu(items: List<Item>, sel: MutableIntState, modifier: Modifier = Modifier, onPad: (Pad) -> Boolean? = { false }) {
     val look = LocalLook.current
     val list = rememberLazyListState()
+    val pads = LocalPads.current
+    HearMoves(sel)
     val now by rememberUpdatedState(items)
     fun move(by: Int): Boolean {
         val to = generateSequence(sel.intValue + by) { it + by }.takeWhile { it in now.indices }.firstOrNull { !now[it].head } ?: return true
@@ -258,7 +275,7 @@ fun toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) =
             Pad.DOWN -> move(1)
             Pad.L -> { repeat(6) { move(-1) }; true }
             Pad.R -> { repeat(6) { move(1) }; true }
-            Pad.A -> { now.getOrNull(sel.intValue)?.onClick?.invoke(); true }
+            Pad.A -> { now.getOrNull(sel.intValue)?.onClick?.invoke() ?: run { pads.idle = true }; true }
             else -> onPad(p)
         }
     }
@@ -270,7 +287,7 @@ fun toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) =
                 val fg = if (on) Color.White else look.text
                 Row(
                     Modifier.fillMaxWidth().then(if (on) Modifier.background(Brush.verticalGradient(listOf(lerp(look.swirl, Color.Black, .22f), lerp(look.swirl, Color.Black, .48f)))) else Modifier)
-                        .semantics { selected = on }.clickable(x.onClick != null) { sel.intValue = i; x.onClick?.invoke() }.padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 32.dp),
+                        .semantics { selected = on }.clickable(x.onClick != null) { pads.heard(Pad.A); sel.intValue = i; x.onClick?.invoke() }.padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 32.dp),
                     Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
                 ) {
                     if (x.image != null) Picture(x.image, Modifier.size(40.dp).clip(RoundedCornerShape(4.dp)))
@@ -302,7 +319,8 @@ class Type(val title: String, val text: String = "", val start: String = "", val
 
 @Composable fun AskOverlay(ask: Ask, close: () -> Unit) {
     val look = LocalLook.current
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .5f)).clickable(remember { MutableInteractionSource() }, null, onClick = close).imePadding(), Alignment.Center) {
+    val pads = LocalPads.current
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .5f)).clickable(remember { MutableInteractionSource() }, null) { pads.heard(Pad.B); close() }.imePadding(), Alignment.Center) {
         Column(
             Modifier.padding(12.dp).widthIn(max = 520.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(look.card.copy(alpha = 1f)).border(2.dp, Color.White.copy(alpha = .8f), RoundedCornerShape(8.dp))
                 .clickable(remember { MutableInteractionSource() }, null) {}.padding(16.dp),
@@ -328,7 +346,7 @@ class Type(val title: String, val text: String = "", val start: String = "", val
                         singleLine = true, textStyle = TextStyle(Color(0xFF222222), 17.sp),
                         visualTransformation = if (ask.secret) PasswordVisualTransformation() else VisualTransformation.None,
                         keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, false, if (ask.secret) KeyboardType.Password else KeyboardType.Text, ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { done() }),
+                        keyboardActions = KeyboardActions(onDone = { pads.heard(Pad.A); done() }),
                     )
                     LaunchedEffect(ask) { focus.requestFocus() }
                     Hints(Pad.A to "Done", Pad.B to "Cancel")

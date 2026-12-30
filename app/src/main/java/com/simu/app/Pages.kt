@@ -370,17 +370,19 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
             })
         }
 
-        p.id == "display" -> Listing(a, p, "Display and controls", "", listOf(
+        p.id == "display" -> Listing(a, p, "Display and controls", "", listOfNotNull(
             Item("Theme", value = (LOOKS.firstOrNull { it.id == settings["look"] } ?: LOOKS[0]).title) { a.nav.ask = Choose("Theme", items = LOOKS.map { l -> Item(l.title) { store.settings["look"] = l.id } }) },
             Item("Rotation", value = when (settings["turn"]) { "auto" -> "Follow the device"; "portrait" -> "Portrait"; else -> "Landscape" }) {
                 a.nav.ask = Choose("Rotation", items = listOf("" to "Landscape", "auto" to "Follow the device", "portrait" to "Portrait").map { (k, t) -> Item(t) { store.settings["turn"] = k; a.turn() } })
             },
             flip("Swap A and B", "Also X and Y. For controllers with the Nintendo layout", "swap", false),
-            flip("Music", if (app.music.song.collectAsStateWithLifecycle().value) "Plays while Simu is open, and stops for games and other music" else "Choose a song first", "music", true).let { x -> Item(x.title, x.detail, x.value) { x.onClick!!(); app.music.update() } },
+            flip("Music", "Plays while Simu is open, and stops for games and other music", "music", true).let { x -> Item(x.title, x.detail, x.value) { x.onClick!!(); app.music.update(asked = true) } },
             Item("Music volume", value = (Music.LEVELS[settings["music.level"].orEmpty()] ?: Music.LEVELS.getValue("")).first) {
                 a.nav.ask = Choose("Music volume", items = Music.LEVELS.map { (k, v) -> Item(v.first) { store.settings["music.level"] = k; app.music.update() } })
             },
             Item("Choose a song", "Any music file on this device") { a.pickSong() },
+            if (app.music.song.collectAsStateWithLifecycle().value) flip("Simu's own theme", "Plays instead of your song, which is kept", "music.theme", false).let { x -> Item(x.title, x.detail, x.value) { x.onClick!!(); app.music.update(again = true) } } else null,
+            if (app.sounds.any) flip("Sounds", "For moving, selecting, going back, trophies and updates", "sounds", true) else null,
             settings["home.offered"].let { toggle("Use as home screen", "Optional. Android then asks which home screen to use", a.offersHome()) { on -> a.offerHome(on); store.settings["home.offered"] = if (on) "1" else "" } },
         ))
 

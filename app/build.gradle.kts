@@ -32,8 +32,8 @@ android {
         applicationId = "com.simu.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.3.1"
+        versionCode = 5
+        versionName = "0.4.0"
         buildConfigField("String", "REPO", "\"CoolBeanGames/simu-releases\"")   // public; where Updater looks
         buildConfigField("String", "ACCOUNTS_PROJECT", "\"${accounts.project}\"")
         buildConfigField("String", "ACCOUNTS_KEY", "\"${accounts.key}\"")
@@ -45,6 +45,12 @@ android {
     findProperty("song")?.let { path ->
         val dir = layout.buildDirectory.dir("song").get().asFile
         file(path).copyTo(File(dir, "music"), overwrite = true)
+        sourceSets["main"].assets.srcDir(dir)
+    }
+    // The same for menu sounds: -Psounds=folder with change.wav, select.wav, back.wav, trophy.wav and update.wav.
+    findProperty("sounds")?.let { path ->
+        val dir = layout.buildDirectory.dir("sounds").get().asFile
+        file(path).copyRecursively(File(dir, "sounds"), overwrite = true)
         sourceSets["main"].assets.srcDir(dir)
     }
     signingConfigs {

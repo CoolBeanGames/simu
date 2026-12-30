@@ -77,13 +77,21 @@ class Store(private val ctx: Context) {
     private fun statsOf(owner: String) = AtomicFile(File(ctx.filesDir, if (owner.isEmpty()) "stats.json" else "stats-$owner.json"))
     private fun read(f: AtomicFile) = f.text()?.let { t -> runCatching { Stats.fromJson(t) }.onFailure { Log.w("Store", it) }.getOrNull() } ?: Stats()
 
-    @Synchronized fun change(op: (Stats) -> Stats) {
-        val now = op(_stats.value)
-        if (now == _stats.value) return
+    /** Hears about awards earned here just now; not about those that came with the history of another device. */
+    var onAwards: (List<Award>) -> Unit = {}
+
+    @Synchronized fun change(quiet: Boolean = false, op: (Stats) -> Stats) {
+        val before = _stats.value
+        val now = op(before)
+        if (now == before) return
         _stats.value = now
+        if (!quiet) {
+            val had = buildProfile(before).awards.filter { it.earned }.map { it.id }.toSet()
+            buildProfile(now).awards.filter { it.earned && it.id !in had }.let { if (it.isNotEmpty()) onAwards(it) }
+        }
         try { statsFile.save(now.toJson()) } catch (e: Exception) { Log.w("Store", e) }
     }
-    fun merge(o: Stats) = change { it.merge(o) }
+    fun merge(o: Stats) = change(quiet = true) { it.merge(o) }
 
     /** History belongs to a person. The first account takes what was played before signing in; another account gets a file of its own. */
     @Synchronized fun takeOwner(handle: String) {
@@ -141,6 +149,7 @@ open class App : Application() {
     lateinit var account: AccountStore
     lateinit var updater: Updater
     lateinit var music: Music
+    lateinit var sounds: Sounds
     val accountsReady get() = BuildConfig.GOOGLE_CLIENT.isNotEmpty() && BuildConfig.OWN_KEY.isNotEmpty()
 
     /** Tests replace these. */
@@ -160,6 +169,11 @@ open class App : Application() {
         account = AccountStore(this, store, a, o)
         updater = Updater(this, ::download)
         music = Music(this, store)
+        sounds = Sounds(this, store.settings)
+        store.onAwards = { got ->
+            sounds.play(Sound.TROPHY)
+            store.toast.value = (if (got.size == 1) "Trophy unlocked: " else "Trophies unlocked: ") + got.joinToString { it.title } + " · ${got.sumOf { it.xp }} XP"
+        }
         runCatching {
             getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) { updater.check() }

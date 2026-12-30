@@ -7,7 +7,7 @@
 - RetroAchievements count toward the level, but for far less XP than anything else (1 each).
 - Google Drive sync and being the home screen are optional.
 - The games folder gets the folders in `Scanner.STARTERS` at every scan, unless the system already has one under another name.
-- Quiet looping background music while Simu is open. The owner's song is Microsoft's, so it is never published: it comes in a personal build (below).
+- Quiet looping background music while Simu is open: an original theme (`tools/theme.py`), approved by the owner. The owner's own song and menu sounds are Microsoft's, so they are never published: they come in a personal build (below).
 - Commit and release every change; the app updates itself from GitHub.
 
 ## Limits to respect
@@ -24,7 +24,7 @@ From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, S
 | `Emulators.kt`, `GameProvider.kt` | Starting games and apps; handing a file to PPSSPP |
 | `RetroAchievements.kt`, `Art.kt` | Achievements and matching games to them; cover sources |
 | `Account.kt`, `SinkAccount.kt`, `Firebase.kt` | Sign-in and sync over REST, from Game Tracker |
-| `Drive.kt`, `Ftp.kt`, `Updater.kt`, `Music.kt` | Save sync, FTP server, updates, background music |
+| `Drive.kt`, `Ftp.kt`, `Updater.kt`, `Music.kt`, `Sounds.kt` | Save sync, FTP server, updates, background music, menu sounds |
 | `Nxe.kt` | Panels, lists, questions, gamepad |
 | `MainActivity.kt`, `Dashboard.kt`, `Pages.kt` | Navigation, the tabs, everything opened from them |
 
@@ -37,5 +37,6 @@ From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, S
 - Google sign-in needs the app's fingerprint in `sink-accounts` and a `google-services-accounts.json` downloaded after that. Drive sync needs the Drive API switched on in the same project.
 - ScreenScraper only works with a developer ID, which the owner has to request there.
 - Profile pictures from Sink are bare base64, not the data URL the accounts guide describes. Accept both.
-- Personal build with a song: `gradlew assembleRelease "-Psong=C:/path/song.mp3"`. The first start copies the song to private storage, so it survives public updates. `release.py` refuses an APK with a song.
+- Personal build with a song: `gradlew assembleRelease "-Psong=C:/path/song.mp3"`. The first start copies the song to private storage, so it survives public updates. Menu sounds work the same with `"-Psounds=C:/folder"`: change, select, back, trophy and update, each a `.wav`. `release.py` refuses an APK with either.
+- Menu sounds: `Pads.send` reports A and B that did something, `HearMoves` a moved selection. Awards are reported by `Store.change`, but not when they come from a sync.
 - Updates: the first one needs a confirmation by Android. From Android 12 on, later ones install when Simu goes off screen (`App.left`).
