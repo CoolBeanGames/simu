@@ -1,0 +1,36 @@
+# Handoff
+
+## Decisions by the owner
+- Links games to emulators, never emulates. RetroArch for everything, standalone PPSSPP for PSP.
+- Four tabs: home, games, profile, settings. Xbox 360 NXE look. Landscape by default.
+- Sink account for who someone is; Simu's own data in its own Firebase project, `simu-sink`.
+- RetroAchievements count toward the level, but for far less XP than anything else (1 each).
+- Google Drive sync and being the home screen are optional.
+- Commit and release every change; the app updates itself from GitHub.
+
+## Limits to respect
+From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, Sink Mobile Builds/Sink Test):
+- Never write to a production database from tools. Test on the emulator. Never change the rules of Sink Accounts.
+- Never change `APP_ID` ("simu"), an award id, or how `Game.id` is made: saved history hangs on them.
+- Don't change the signing key.
+
+## How it fits together (`app/src/main/java/com/simu/app/`)
+| File | Holds |
+|---|---|
+| `Systems.kt`, `Library.kt` | The consoles with their cores and numbers at each service; scanning folders |
+| `Store.kt`, `Stats.kt`, `Profile.kt` | App class, settings, library; history that merges between devices; XP and awards |
+| `Emulators.kt`, `GameProvider.kt` | Starting games and apps; handing a file to PPSSPP |
+| `RetroAchievements.kt`, `Art.kt` | Achievements and matching games to them; cover sources |
+| `Account.kt`, `SinkAccount.kt`, `Firebase.kt` | Sign-in and sync over REST, from Game Tracker |
+| `Drive.kt`, `Ftp.kt`, `Updater.kt` | Save sync, FTP server, updates |
+| `Nxe.kt` | Panels, lists, questions, gamepad |
+| `MainActivity.kt`, `Dashboard.kt`, `Pages.kt` | Navigation, the tabs, everything opened from them |
+
+## Good to know
+- Gamepad: `MainActivity.dispatchKeyEvent` turns keys into `Pad`, and the newest `OnPad` on screen hears them first. There is no Compose focus, and questions are drawn in the window instead of as dialogs, so this holds everywhere.
+- RetroArch answers `QUERY_INSTALLED_CORES` with its cores. Older versions don't, and then the first core in the list is assumed.
+- RetroArch's config can't be read on Android 11+, so save folders are its defaults unless the person picks others.
+- PPSSPP reads five columns by position from the provider; `FileProvider` returns two and fails.
+- Play time is the time until Simu is opened again, at most 4 hours per sitting.
+- Google sign-in needs the app's fingerprint in `sink-accounts` and a `google-services-accounts.json` downloaded after that. Drive sync needs the Drive API switched on in the same project.
+- ScreenScraper only works with a developer ID, which the owner has to request there.

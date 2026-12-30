@@ -1,0 +1,182 @@
+package com.simu.app
+
+import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Build
+import android.os.Environment
+import android.util.AtomicFile
+import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.io.File
+import java.io.InputStream
+import java.util.UUID
+
+fun AtomicFile.save(text: String) {
+    val out = startWrite()
+    try { out.write(text.encodeToByteArray()); finishWrite(out) } catch (e: Exception) { failWrite(out); throw e }
+}
+/** Puts the finished file in place of the old one in one step. */
+fun File.replace(to: File) { java.nio.file.Files.move(toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
+fun AtomicFile.text(): String? = runCatching { readFully().decodeToString() }.getOrNull()
+
+/** Small text settings in one JSON file. */
+class Settings(file: File) {
+    private val file = AtomicFile(file)
+    private val _all = MutableStateFlow(this.file.text()?.let { t -> runCatching { JSONObject(t).strings() }.getOrNull() }.orEmpty())
+    val all: StateFlow<Map<String, String>> = _all
+    operator fun get(key: String) = _all.value[key].orEmpty()
+    /** Blank forgets it. */
+    @Synchronized operator fun set(key: String, value: String) {
+        _all.update { if (value.isEmpty()) it - key else it + (key to value) }
+        try { file.save(JSONObject(_all.value).toString()) } catch (e: Exception) { Log.w("Settings", e) }
+    }
+    fun on(key: String, default: Boolean = false) = get(key).let { if (it.isEmpty()) default else it == "1" }
+}
+
+data class Library(val games: List<Game> = emptyList(), val scanning: Boolean = false, val error: String? = null) {
+    val bySystem = games.groupBy { it.system }
+    val byId by lazy { games.associateBy { it.id } }
+}
+
+/** The person's games, settings and history on this device. */
+class Store(private val ctx: Context) {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val settings = Settings(File(ctx.filesDir, "settings.json"))
+    /** Keys and passwords: never part of Android's backups. */
+    val secrets = Settings(File(ctx.noBackupFilesDir, "secrets.json"))
+    val device: String = secrets["device"].ifEmpty { UUID.randomUUID().toString().take(8).also { secrets["device"] = it } }
+
+    private val libraryFile = AtomicFile(File(ctx.filesDir, "library.json"))
+    private val _library = MutableStateFlow(Library(libraryFile.text()?.let { runCatching { Scanner.fromJson(it) }.getOrNull() }.orEmpty()))
+    val library: StateFlow<Library> = _library
+
+    private var statsFile = statsOf(settings["owner"])
+    private val _stats = MutableStateFlow(read(statsFile))
+    val stats: StateFlow<Stats> = _stats
+
+    val elsewhere = MutableStateFlow(0)
+    val profile: StateFlow<Profile> = combine(_stats, elsewhere, ::buildProfile).stateIn(scope, SharingStarted.Eagerly, buildProfile(_stats.value))
+    fun ownXp() = buildProfile(_stats.value).xp
+
+    /** Shown for a moment at the bottom of the screen. */
+    val toast = MutableStateFlow<String?>(null)
+
+    private fun statsOf(owner: String) = AtomicFile(File(ctx.filesDir, if (owner.isEmpty()) "stats.json" else "stats-$owner.json"))
+    private fun read(f: AtomicFile) = f.text()?.let { t -> runCatching { Stats.fromJson(t) }.onFailure { Log.w("Store", it) }.getOrNull() } ?: Stats()
+
+    @Synchronized fun change(op: (Stats) -> Stats) {
+        val now = op(_stats.value)
+        if (now == _stats.value) return
+        _stats.value = now
+        try { statsFile.save(now.toJson()) } catch (e: Exception) { Log.w("Store", e) }
+    }
+    fun merge(o: Stats) = change { it.merge(o) }
+
+    /** History belongs to a person. The first account takes what was played before signing in; another account gets a file of its own. */
+    @Synchronized fun takeOwner(handle: String) {
+        val before = settings["owner"]
+        if (before == handle) return
+        val carry = if (before.isEmpty()) _stats.value else Stats()
+        settings["owner"] = handle
+        statsFile = statsOf(handle)
+        _stats.value = read(statsFile).merge(carry)
+        statsFile.save(_stats.value.toJson())
+    }
+
+    val root get() = settings["root"].takeIf { it.isNotEmpty() }?.let(::File)
+
+    /** Folder name → system id, where the person decided differently than the name suggests. */
+    fun assigned(): Map<String, String> = settings.all.value.filterKeys { it.startsWith(FOLDER) }.entries.associate { it.key.removePrefix(FOLDER) to it.value.trim() }
+
+    fun rescan(then: () -> Unit = {}): Job? {
+        val root = root ?: return null
+        if (_library.value.scanning) return null
+        _library.update { it.copy(scanning = true, error = null) }
+        return scope.launch {
+            try {
+                if (!root.canRead() || root.listFiles() == null) {
+                    // An SD card that is out must not empty the list.
+                    _library.update { it.copy(scanning = false, error = "Can't read ${root.path}. Is the SD card in, and may Simu use your files?") }
+                    return@launch
+                }
+                val games = Scanner.scan(root, assigned())
+                libraryFile.save(Scanner.toJson(games))
+                _library.value = Library(games)
+                then()
+            } catch (e: Exception) {
+                Log.w("Store", e)
+                _library.update { it.copy(scanning = false, error = "Couldn't read the games folder.") }
+            }
+        }
+    }
+
+    companion object { const val FOLDER = "folder:" }
+}
+
+/** RetroArch and PPSSPP need a real path, so Simu has to be allowed to use one too. */
+fun hasFiles(ctx: Context) = (ctx.applicationContext as App).filesAllowed()
+private fun mayUseFiles(ctx: Context) = if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+else ctx.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+open class App : Application() {
+    lateinit var store: Store
+    lateinit var ra: RetroAchievements
+    lateinit var art: ArtStore
+    lateinit var emulators: Emulators
+    lateinit var drive: DriveSync
+    lateinit var account: AccountStore
+    lateinit var updater: Updater
+    val accountsReady get() = BuildConfig.GOOGLE_CLIENT.isNotEmpty() && BuildConfig.OWN_KEY.isNotEmpty()
+
+    /** Tests replace these. */
+    open val http: Http = Http()
+    open fun filesAllowed() = mayUseFiles(this)
+    open fun download(url: String): InputStream = http.open(url)
+    open fun projects() = Firebase(BuildConfig.ACCOUNTS_PROJECT, BuildConfig.ACCOUNTS_KEY) to Firebase(BuildConfig.OWN_PROJECT, BuildConfig.OWN_KEY)
+
+    override fun onCreate() {
+        super.onCreate()
+        store = Store(this)
+        ra = RetroAchievements(this, store, http)
+        art = ArtStore(this, store, ra, http)
+        emulators = Emulators(this, store)
+        drive = DriveSync(this, store, http)
+        val (a, o) = projects()
+        account = AccountStore(this, store, a, o)
+        updater = Updater(this, ::download)
+        runCatching {
+            getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) { updater.check() }
+            })
+        }
+    }
+
+    private var refreshed = 0L
+
+    /** Coming back to Simu, from a game or anything else. */
+    fun resumed() {
+        val played = emulators.ended()
+        val now = System.currentTimeMillis()
+        if (!played && now - refreshed < 10 * 60_000) return
+        refreshed = now
+        store.rescan { art.fetchMissing() }
+        store.scope.launch {
+            ra.refresh()
+            account.sync()
+            drive.sync()
+        }
+    }
+}

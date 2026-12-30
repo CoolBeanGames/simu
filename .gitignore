@@ -1,0 +1,13 @@
+.gradle/
+build/
+.idea/
+.kotlin/
+.firebase/
+local.properties
+keystore.properties
+*.jks
+__pycache__/
+*-debug.log
+hs_err_pid*.log
+
+firebase-export-*/

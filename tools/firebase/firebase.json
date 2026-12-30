@@ -1,0 +1,4 @@
+{
+  "firestore": { "database": "(default)", "location": "nam5", "rules": "simu.rules" },
+  "auth": { "providers": { "anonymous": true } }
+}

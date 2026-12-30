@@ -1,0 +1,232 @@
+{
+  "project_info": {
+    "project_number": "368109045114",
+    "project_id": "sink-accounts",
+    "storage_bucket": "sink-accounts.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:368109045114:android:199aeff037423fad0b42c3",
+        "android_client_info": {
+          "package_name": "com.gametracker.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "368109045114-0h05jnqe0kpf7f5mv6mse3pvlqc2d3ai.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.gametracker.app",
+            "certificate_hash": "f91cd0895c9e69b722d54e76c579c70fb1157362"
+          }
+        },
+        {
+          "client_id": "368109045114-q0os99jq92b3ejb0s27aohetguvrmjkv.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAQkWaqKc2xgxbWtvuH8-vijXf8EhYN4hM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "368109045114-q0os99jq92b3ejb0s27aohetguvrmjkv.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:368109045114:android:828ea3e7e8750f630b42c3",
+        "android_client_info": {
+          "package_name": "com.simu.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "368109045114-fgp124lk0bfp1homs5jc6c5nci44qj15.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.simu.app",
+            "certificate_hash": "6d4778040a54c3798df6d82066a01fe170bb3a37"
+          }
+        },
+        {
+          "client_id": "368109045114-q0os99jq92b3ejb0s27aohetguvrmjkv.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAQkWaqKc2xgxbWtvuH8-vijXf8EhYN4hM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "368109045114-q0os99jq92b3ejb0s27aohetguvrmjkv.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:368109045114:android:19827cd9f4607b5f0b42c3",
+        "android_client_info": {
+          "package_name": "com.sink.mobile"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "368109045114-8a1kh8augqnhkqq313ritjjrqrts30lc.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.sink.mobile",
+            "certificate_hash": "cbfbe776151842f603c070bd9b57c56c8356d867"
+          }
+        },
+        {
+          "client_id": "368109045114-q0os99jq92b3ejb0s27aohetguvrmjkv.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAQkWaqKc2xgxbWtvuH8-vijXf8EhYN4hM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "368109045114-q0os99jq92b3ejb0s27aohetguvrmjkv.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:368109045114:android:b011a690e97f879d0b42c3",
+        "android_client_info": {
+          "package_name": "com.sink.mobile.test"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "368109045114-frlkt3t1kbrqehdj4cgjmscetuof2b41.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.sink.mobile.test",
+            "certificate_hash": "cbfbe776151842f603c070bd9b57c56c8356d867"
+          }
+        },
+        {
+          "client_id": "368109045114-q0os99jq92b3ejb0s27aohetguvrmjkv.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAQkWaqKc2xgxbWtvuH8-vijXf8EhYN4hM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "368109045114-q0os99jq92b3ejb0s27aohetguvrmjkv.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:368109045114:android:1adf5495eccb6ec00b42c3",
+        "android_client_info": {
+          "package_name": "com.sink.pod"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "368109045114-2abrrvk9uvdh4c275n70g35ii1r2qau8.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.sink.pod",
+            "certificate_hash": "cbfbe776151842f603c070bd9b57c56c8356d867"
+          }
+        },
+        {
+          "client_id": "368109045114-q0os99jq92b3ejb0s27aohetguvrmjkv.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAQkWaqKc2xgxbWtvuH8-vijXf8EhYN4hM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "368109045114-q0os99jq92b3ejb0s27aohetguvrmjkv.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:368109045114:android:3d1b39683d4d98dc0b42c3",
+        "android_client_info": {
+          "package_name": "com.sink.pod.test"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "368109045114-gusa69di12pterk9r7tjc13drei0k9up.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.sink.pod.test",
+            "certificate_hash": "cbfbe776151842f603c070bd9b57c56c8356d867"
+          }
+        },
+        {
+          "client_id": "368109045114-q0os99jq92b3ejb0s27aohetguvrmjkv.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAQkWaqKc2xgxbWtvuH8-vijXf8EhYN4hM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "368109045114-q0os99jq92b3ejb0s27aohetguvrmjkv.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

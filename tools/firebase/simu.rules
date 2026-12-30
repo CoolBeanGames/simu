@@ -1,0 +1,43 @@
+rules_version = '2';
+
+// Simu's own project. Only the person's play history and favorites live here; everything about who they are is in Sink Accounts.
+//  keys/{handle}              { key, uids }  the sign-ins allowed to act as that user (never readable). Joined with the key.
+//  private/{handle}/files/... the person's own files: stats = { gz, ts }
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function keyDoc(handle) {
+      return /databases/$(database)/documents/keys/$(handle);
+    }
+    function owns(handle) {
+      return request.auth != null
+        && exists(keyDoc(handle))
+        && request.auth.uid in get(keyDoc(handle)).data.uids;
+    }
+
+    match /keys/{handle} {
+      allow read: if false;
+      allow create: if request.auth != null
+        && handle.matches('^[a-z0-9_]{1,40}$')
+        && request.resource.data.keys().hasOnly(['key', 'uids'])
+        && request.resource.data.key is string
+        && request.resource.data.key.size() >= 20
+        && request.resource.data.uids == [request.auth.uid];
+      allow update: if request.auth != null
+        && request.resource.data.keys().hasOnly(['key', 'uids'])
+        && request.resource.data.key == resource.data.key
+        && request.resource.data.uids.hasAll(resource.data.uids)
+        && request.auth.uid in request.resource.data.uids
+        && request.resource.data.uids.size() <= 20;
+      allow delete: if false;
+    }
+
+    match /private/{handle}/files/{file} {
+      allow read, delete: if owns(handle);
+      allow create, update: if owns(handle)
+        && request.resource.data.keys().hasOnly(['gz', 'ts'])
+        && request.resource.data.gz is string
+        && request.resource.data.ts == request.time;
+    }
+  }
+}
