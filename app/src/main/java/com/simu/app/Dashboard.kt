@@ -13,6 +13,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -32,8 +34,8 @@ import java.util.Base64
 
 val TABS = listOf("home", "games", "profile", "settings")
 
-/** One panel of a tab: what it shows, and the text at the top for when it is in front. */
-class Tile(val title: String, val detail: String, val color: Color, val icon: ImageVector? = null, val image: Any? = null, val mark: String = "", val fit: Boolean = false, val more: String = "", val x: (() -> Unit)? = null, val logo: Any? = null, val over: Entry? = null, val open: () -> Unit)
+/** One panel of a tab: what it shows, and the text at the top for when it is in front. zoom: how much larger than the panel its picture is, cut off at the edges. */
+class Tile(val title: String, val detail: String, val color: Color, val icon: ImageVector? = null, val image: Any? = null, val mark: String = "", val fit: Boolean = false, val more: String = "", val x: (() -> Unit)? = null, val logo: Any? = null, val over: Entry? = null, val zoom: Float = 1f, val open: () -> Unit)
 
 fun duration(seconds: Long) = when {
     seconds < 60 -> "Not played yet"
@@ -133,7 +135,7 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
 }
 
 @Composable fun BoxScope.TileView(t: Tile) = Glass(t.color) {
-    if (t.image != null) Picture(t.image, Modifier.matchParentSize().then(if (t.fit) Modifier.padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 44.dp) else Modifier.padding(2.dp)), t.fit)
+    if (t.image != null) Picture(t.image, Modifier.matchParentSize().then(if (t.fit) Modifier.padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 44.dp) else Modifier.padding(2.dp).clipToBounds().scale(t.zoom)), t.fit)
     else if (t.icon != null) Icon(t.icon, null, Modifier.align(Alignment.Center).fillMaxSize(.42f).padding(bottom = 14.dp), Color.White.copy(alpha = .92f))
     else if (t.mark.isNotEmpty()) T(t.mark, 44.sp, Color.White, FontWeight.Black, modifier = Modifier.align(Alignment.Center).padding(bottom = 20.dp))
     if (t.logo != null) {
@@ -173,7 +175,7 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
         }
         update.ready?.let { add(Tile("Update to Simu $it", "Downloaded and ready. Select to install", Color(0xFF1F72C4), Icons.Default.SystemUpdate) { app.updater.install() }) }
         recent.drop(1).forEach { add(gameTile(a, it)) }
-        ra.recent.firstOrNull()?.let { x -> add(Tile("Latest achievement", "${x.title} · ${x.game}", Color(0xFF8A6A14), image = RetroAchievements.badge(x), more = x.what) { a.nav.open(ListPage("recent")) }) }
+        ra.recent.firstOrNull()?.let { x -> add(Tile("Latest achievement", "${x.title} · ${x.game}", Color(0xFF8A6A14), image = RetroAchievements.badge(x), more = x.what, zoom = 1.1f) { a.nav.open(ListPage("recent")) }) }
         if (recent.isEmpty() && lib.games.isNotEmpty()) add(Tile("Pick a game", "${plural(lib.games.size, "game")} ready to play", Color(0xFF5B9A10), Icons.Default.SportsEsports) { a.nav.tab = 1 })
         if (!app.ra.signedIn) add(Tile("Connect RetroAchievements", "See your achievements for every game here", Color(0xFF8A6A14), Icons.Default.EmojiEvents) { a.nav.open(ListPage("ra")) })
     }
@@ -185,7 +187,7 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
     val s by app.store.stats.collectAsStateWithLifecycle()
     val apps by app.emulators.apps.collectAsStateWithLifecycle()
     val v by app.art.version.collectAsStateWithLifecycle()
-    val favs = lib.games.filter { s.fav(it.id) }
+    val favs = remember(lib, apps, s) { favorites(lib.games, apps, s) }
     return buildList {
         if (favs.isNotEmpty()) add(Tile("Favorites", plural(favs.size, "game"), Color(0xFFB8323A), Icons.Default.Favorite, remember(v) { app.art.panel("favorites") }, x = { systemMenu(a, "favorites", "Favorites", favs) }) { a.nav.open(SystemPage("favorites")) })
         for (sys in Systems.all) {

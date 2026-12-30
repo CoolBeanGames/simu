@@ -32,7 +32,8 @@ import java.util.Date
         else -> {
             val lib by a.app.store.library.collectAsStateWithLifecycle()
             val s by a.app.store.stats.collectAsStateWithLifecycle()
-            val games = if (p.id == "favorites") lib.games.filter { s.fav(it.id) } else lib.bySystem[p.id].orEmpty()
+            val apps by a.app.emulators.apps.collectAsStateWithLifecycle()
+            val games = if (p.id == "favorites") remember(lib, apps, s) { favorites(lib.games, apps, s) } else lib.bySystem[p.id].orEmpty()
             GamesPage(a, p, if (p.id == "favorites") "Favorites" else Systems[p.id]!!.name, games)
         }
     }
@@ -62,7 +63,7 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
     return n
 }
 
-@Composable private fun GamesPage(a: MainActivity, p: Page, title: String, games: List<Game>) {
+@Composable private fun GamesPage(a: MainActivity, p: Page, title: String, games: List<Entry>) {
     val app = a.app
     val look = LocalLook.current
     val sel = a.nav.spot(p.key)
@@ -76,9 +77,9 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
             Pad.RIGHT -> sel.intValue = (sel.intValue + 1).coerceIn(0, maxOf(0, games.lastIndex))
             Pad.L, Pad.UP -> sel.intValue = jump(games.map { it.title }, sel.intValue, -1)
             Pad.R, Pad.DOWN -> sel.intValue = jump(games.map { it.title }, sel.intValue, 1)
-            Pad.A -> at?.let(a::play)
-            Pad.X, Pad.START -> if (at != null) gameMenu(a, at) else simuMenu(a)
-            Pad.Y -> at?.let { g -> app.store.change { it.toggleFav(g.id, System.currentTimeMillis()) } }
+            Pad.A -> at?.let { open(a, it) }
+            Pad.X, Pad.START -> if (at != null) menu(a, at) else simuMenu(a)
+            Pad.Y -> at?.let { toggleFav(a, it) }
             Pad.B -> a.nav.back()
         }
         true
@@ -88,8 +89,8 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
         if (at != null) {
             T(at.title, 18.sp, weight = FontWeight.Medium)
             val play = s.games[at.id]
-            T(listOfNotNull(if (p is SystemPage && p.id != "favorites") null else Systems[at.system]!!.name, duration(play?.seconds ?: 0), if (s.fav(at.id)) "Favorite" else null).joinToString(" · "), 13.sp, look.dim)
-            Deck(games.size, sel, .74f, Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), { a.play(games[it]) }, { games.getOrNull(it)?.title.orEmpty() }, { games.getOrNull(it)?.let { g -> gameMenu(a, g) } }) { i -> games.getOrNull(i)?.let { Cover(app, it, v) } }
+            T(listOfNotNull(if (p is SystemPage && p.id != "favorites") null else (at as? Game)?.let { Systems[it.system]!!.name } ?: "Android", duration(play?.seconds ?: 0), if (s.fav(at.id)) "Favorite" else null).joinToString(" · "), 13.sp, look.dim)
+            Deck(games.size, sel, .74f, Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), { open(a, games[it]) }, { games.getOrNull(it)?.title.orEmpty() }, { games.getOrNull(it)?.let { g -> menu(a, g) } }) { i -> games.getOrNull(i)?.let { if (it is Game) Cover(app, it, v) else if (it is AndroidApp) AppPanel(app, it, v, true) } }
         } else Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { T(if (p is SearchPage) "No game matches." else "No games here.", 16.sp, look.dim) }
         Hints(*(if (at != null) arrayOf(Pad.A to "Play", Pad.B to "Back", Pad.START to "Options", Pad.Y to "Favorite", Pad.L to "", Pad.R to "Letter") else arrayOf(Pad.B to "Back", Pad.START to "Options")))
     }
@@ -113,7 +114,7 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
     val at = apps.getOrNull(sel.intValue)
     val v by a.app.art.version.collectAsStateWithLifecycle()
     Over(a.nav, at)
-    val icons = remember { HashMap<String, Drawable?>() }
+    val s by a.app.store.stats.collectAsStateWithLifecycle()
     OnPad { b ->
         when (b) {
             Pad.LEFT -> sel.intValue = maxOf(0, sel.intValue - 1)
@@ -122,6 +123,7 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
             Pad.R, Pad.DOWN -> sel.intValue = jump(apps.map { it.label }, sel.intValue, 1)
             Pad.A -> at?.let(a::play)
             Pad.X, Pad.START -> at?.let { appMenu(a, it) }
+            Pad.Y -> at?.let { toggleFav(a, it) }
             Pad.B -> a.nav.back()
             else -> Unit
         }
@@ -130,18 +132,24 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
     Column(Modifier.fillMaxSize()) {
         Title("Android", if (apps.isEmpty()) "" else "${sel.intValue + 1} of ${apps.size}")
         T(at?.label ?: "No apps", 18.sp, weight = FontWeight.Medium)
+        T(if (at != null && s.fav(at.id)) "Favorite" else "", 13.sp, LocalLook.current.dim)
         Deck(apps.size, sel, 1f, Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), { a.play(apps[it]) }, { apps.getOrNull(it)?.label.orEmpty() }, { apps.getOrNull(it)?.let { x -> appMenu(a, x) } }) { i ->
-            apps.getOrNull(i)?.let { x ->
-                val icon by produceState(icons[x.pkg], x.pkg) { if (value == null) value = withContext(Dispatchers.IO) { a.app.emulators.icon(x.pkg) }.also { icons[x.pkg] = it } }
-                val art = remember(x.id, v) { a.app.art.square(x) }
-                Glass(if (x.isGame) Color(0xFF5B9A10) else Color(0xFF4A6572)) {
-                    if (art != null) Picture(art, Modifier.matchParentSize().padding(2.dp))
-                    else Picture(icon, Modifier.align(Alignment.Center).fillMaxSize(.52f).padding(bottom = 12.dp), true)
-                    PanelLabel(x.label)
-                }
-            }
+            apps.getOrNull(i)?.let { AppPanel(a.app, it, v) }
         }
-        Hints(Pad.A to "Open", Pad.B to "Back", Pad.START to "Options", Pad.L to "", Pad.R to "Letter")
+        Hints(Pad.A to "Open", Pad.B to "Back", Pad.START to "Options", Pad.Y to "Favorite", Pad.L to "", Pad.R to "Letter")
+    }
+}
+
+private val icons = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
+
+/** tall: among the covers of other games, where its own cover comes first and a square picture is shown whole. */
+@Composable private fun BoxScope.AppPanel(app: App, x: AndroidApp, v: Int, tall: Boolean = false) {
+    val icon by produceState(icons[x.pkg], x.pkg) { if (value == null) value = withContext(Dispatchers.IO) { app.emulators.icon(x.pkg) }?.also { icons[x.pkg] = it } }
+    val art = remember(x.id, v, tall) { if (tall) app.art.cover(x) ?: app.art.square(x) else app.art.square(x) }
+    Glass(if (x.isGame) Color(0xFF5B9A10) else Color(0xFF4A6572)) {
+        if (art != null) Picture(art, Modifier.matchParentSize().padding(if (tall) 3.dp else 2.dp), tall)
+        else Picture(icon, Modifier.align(Alignment.Center).fillMaxSize(.52f).padding(bottom = 12.dp), true)
+        PanelLabel(x.label)
     }
 }
 

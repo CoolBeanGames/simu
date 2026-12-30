@@ -9,7 +9,7 @@
 - The games folder gets the folders in `Scanner.STARTERS` at every scan, unless the system already has one under another name.
 - Quiet looping background music while Simu is open: an original theme (`tools/theme.py`), approved by the owner. Simu's menu sounds (`tools/sounds.py`) are original and approved too. The owner's own song and menu sounds are Microsoft's, so they are never published: they come in a personal build (below).
 - A start video (`res/raw/boot.mp4`, the owner's own, kept as it came) plays at every fresh start of Simu, not when it comes back. The dashboard then fades in from black; the black end of the video stays.
-- The screenshot of the game in front is the background; a recent game's panel on the home tab is its square picture (without one, the screenshot) with the logo in the top left corner; the latest achievement fills its panel. Scraping one game ends with picking a screenshot. A game can have a song, a system a picture. All of it also for Android games.
+- The screenshot of the game in front is the background; a recent game's panel on the home tab is its square picture (without one, the screenshot) with the logo in the top left corner; the latest achievement fills its panel, 10% larger than it so that the frame of a badge is cut off. Scraping one game ends with picking a screenshot. A game can have a song, a system a picture. All of it also for Android games.
 - Commit and release every change; the app updates itself from GitHub.
 
 ## Limits to respect
@@ -40,6 +40,7 @@ From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, S
 - Deleting (`delete` in `Options.kt`) lists the files first and takes them from `Discs.files`: only inside the system's folder, and nothing another listed game needs.
 - The level of Bluetooth headphones comes from a hidden method of Android (`getBatteryLevel`) and needs BLUETOOTH_CONNECT, asked once when headphones are connected.
 - Converting never deletes. A `.chd` hides a `.cue`, `.iso`, `.bin` or `.img` of the same name next to it; deleting the originals is the person's choice in the popup at the end.
+- Favorites hold games and Android apps (`favorites` in `Options.kt`), so what gets its list is an `Entry`, not always a `Game`.
 - A playlist or CHD is a new `Game.id`. `App.inherit` brings the favorite mark, cover and emulator along, but not play time.
 - Gamepad: `MainActivity.dispatchKeyEvent` turns keys into `Pad`, and the newest `OnPad` on screen hears them first. There is no Compose focus, and questions are drawn in the window instead of as dialogs, so this holds everywhere.
 - RetroArch answers `QUERY_INSTALLED_CORES` with its cores. Older versions don't, and then the first core in the list is assumed.

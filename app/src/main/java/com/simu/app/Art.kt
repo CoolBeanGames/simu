@@ -212,7 +212,7 @@ class ArtStore(private val ctx: Context, private val store: Store, private val r
             // From its own games: what was played last comes first.
             ArtSource.LOCAL -> {
                 val stats = store.stats.value
-                val games = when (p.of) { "favorites" -> store.library.value.games.filter { stats.fav(it.id) }; "android" -> apps().filter { it.isGame }; else -> store.library.value.bySystem[p.of].orEmpty() }
+                val games = when (p.of) { "favorites" -> favorites(store.library.value.games, apps(), stats); "android" -> apps().filter { it.isGame }; else -> store.library.value.bySystem[p.of].orEmpty() }
                 games.sortedByDescending { stats.games[it.id]?.last ?: 0 }.flatMap { g -> listOf(Kind.SCREEN, Kind.SQUARE, Kind.BOX).mapNotNull { k -> art(g, k)?.let { ArtChoice(it.path, g.title, k.title.replaceFirstChar { c -> c.uppercase() }) } }.take(1) }.take(12)
             }
             ArtSource.LIBRETRO -> listOf("systematic", "dot-art", "automatic", "monochrome").flatMap { look -> sys?.thumbs.orEmpty().take(1).map { ArtChoice("https://raw.githubusercontent.com/libretro/retroarch-assets/master/xmb/$look/png/${enc(it)}.png", "RetroArch", "Icon") } }

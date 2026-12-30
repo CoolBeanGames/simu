@@ -28,12 +28,11 @@ fun changeArt(a: MainActivity, e: Entry) {
 fun gameMenu(a: MainActivity, g: Game) {
     val app = a.app
     val lib = app.store.library.value
-    val fav = app.store.stats.value.fav(g.id)
     val discs = if (Discs.canList(g)) Discs.of(g, lib.games) else null
     a.nav.ask = Choose(g.title, "", Icons.Default.SportsEsports, items = listOfNotNull(
         Item("Play") { a.play(g) },
         Item("Details", "Achievements, emulator and file") { a.nav.open(GamePage(g)) },
-        Item(if (fav) "Remove from favorites" else "Add to favorites") { app.store.change { it.toggleFav(g.id, System.currentTimeMillis()) } },
+        favorite(a, g),
         discs?.let { d -> if (d.size > 1) Item("Generate playlist", "Puts ${d.size} discs behind one entry and hides them") { makePlaylists(a, listOf(d)) } else Item("Generate playlist", "No other disc of this game was found") },
         if (g.file.extension.equals("m3u", true)) Item("Remove playlist", "Shows the discs one by one again") { removePlaylist(a, g) } else null,
         if (app.converter.sources(listOf(g)).isNotEmpty()) Item("Convert to CHD", "The same game in a smaller file") { convert(a, listOf(g), g.title) } else null,
@@ -44,6 +43,15 @@ fun gameMenu(a: MainActivity, g: Game) {
         Item("Search") { search(a.nav) },
     ))
 }
+
+/** Marked games of every system, and marked Android apps, in one alphabetical list. An app that was uninstalled keeps its mark. */
+fun favorites(games: List<Game>, apps: List<AndroidApp>, s: Stats): List<Entry> = (games + apps).filter { s.fav(it.id) }.sortedBy { it.title.lowercase() }
+
+fun toggleFav(a: MainActivity, e: Entry) = a.app.store.change { it.toggleFav(e.id, System.currentTimeMillis()) }
+private fun favorite(a: MainActivity, e: Entry) = Item(if (a.app.store.stats.value.fav(e.id)) "Remove from favorites" else "Add to favorites") { toggleFav(a, e) }
+
+fun open(a: MainActivity, e: Entry) { when (e) { is Game -> a.play(e); is AndroidApp -> a.play(e) } }
+fun menu(a: MainActivity, e: Entry) { when (e) { is Game -> gameMenu(a, e); is AndroidApp -> appMenu(a, e) } }
 
 /** For one panel of the games tab: a system, "favorites" or "android". */
 fun systemMenu(a: MainActivity, id: String, title: String, all: List<Entry>) {
@@ -82,7 +90,7 @@ fun simuMenu(a: MainActivity) {
 }
 
 fun appMenu(a: MainActivity, x: AndroidApp) {
-    a.nav.ask = Choose(x.label, "", Icons.Default.Android, items = listOf(Item("Open") { a.play(x) }, Item("App info") { a.app.emulators.openInfo(a, x.pkg) }, *artwork(a, x), Item("Uninstall", "Android asks you to confirm") { a.uninstall(x) }, head("Simu"), Item("Search your games") { search(a.nav) }))
+    a.nav.ask = Choose(x.label, "", Icons.Default.Android, items = listOf(Item("Open") { a.play(x) }, favorite(a, x), Item("App info") { a.app.emulators.openInfo(a, x.pkg) }, *artwork(a, x), Item("Uninstall", "Android asks you to confirm") { a.uninstall(x) }, head("Simu"), Item("Search your games") { search(a.nav) }))
 }
 
 // ---- Artwork ----

@@ -490,6 +490,11 @@ class ArtUiTest : UiTest() {
         ui.runOnUiThread { a.nav.open(SystemPage("android")); a.nav.spot("system/android").intValue = 1 }; ui.waitForIdle(); Thread.sleep(800); shot("55-android")
         assertTrue("its icon fills the panel", part("55-android", 8..25, 40..60) { r, gr, b -> r > 200 && gr > 200 && b < 90 } > 70)
         press(KeyEvent.KEYCODE_BUTTON_START); see("Scrape artwork"); see("Choose a song"); shot("56-android-menu"); press(B)
+        load(); val metroid = store.library.value.bySystem["snes"]!!.first { it.title == "Super Metroid" }; store.change { it.toggleFav(metroid.id, 5) }
+        press(Y); assertTrue(store.stats.value.fav(game.id)); see("Favorite"); shot("74-android-favorite")
+        ui.runOnUiThread { a.nav.pages.clear(); a.nav.tab = 1; a.nav.spot("tab1").intValue = 0 }; waitText("Favorites"); see("2 games")
+        ui.runOnUiThread { a.nav.open(SystemPage("favorites")) }; waitText("1 of 2"); see("Example Game"); assertEquals(listOf(game, metroid), favorites(store.library.value.games, apps.value, store.stats.value)); Thread.sleep(800); shot("75-favorites")
+        press(KeyEvent.KEYCODE_BUTTON_START); see("Uninstall"); choose("Remove from favorites"); waitText("1 of 1"); assertFalse(store.stats.value.fav(game.id)); see("Super Metroid")
         ui.runOnUiThread { a.nav.pages.clear(); systemMenu(a, "android", "Android", listOf(game)) }; ui.waitForIdle(); see("Scrape missing artwork")
     }
 
@@ -516,11 +521,18 @@ class ArtUiTest : UiTest() {
     }
 
     @Test fun theLatestAchievementFillsItsPanel() {
-        TestApp.web = { u -> if ("/Badge/" in u) ByteArrayInputStream(pink) else throw IOException("offline") }
+        // A badge with a frame of 2 of its 64 pixels, which the panel cuts off.
+        val badge = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF00FFFF.toInt()); for (x in 2..61) for (y in 2..61) setPixel(x, y, 0xFFFF00FF.toInt()) }
+        coil.Coil.setImageLoader(coil.ImageLoader.Builder(a.app).components { add(coil.intercept.Interceptor { c ->
+            if ("/Badge/" in c.request.data.toString()) coil.request.SuccessResult(android.graphics.drawable.BitmapDrawable(a.resources, badge), c.request, coil.decode.DataSource.MEMORY) else c.proceed(c.request)
+        }) }.build())
         store.secrets["ra.user"] = "t"; store.secrets["ra.key"] = "k"
         File(a.filesDir, "ra/me.json").writeText("""{"profile":{"User":"t"},"games":[],"recent":[{"AchievementID":1,"Title":"Morph","Description":"Get it","Points":5,"BadgeName":"1","Date":"2026-12-01","GameTitle":"Super Metroid"}]}""")
         ui.runOnUiThread { a.app.ra = RetroAchievements(a.app, store, a.app.http); a.nav.tab = 1 }; ui.waitForIdle()
         ui.runOnUiThread { a.nav.tab = 0; a.nav.spot("tab0").intValue = 1 }; waitText("Latest achievement"); Thread.sleep(500); shot("58-achievement")
+        coil.Coil.setImageLoader(coil.ImageLoader(a.app))
+        val b = android.graphics.BitmapFactory.decodeFile("build/screens/58-achievement.png")
+        for (x in listOf(50, 230, 412)) assertEquals("at $x", 0xFFFF00FF.toInt(), b.getPixel(x, 350))
     }
 
     @Test fun aGameBringsItsOwnSong() {
