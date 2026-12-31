@@ -1,5 +1,6 @@
 package com.simu.app
 
+import kotlinx.coroutines.launch
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
@@ -34,6 +35,7 @@ open class TestApp : App() {
     }
     override fun filesAllowed() = true
     override fun projects() = Firebase("demo-accounts", "fake", emulator = true) to Firebase("demo-own", "fake", emulator = true)
+    override fun sinkApps() = listOf("sink" to "Sink", "pod" to "Pod-Sink").map { (id, t) -> SinkApp(id, t, Firebase("demo-$id", "", emulator = true)) }
     companion object { @Volatile var web: (String) -> InputStream = { throw IOException("offline") }; @Volatile var fake: Http? = null }
 }
 
@@ -322,7 +324,7 @@ class SettingsUiTest : UiTest() {
     }
 
     @Test fun settingsWorkWithTheGamepad() {
-        load(); press(down, down, down); assertEquals(3, a.nav.tab); shot("12-settings")
+        load(); press(down, down, down, down); assertEquals(4, a.nav.tab); shot("12-settings")
         press(A); waitText("Rescan"); shot("13-games-settings"); press(B)
         ui.runOnUiThread { a.nav.open(ListPage("display")) }; ui.waitForIdle()
         press(A); assertTrue(a.nav.ask is Choose); press(down, down, down, A); assertEquals("night", store.settings["look"]); assertNull(a.nav.ask); shot("14-night")
@@ -413,7 +415,7 @@ class SoundUiTest : UiTest() {
         assertEquals("leaves Simu", listOf(Sound.BACK), after { press(B) })
         assertEquals("panel", listOf(Sound.CHANGE), after { press(right) })
         assertEquals("end of the row", emptyList<Sound>(), after { press(right, right, right).also { heard.clear() }; press(right) })
-        ui.runOnUiThread { a.nav.tab = 3; a.nav.pages.clear() }
+        ui.runOnUiThread { a.nav.tab = 4; a.nav.pages.clear() }
         assertEquals("open a page", listOf(Sound.SELECT), after { press(A) })
         assertEquals("row", listOf(Sound.CHANGE), after { press(down) })
         assertEquals("leave it", listOf(Sound.BACK), after { press(B) })
@@ -600,7 +602,7 @@ class ToolsUiTest : UiTest() {
         press(right, right, right, right)      // its panel to the front
         ui.onNodeWithContentDescription("PlayStation").performTouchInput { longClick() }; assertTrue((a.nav.ask as Choose).title.startsWith("PlayStation ·")); see("Convert all to CHD"); shot("29-system-menu"); press(B)
         @OptIn(ExperimentalTestApi::class) ui.onNodeWithContentDescription("PlayStation").performMouseInput { rightClick() }; assertTrue((a.nav.ask as Choose).title.startsWith("PlayStation ·")); see("Convert all to CHD"); press(B)
-        ui.runOnUiThread { a.nav.tab = 3 }; ui.waitForIdle(); press(start); shot("30-simu-menu"); see("Artwork for every game".uppercase())
+        ui.runOnUiThread { a.nav.tab = 4 }; ui.waitForIdle(); press(start); shot("30-simu-menu"); see("Artwork for every game".uppercase())
         choose("Scrape settings"); waitText("Sources, asked in this order".uppercase()); waitText("Scrape missing artwork"); shot("31-scrape-settings")
     }
 
@@ -738,7 +740,9 @@ class ArtUiTest : UiTest() {
         fun share(u: android.net.Uri) { ui.runOnUiThread { org.robolectric.util.ReflectionHelpers.callInstanceMethod<Unit>(a, "onNewIntent", org.robolectric.util.ReflectionHelpers.ClassParameter.from(Intent::class.java, Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, u))) } }
         share(android.net.Uri.fromFile(File(a.filesDir, "settings.json"))); waitText("couldn't be loaded"); assertNull(a.app.art.panel("snes"))
         share(uri); waitText("Picture set"); assertNotNull(a.app.art.panel("snes")); ui.waitForIdle(); assertTrue(a.nav.pages.isEmpty()); assertFalse("an icon is shown whole", a.app.art.isWide(a.app.art.panel("snes")!!))
-        share(uri); waitText("First choose what the picture is for")
+        // Heard, not looked for on the screen: it is only there for a moment.
+        val said = java.util.concurrent.CopyOnWriteArrayList<String>(); val ear = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch { store.notice.collect { n -> n?.let { said += it.text } } }
+        share(uri); ui.waitUntil(10_000) { said.any { it.startsWith("First choose what the picture is for") } }; ear.cancel()
     }
 
     @Test fun theLatestAchievementFillsItsPanel() {

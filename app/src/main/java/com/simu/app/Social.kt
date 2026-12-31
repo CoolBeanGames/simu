@@ -1,0 +1,156 @@
+package com.simu.app
+
+import android.content.Context
+import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+
+/** Someone with a Sink account, as everyone may see them. */
+data class Person(val handle: String, val name: String = "", val photo: String = "", val bio: String = "", val level: Int = 0) {
+    val title get() = name.ifEmpty { handle }
+    val picture: Any? by lazy { com.simu.app.photo(photo) }
+    fun toJson(): JSONObject = JSONObject().put("user", handle).put("name", name).put("photo", photo).put("bio", bio).put("level", level)
+    companion object { fun of(handle: String, o: JSONObject?) = Person(handle, o?.optString("name").orEmpty(), o?.optString("photo").orEmpty(), o?.optString("bio").orEmpty(), o?.optInt("level") ?: 0) }
+}
+
+/** One entry of someone's feed. from: the app it was made in. */
+data class Post(val id: String, val user: String, val text: String, val at: Long, val from: String)
+
+/** The projects of the other Sink apps. What people show of themselves there is open to everyone, so Simu reads it without signing in. It never writes there. */
+class SinkApp(val id: String, val title: String, val project: Firebase)
+
+/** null while it wasn't loaded yet. */
+data class SocialState(val friends: List<Person>? = null, val busy: Boolean = false, val error: String? = null)
+
+/** The people someone follows. The list is part of their Sink account, so it is the same in every Sink app. */
+class Social(ctx: Context, private val account: AccountStore, private val accounts: Firebase, val apps: List<SinkApp>, private val now: () -> Long = System::currentTimeMillis) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /** Everyone may see all of this; kept so the tab isn't empty without internet. */
+    private val file = File(ctx.noBackupFilesDir, "friends.json")
+    private val _state = MutableStateFlow(SocialState())
+    val state: StateFlow<SocialState> = _state
+    private val me get() = account.state.value.me?.takeIf { it.complete }
+    private val sink get() = apps.first().project
+    private var loaded = 0L
+    private var owner = ""
+
+    /** Shows what is known at once, and looks for news when that is older than half an hour. */
+    @Synchronized fun open(again: Boolean = false) {
+        val me = me ?: run { owner = ""; _state.value = SocialState(); return }
+        if (owner != me.handle) {
+            owner = me.handle
+            loaded = 0
+            _state.value = SocialState(runCatching { JSONObject(file.readText()).takeIf { it.getString("owner") == me.handle }?.getJSONArray("friends")?.objects()?.map { Person.of(it.getString("user"), it) } }.getOrNull())
+        }
+        if (_state.value.busy || !again && now() - loaded < 30 * 60_000) return
+        work { load(me) }
+    }
+
+    private fun work(op: () -> Unit): Job {
+        _state.update { it.copy(busy = true, error = null) }
+        return scope.launch {
+            val error = try { op(); null } catch (e: Exception) {
+                Log.w("Social", e)
+                if (e is CloudError) "Sink can't be reached right now. Try again later." else if (e is IOException) "You're offline. Try again when you're connected." else "That didn't work. Try again in a moment."
+            }
+            _state.update { it.copy(busy = false, error = error) }
+        }
+    }
+
+    private fun load(me: Identity) {
+        val people = people(follows(me.handle).first).sortedBy { it.title.lowercase() }
+        if (this.me?.handle != me.handle) return
+        loaded = now()
+        keep(me, people)
+    }
+    private fun keep(me: Identity, people: List<Person>) {
+        _state.update { it.copy(friends = people) }
+        file.writeText(JSONObject().put("owner", me.handle).put("friends", JSONArray(people.map { it.toJson() })).toString())
+    }
+
+    /** Who someone follows, and the version of the profile that says so. Before Sink Accounts kept it, it was in Sink's own project. */
+    private fun follows(handle: String): Pair<List<String>, Doc?> {
+        val doc = accounts.get(null, "profiles/$handle", listOf("friends", "friendsAt"))
+        val list = doc?.fields?.optJSONArray("friends") ?: sink.get(null, "users/$handle", listOf("friends"))?.fields?.optJSONArray("friends")
+        return (0 until (list?.length() ?: 0)).map { list!!.optString(it) }.filter(SinkAccount.HANDLE::matches).distinct() to doc
+    }
+
+    /** Without those whose account was deleted. */
+    private fun people(handles: List<String>): List<Person> = handles.chunked(100).flatMap { some ->
+        val profiles = accounts.getAll(null, some.map { "profiles/$it" }, listOf("name", "photo", "bio"))
+        val gone = sink.getAll(null, some.map { "removed/$it" })
+        val levels = runCatching { sink.getAll(null, some.map { "users/$it" }, listOf("level", "name")) }.getOrDefault(emptyMap())
+        some.filter { "removed/$it" !in gone && ("profiles/$it" in profiles || "users/$it" in levels) }.map { h ->
+            val u = levels["users/$h"]?.fields
+            Person.of(h, profiles["profiles/$h"]?.fields ?: u).copy(level = u?.optInt("level") ?: 0)
+        }
+    }
+
+    fun person(handle: String): Person? = _state.value.friends?.firstOrNull { it.handle == handle } ?: people(listOf(handle)).firstOrNull()
+
+    /** By the start of the user name or of the name. The database tells capitals apart, so the usual ways to write a name are all asked for. */
+    fun search(text: String): List<Person> {
+        val t = text.trim().removePrefix("@")
+        if (t.isEmpty()) return emptyList()
+        val names = listOf(t, t.lowercase(), t.lowercase().split(' ').joinToString(" ") { w -> w.replaceFirstChar(Char::uppercase) }, t.uppercase()).distinct()
+        val found = accounts.startsWith(null, "profiles", "user", t.lowercase(), 20, listOf("user")) + names.flatMap { accounts.startsWith(null, "profiles", "name", it, 20, listOf("user")) }
+        return people(found.map { it.fields.optString("user") }.filter(SinkAccount.HANDLE::matches).distinct().take(40))
+    }
+
+    fun title(app: String) = apps.firstOrNull { it.id == app }?.title ?: app
+    fun follows(p: Person) = _state.value.friends?.any { it.handle == p.handle } == true
+
+    /** Changes the newest list there is, never an older copy: another app may have changed it meanwhile. */
+    fun follow(p: Person, on: Boolean, said: (String) -> Unit): Job = scope.launch {
+        said(try {
+            val me = account.fresh() ?: error("signed out")
+            for (attempt in 1..4) {
+                val (list, doc) = follows(me.handle)
+                if ((p.handle in list) == on) break
+                if (on && list.size >= 2000) error("too many")
+                try {
+                    accounts.merge(me.google, "profiles/${me.handle}", JSONObject().put("friends", JSONArray(if (on) list + p.handle else list - p.handle)).put("friendsAt", maxOf(now(), (doc?.fields?.optLong("friendsAt") ?: 0) + 1)), listOf("friends", "friendsAt"), listOf("ts"), expect = doc?.updated)
+                    break
+                } catch (e: CloudError) { if (e.status !in listOf(400, 409, 412) || attempt == 4) throw e }
+            }
+            keep(me, (_state.value.friends.orEmpty().filter { it.handle != p.handle } + if (on) listOf(p) else emptyList()).sortedBy { it.title.lowercase() })
+            if (on) "You follow ${p.title}" else "You no longer follow ${p.title}"
+        } catch (e: Exception) {
+            Log.w("Social", e)
+            if (e is CloudError && e.status == 403) "Sink Accounts doesn't take changes to this list yet." else "That didn't work. Are you online?"
+        })
+    }
+
+    /** What someone posted, in every app, newest first. An app that can't be reached is left out, unless none can. */
+    fun feed(handle: String): List<Post> {
+        val all = apps.map { x ->
+            runCatching {
+                val gone = x.project.get(null, "users/$handle", listOf("deletedPosts"))?.fields?.optJSONArray("deletedPosts").let { a -> (0 until (a?.length() ?: 0)).map { "$handle-${a!!.optString(it)}" }.toSet() }
+                x.project.where(null, "posts", "user", handle, listOf("text", "at")).filter { it.id !in gone }.map { Post(it.id, handle, plainPost(it.fields.optString("text")), it.fields.optLong("at"), x.id) }
+            }
+        }
+        if (all.isNotEmpty() && all.all { it.isFailure }) throw all.first().exceptionOrNull()!!
+        return all.flatMap { it.getOrDefault(emptyList()) }.filter { it.text.isNotBlank() }.sortedByDescending { it.at }
+    }
+}
+
+private val TAGGED = Regex("""!?\[([^\]\n]{1,300})\](?:\([^)\s]*\))?""")
+private val MARKS = Regex("""\*\*|~~|`+|^#{1,3} +|^> ?""", RegexOption.MULTILINE)
+/** Sink's posts have links and a little markdown in them. Simu shows only the words. */
+fun plainPost(s: String) = s.replace(TAGGED, "$1").replace(MARKS, "").trim()
+
+/** "5 min ago", "3 h ago", and after two days the date. */
+fun ago(at: Long, now: Long = System.currentTimeMillis()): String {
+    val m = ((now - at) / 60_000).coerceAtLeast(0)
+    return if (m < 1) "just now" else if (m < 60) "$m min ago" else if (m < 48 * 60) "${m / 60} h ago" else day(at)
+}

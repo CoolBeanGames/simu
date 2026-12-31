@@ -1,0 +1,85 @@
+package com.simu.app
+
+import androidx.compose.ui.test.*
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Test
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Base64
+import java.util.UUID
+
+/** Friends against the Firebase emulator, with the real rules of Sink Accounts. Sink's own projects are stand-ins that everyone may read and nobody may write. */
+class SocialTest : UiTest() {
+    private val id = UUID.randomUUID().toString().take(6)
+    private val accounts = Firebase("demo-accounts", "fake", emulator = true)
+
+    private fun send(method: String, path: String, body: String) = (URL("http://127.0.0.1:8080/$path").openConnection() as HttpURLConnection).run {
+        requestMethod = method; doOutput = true; setRequestProperty("Content-Type", "application/json"); setRequestProperty("Authorization", "Bearer owner")
+        outputStream.use { it.write(body.encodeToByteArray()) }; assertEquals(200, responseCode)
+    }
+    /** As that app would have written it. */
+    private fun has(project: String, path: String, fields: JSONObject) = Firebase(project, "", emulator = true).merge(Session("", "", "owner"), path, fields, fields.keys().asSequence().toList(), listOf("ts"))
+    private fun profile(h: String, name: String, bio: String = "") = has("demo-accounts", "profiles/$h", JSONObject().put("user", h).put("name", name).put("photo", "").put("banner", "").put("bio", bio))
+    private fun follows(h: String) = accounts.get(null, "profiles/$h", listOf("friends"))!!.fields.optJSONArray("friends")?.toString().orEmpty()
+
+    @Before fun sink() {
+        assumeTrue(System.getenv("FIRESTORE_EMULATOR_HOST") != null)
+        val open = "rules_version = '2'; service cloud.firestore { match /databases/{d}/documents { match /{x=**} { allow read: if true; allow write: if false; } } }"
+        for (p in listOf("demo-sink", "demo-pod")) send("PUT", "emulator/v1/projects/$p:securityRules", JSONObject().put("rules", JSONObject().put("files", JSONArray().put(JSONObject().put("name", "r").put("content", open)))).toString())
+        val face = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).run { eraseColor(android.graphics.Color.rgb(214, 90, 40)); java.io.ByteArrayOutputStream().also { compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray() }
+        profile("ann$id", "Ann $id", "Music all day"); profile("bob$id", "Bob $id"); profile("gone$id", "Ann Gone"); has("demo-accounts", "profiles/ann$id", JSONObject().put("photo", Base64.getEncoder().encodeToString(face)))
+        has("demo-sink", "removed/gone$id", JSONObject().put("by", "haptic"))
+        has("demo-sink", "users/ann$id", JSONObject().put("user", "ann$id").put("name", "old name").put("level", 12).put("deletedPosts", JSONArray().put("p3")))
+        val now = System.currentTimeMillis()
+        fun post(p: String, n: String, text: String, min: Int) = has(p, "posts/ann$id-$n", JSONObject().put("user", "ann$id").put("text", text).put("at", now - min * 60_000L))
+        post("demo-sink", "p1", "Can't stop playing **this** one by ![Daft Punk] with @bob$id", 5); post("demo-pod", "p2", "New episode of ![The Show](https://example.com/feed) is great", 90); post("demo-sink", "p3", "deleted elsewhere", 1)
+        has("demo-sink", "posts/bob$id-x", JSONObject().put("user", "bob$id").put("text", "not hers").put("at", now))
+    }
+    private fun signIn(h: String) {
+        a.app.account.signIn { """{"sub":"$h","email":"$h@example.com","email_verified":true}""" }; ui.waitUntil(15_000) { a.app.account.state.value.run { !busy && me != null } }
+        a.app.account.create(h); ui.waitUntil(15_000) { a.app.account.state.value.run { !busy && me?.complete == true } }
+    }
+    private val social get() = a.app.social
+    private fun tab() { ui.runOnUiThread { a.nav.ask = null; a.nav.pages.clear(); a.nav.tab = FRIENDS }; ui.waitForIdle() }
+
+    @Test fun followingSearchingAndReadingAFeed() {
+        tab(); waitText("Sign in with Sink"); shot("110-friends-signed-out")
+        val h = "me$id"; signIn(h); waitText("You don't follow anyone yet")
+        // Search, by the start of a name in any capitals or of the user name. Deleted people aren't found.
+        press(Y); assertTrue(a.nav.ask is Type); ui.onNodeWithTag("text").performTextInput("ann"); press(KeyEventStart); waitText("Ann $id"); shot("111-people")
+        assertEquals(listOf("ann$id"), social.search("ANN $id").map { it.handle } ); assertEquals(listOf("bob$id"), social.search("@bob$id").map { it.handle }); assertTrue(social.search("ann").none { it.handle == "gone$id" }); assertTrue(social.search("  ").isEmpty())
+        // The page and its feed: both apps, newest first, without the deleted one.
+        ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(PersonPage("ann$id")) }; waitText("Can't stop playing this one by Daft Punk with @bob$id"); waitText("from Pod-Sink"); waitText("Music all day"); waitText("Level 12"); shot("112-person")
+        val feed = social.feed("ann$id"); assertEquals(listOf("sink", "pod"), feed.map { it.from }); assertEquals("New episode of The Show is great", feed[1].text)
+        // Follow: in the shared list, and someone followed meanwhile in another app stays.
+        has("demo-accounts", "profiles/$h", JSONObject().put("friends", JSONArray().put("bob$id")).put("friendsAt", System.currentTimeMillis() + 60_000)); val at = accounts.get(null, "profiles/$h")!!.fields.getLong("friendsAt")
+        press(A); ui.waitUntil(10_000) { follows(h).contains("ann$id") }; assertEquals("""["bob$id","ann$id"]""", follows(h)); assertTrue(accounts.get(null, "profiles/$h")!!.fields.getLong("friendsAt") > at); waitText("Unfollow")
+        tab(); social.open(true); waitText("Bob $id"); ui.waitUntil(10_000) { !social.state.value.busy }; assertEquals(listOf("Ann $id", "Bob $id"), social.state.value.friends!!.map { it.title }); ui.waitForIdle(); shot("113-friends")
+        ui.runOnUiThread { a.nav.spot("tab$FRIENDS").intValue = 0 }; press(X); assertTrue(a.nav.ask is Choose); shot("114-friend-menu"); press(down, A); ui.waitUntil(10_000) { follows(h) == """["bob$id"]""" }
+        // Without internet the tab still shows who they are; signed out it shows nobody.
+        val kept = Social(a.app, a.app.account, Firebase("demo-accounts", "fake"), listOf(SinkApp("sink", "Sink", Firebase("demo-nowhere", "")))); kept.open(); assertEquals(listOf("Bob $id"), kept.state.value.friends!!.map { it.title })
+        a.app.account.signOut(); ui.waitUntil(5_000) { a.app.account.state.value.me == null }; ui.waitForIdle(); waitText("Sign in with Sink"); assertNull(social.state.value.friends)
+    }
+
+    @Test fun followsFromBeforeSinkAccountsKeptThem() {
+        val h = "old$id"; signIn(h); has("demo-sink", "users/$h", JSONObject().put("user", h).put("friends", JSONArray().put("bob$id")))
+        social.open(true); ui.waitUntil(10_000) { social.state.value.friends?.size == 1 }
+        val said = ArrayList<String>(); social.follow(Person("ann$id", "Ann"), true) { said += it }; ui.waitUntil(10_000) { said.isNotEmpty() }; assertEquals("You follow Ann", said[0]); assertEquals("the old ones stay", """["bob$id","ann$id"]""", follows(h))
+    }
+
+    @Test fun offlineIsSaidOnce() {
+        val s = Social(a.app, a.app.account, Firebase("demo-accounts", "fake"), listOf(SinkApp("sink", "Sink", Firebase("demo-x", ""))))
+        s.open(); assertNull("signed out: nothing to load", s.state.value.friends); assertFalse(s.state.value.busy)
+    }
+
+    @Test fun wordsOfAPost() {
+        assertEquals("Hi Name and The Show\nquote it", plainPost("# Hi ![Name] and [The Show](https://x.org/a)\n> `quote` it")); assertEquals("my__name 2 * 3 [", plainPost("my__name 2 * 3 ["))
+        assertEquals("just now", ago(5, 6)); assertEquals("3 h ago", ago(0, 3 * 3600_000L + 5))
+    }
+}
+private const val KeyEventStart = android.view.KeyEvent.KEYCODE_BUTTON_START

@@ -69,6 +69,9 @@ class AccountStore(ctx: Context, private val store: Store, accounts: Firebase, o
     /** Quietly does nothing when signed out. */
     suspend fun sync() { if (_state.value.me?.complete == true) work { settle(_state.value.me!!) }.join() }
 
+    /** With sign-ins that work now, or null when signed out. */
+    suspend fun fresh(): Identity? = lock.withLock { _state.value.me?.takeIf { it.complete }?.let(cloud::fresh) }
+
     fun signOut(): Job = work {
         file.delete()
         _state.update { it.copy(me = null, synced = 0) }

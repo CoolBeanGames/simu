@@ -32,7 +32,8 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.withContext
 import java.util.Base64
 
-val TABS = listOf("home", "games", "profile", "settings")
+val TABS = listOf("home", "games", "friends", "profile", "settings")
+const val FRIENDS = 2
 
 /** One panel of a tab: what it shows, and the text at the top for when it is in front. zoom: how much larger than the panel its picture is, cut off at the edges. */
 class Tile(val title: String, val detail: String, val color: Color, val icon: ImageVector? = null, val image: Any? = null, val mark: String = "", val fit: Boolean = false, val more: String = "", val x: (() -> Unit)? = null, val logo: Any? = null, val over: Entry? = null, val zoom: Float = 1f, val open: () -> Unit)
@@ -62,7 +63,7 @@ fun photo(s: String): Any? = when {
     val app = a.app
     val nav = a.nav
     val look = LocalLook.current
-    val tiles = when (nav.tab) { 0 -> homeTiles(a); 1 -> gameTiles(a); 2 -> profileTiles(a); else -> settingTiles(a) }
+    val tiles = when (nav.tab) { 0 -> homeTiles(a); 1 -> gameTiles(a); FRIENDS -> friendTiles(a); 3 -> profileTiles(a); else -> settingTiles(a) }
     val sel = nav.spot("tab${nav.tab}")
     val at = tiles.getOrNull(sel.intValue)
     Over(nav, at?.over)
@@ -76,7 +77,7 @@ fun photo(s: String): Any? = when {
             Pad.R -> sel.intValue = minOf(tiles.lastIndex, sel.intValue + 5)
             Pad.A -> at?.open?.invoke()
             Pad.X, Pad.START -> at?.x?.invoke() ?: simuMenu(a)
-            Pad.Y -> search(nav)
+            Pad.Y -> if (nav.tab == FRIENDS) findPeople(a) else search(nav)
             Pad.B -> if (nav.tab != 0) nav.tab = 0 else return@OnPad false
         }
         true
@@ -99,11 +100,11 @@ fun photo(s: String): Any? = when {
             Column(Modifier.width(150.dp)) {
                 TABS.forEachIndexed { i, t ->
                     val on = i == nav.tab
-                    T(t, if (on) 30.sp else 16.sp, if (on) look.text else look.dim.copy(alpha = .75f), FontWeight.Light, modifier = Modifier.clickable(remember { MutableInteractionSource() }, null) { nav.tab = i }.semantics { selected = on; role = Role.Tab }.padding(vertical = if (on) 0.dp else 3.dp).fillMaxWidth())
+                    T(t, if (on) 28.sp else 15.sp, if (on) look.text else look.dim.copy(alpha = .75f), FontWeight.Light, modifier = Modifier.clickable(remember { MutableInteractionSource() }, null) { nav.tab = i }.semantics { selected = on; role = Role.Tab }.padding(vertical = if (on) 0.dp else .7.dp).fillMaxWidth())
                 }
             }
             if (wide) info(Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
-            Box(Modifier.padding(top = 18.dp)) { GamerTag(app) { nav.tab = 2 } }
+            Box(Modifier.padding(top = 18.dp)) { GamerTag(app) { nav.tab = 3 } }
         }
         if (!wide) info(Modifier.fillMaxWidth().padding(top = 12.dp))
         key(nav.tab) {
@@ -111,7 +112,7 @@ fun photo(s: String): Any? = when {
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             val stays = remember(nav.tab) { nav.tab == 0 && a.isHome() }
-            Hints(*listOfNotNull(Pad.A to "Select", if (stays) null else Pad.B to if (nav.tab == 0) "Leave" else "Back", Pad.START to "Options", Pad.Y to "Search").toTypedArray(), modifier = Modifier.weight(1f))
+            Hints(*listOfNotNull(Pad.A to "Select", if (stays) null else Pad.B to if (nav.tab == 0) "Leave" else "Back", Pad.START to "Options", Pad.Y to if (nav.tab == FRIENDS) "Find people" else "Search").toTypedArray(), modifier = Modifier.weight(1f))
             val scan by app.store.library.collectAsStateWithLifecycle()
             val art by app.art.progress.collectAsStateWithLifecycle()
             val gone by Deletion.state.collectAsStateWithLifecycle()

@@ -169,6 +169,7 @@ open class App : Application() {
     lateinit var emulators: Emulators
     lateinit var drive: DriveSync
     lateinit var account: AccountStore
+    lateinit var social: Social
     lateinit var updater: Updater
     lateinit var music: Music
     lateinit var sounds: Sounds
@@ -184,6 +185,8 @@ open class App : Application() {
     open fun filesAllowed() = mayUseFiles(this)
     open fun download(url: String): InputStream = http.open(url)
     open fun projects() = Firebase(BuildConfig.ACCOUNTS_PROJECT, BuildConfig.ACCOUNTS_KEY) to Firebase(BuildConfig.OWN_PROJECT, BuildConfig.OWN_KEY)
+    /** Sink first: it also knows whose account was deleted. */
+    open fun sinkApps() = listOf(SinkApp("sink", "Sink", Firebase("sink-40cb8", "")), SinkApp("pod", "Pod-Sink", Firebase("pod-sink", "")))
 
     /** RetroArch has a process of its own, and there Simu only draws its menu. Two of everything would write the same files. */
     private fun forRetroArch() = runCatching { File("/proc/self/cmdline").readText().trimEnd('\u0000').endsWith(Emulators.PROCESS) }.getOrDefault(false)
@@ -199,6 +202,7 @@ open class App : Application() {
         drive = DriveSync(this, store, http)
         val (a, o) = projects()
         account = AccountStore(this, store, a, o)
+        social = Social(this, account, a, sinkApps())
         updater = Updater(this, ::download)
         music = Music(this, store)
         songs = Songs(this)

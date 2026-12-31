@@ -15,7 +15,7 @@ class CloudError(val status: Int, val reason: String) : IOException("$reason ($s
 data class Session(val uid: String, val refresh: String, val token: String = "", val until: Long = 0, val email: String = "")
 
 /** One document, with its fields as plain JSON. */
-class Doc(val fields: JSONObject, val updated: String)
+class Doc(val fields: JSONObject, val updated: String, val id: String = "")
 
 /** One Firebase project over REST: sign-in and the few Firestore calls the app needs. emulator is for tests. */
 class Firebase(val project: String, private val apiKey: String, emulator: Boolean = false) {
@@ -44,12 +44,34 @@ class Firebase(val project: String, private val apiKey: String, emulator: Boolea
 
     private fun until(seconds: String) = System.currentTimeMillis() + (seconds.toLongOrNull() ?: 3600) * 1000 - 120_000
 
-    /** Null when it doesn't exist. */
-    fun get(s: Session, path: String): Doc? = try {
-        val d = JSONObject(http("$store$root/$path", s.token, null))
-        Doc(plain(JSONObject().put("mapValue", d)) as JSONObject, d.getString("updateTime"))
+    private fun doc(d: JSONObject) = Doc(plain(JSONObject().put("mapValue", d)) as JSONObject, d.getString("updateTime"), d.getString("name").substringAfterLast('/'))
+    private fun mask(fields: List<String>) = JSONObject().put("fieldPaths", JSONArray(fields))
+
+    /** Null when it doesn't exist. Without a session only what everyone may read. fields: only these, to leave out big ones. */
+    fun get(s: Session?, path: String, fields: List<String> = emptyList()): Doc? = try {
+        doc(JSONObject(http("$store$root/$path" + fields.joinToString("&", if (fields.isEmpty()) "" else "?") { "mask.fieldPaths=${enc(it)}" }, s?.token, null)))
     } catch (e: CloudError) {
         if (e.status == 404) null else throw e
+    }
+
+    /** Several at once, by their path. Those that don't exist are left out. */
+    fun getAll(s: Session?, paths: List<String>, fields: List<String> = emptyList()): Map<String, Doc> {
+        if (paths.isEmpty()) return emptyMap()
+        val body = JSONObject().put("documents", JSONArray(paths.map { "$root/$it" })).also { if (fields.isNotEmpty()) it.put("mask", mask(fields)) }
+        return JSONArray(http("$store$root:batchGet", s?.token, body.toString())).objects().mapNotNull { it.optJSONObject("found") }.associate { it.getString("name").removePrefix("$root/") to doc(it) }
+    }
+
+    /** The documents of a collection where a field is exactly this. */
+    fun where(s: Session?, collection: String, field: String, value: String, fields: List<String>, limit: Int = 500) =
+        query(s, collection, test(field, "EQUAL", value), fields, limit)
+    /** The documents where a text field starts like this. */
+    fun startsWith(s: Session?, collection: String, field: String, value: String, limit: Int, fields: List<String>) =
+        query(s, collection, JSONObject().put("compositeFilter", JSONObject().put("op", "AND").put("filters", JSONArray().put(test(field, "GREATER_THAN_OR_EQUAL", value)).put(test(field, "LESS_THAN", value + "\uf8ff")))), fields, limit)
+    private fun test(field: String, op: String, value: String) = JSONObject().put("fieldFilter", JSONObject().put("field", JSONObject().put("fieldPath", field)).put("op", op).put("value", typed(value)))
+    private fun query(s: Session?, collection: String, where: JSONObject, fields: List<String>, limit: Int): List<Doc> {
+        val q = JSONObject().put("from", JSONArray().put(JSONObject().put("collectionId", collection))).put("where", where).put("limit", limit)
+            .put("select", JSONObject().put("fields", JSONArray(fields.map { JSONObject().put("fieldPath", it) })))
+        return JSONArray(http("$store$root:runQuery", s?.token, JSONObject().put("structuredQuery", q).toString())).objects().mapNotNull { it.optJSONObject("document")?.let(::doc) }
     }
 
     /**
@@ -102,6 +124,8 @@ private fun plain(v: JSONObject): Any = when (val k = v.keys().asSequence().firs
 
 private fun typed(v: Any): JSONObject = when (v) {
     is Int, is Long -> JSONObject().put("integerValue", v.toString())
+    is Boolean -> JSONObject().put("booleanValue", v)
+    is JSONArray -> JSONObject().put("arrayValue", JSONObject().put("values", JSONArray((0 until v.length()).map { typed(v.get(it)) })))
     is JSONObject -> JSONObject().put("mapValue", JSONObject().put("fields", JSONObject().also { f -> v.keys().forEach { f.put(it, typed(v.get(it))) } }))
     else -> JSONObject().put("stringValue", v as String)
 }

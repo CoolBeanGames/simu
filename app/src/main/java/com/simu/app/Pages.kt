@@ -47,12 +47,14 @@ import java.util.Date
     }
     is GamePage -> GameView(a, p)
     is RaPage -> RaView(a, p)
+    is PersonPage -> PersonView(a, p)
+    is PeoplePage -> PeopleView(a, p)
     is ArtPage -> ArtView(a, p)
     is FolderPage -> FolderView(a, p)
     is ListPage -> ListView(a, p)
 }
 
-@Composable private fun Title(text: String, detail: String = "") = Row(Modifier.fillMaxWidth().padding(end = 170.dp, bottom = 6.dp), Arrangement.spacedBy(12.dp), Alignment.Bottom) {
+@Composable fun Title(text: String, detail: String = "") = Row(Modifier.fillMaxWidth().padding(end = 170.dp, bottom = 6.dp), Arrangement.spacedBy(12.dp), Alignment.Bottom) {
     T(text, 28.sp, weight = FontWeight.Light, modifier = Modifier.weight(1f, false))
     if (detail.isNotEmpty()) T(detail, 13.sp, LocalLook.current.dim, modifier = Modifier.padding(bottom = 4.dp))
 }
@@ -209,7 +211,7 @@ private val icons = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
 
 fun day(t: Long): String = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(t))
 
-@Composable private fun Listing(a: MainActivity, p: Page, title: String, detail: String, items: List<Item>, x: Pair<String, () -> Unit>? = null) = Column(Modifier.fillMaxSize()) {
+@Composable fun Listing(a: MainActivity, p: Page, title: String, detail: String, items: List<Item>, x: Pair<String, () -> Unit>? = null) = Column(Modifier.fillMaxSize()) {
     Title(title, detail)
     Menu(items, a.nav.spot(p.key), Modifier.weight(1f).fillMaxWidth()) { if (it == Pad.B) a.nav.back() else if (it == Pad.X) x?.second?.invoke() else if (it == Pad.START) simuMenu(a); true }
     Hints(*listOfNotNull(Pad.A to "Select", Pad.B to "Back", x?.let { Pad.X to it.first }).toTypedArray())

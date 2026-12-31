@@ -53,6 +53,9 @@ data class SystemPage(val id: String) : Page { override val key get() = "system/
 data class TagPage(val rule: TagRule) : Page { override val key get() = "tags" }
 data class SearchPage(val text: String) : Page { override val key get() = "search/$text" }
 data class GamePage(val game: Game) : Page { override val key get() = "game/${game.id}" }
+data class PersonPage(val handle: String) : Page { override val key get() = "person/$handle" }
+/** People found by the start of their name. */
+data class PeoplePage(val text: String) : Page { override val key get() = "people/$text" }
 data class RaPage(val id: Int) : Page { override val key get() = "ra/$id" }
 /** Choosing one of a game's pictures. rest: those that come after it when choosing all of them, otherwise null. */
 data class ArtPage(val game: Entry, val kind: Kind, val title: String, val rest: List<Kind>? = null) : Page { override val key get() = "art/${kind.key}/${game.id}/$title" }

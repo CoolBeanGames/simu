@@ -2,7 +2,7 @@
 
 ## Decisions by the owner
 - RetroArch is built into Simu since 0.11.0 and works as it does by itself, but in Simu's look; nobody leaves Simu for it. PSP games use RetroArch's PPSSPP core, also where the PPSSPP app is installed (the owner's choice; the app can still be picked under "Play with"). An installed NetherSX2 is the default for PS2. GameCube games use its Dolphin core; Simu has no Wii, on the owner's wish, and refuses Wii discs (`Emulators.isWii`).
-- The plan, one build per step: 1. RetroArch (done), 2. achievements that work fully offline, one layer for all emulators (done), 3. PSP with RetroArch's core (done), 4. Dolphin (done), 5. a "Friends" tab with the people one follows in Sink, their feeds and a search, 6. "now playing" in Sink Accounts, 7. "listening to" from Sink's music and podcast apps, 8. games played and achievements in the feeds of Sink and Simu.
+- The plan, one build per step: 1. RetroArch (done), 2. achievements that work fully offline, one layer for all emulators (done), 3. PSP with RetroArch's core (done), 4. Dolphin (done), 5. a "Friends" tab with the people one follows in Sink, their feeds and a search (done), 6. "now playing" in Sink Accounts, 7. "listening to" from Sink's music and podcast apps, 8. games played and achievements in the feeds of Sink and Simu.
 - Simu is GPLv3, and its code repo public, because the emulators in it are GPL. Never put a secret or anything personal in the repo.
 - Four tabs: home, games, profile, settings. Xbox 360 NXE look. Landscape by default.
 - Sink account for who someone is; Simu's own data in its own Firebase project, `simu-sink`.
@@ -33,6 +33,7 @@ From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, S
 | `RaOffline.kt` | RetroAchievements for emulators, online and offline: the lists, the unlocks that wait, and the local server they ask |
 | `RetroAchievements.kt`, `Art.kt` | Achievements and matching games to them; pictures and their sources |
 | `Account.kt`, `SinkAccount.kt`, `Firebase.kt` | Sign-in and sync over REST, from Game Tracker |
+| `Social.kt`, `Friends.kt` | The people one follows, search and feeds; the friends tab and its pages |
 | `Drive.kt`, `Ftp.kt`, `Updater.kt`, `Music.kt`, `Sounds.kt` | Save sync, FTP server, updates, background music and the songs of games, menu sounds |
 | `Boot.kt` | The start video |
 | `Tags.kt` | Regions and versions in file names, for deleting by tag. When unsure what a tag means it isn't one: the result gets deleted |
@@ -77,6 +78,7 @@ From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, S
 - Play time is the time until Simu is opened again, at most 4 hours per sitting.
 - Google sign-in needs the app's fingerprint in `sink-accounts` and a `google-services-accounts.json` downloaded after that. Drive sync needs the Drive API switched on in the same project.
 - ScreenScraper only works with a developer ID, which the owner has to request there.
+- Friends: the list is `profiles/{handle}.friends` in Sink Accounts, the same for every Sink app. It is only ever changed on top of the newest version (`Social.follow`), with a newer `friendsAt`. Posts are read from Sink's and Pod-Sink's own projects, which are open to everyone for reading: no key and no sign-in, and Simu never writes there. Someone in Sink's `removed` is shown nowhere.
 - Profile pictures from Sink are bare base64, not the data URL the accounts guide describes. Accept both.
 - Personal build with a song: `gradlew assembleRelease "-Psong=C:/path/song.mp3"`. The first start copies the song to private storage, so it survives public updates. Menu sounds work the same with `"-Psounds=C:/folder"`: change, select, back, trophy and update, each a `.wav`. `release.py` refuses an APK with either.
 - Start video: a fresh start is an `onCreate` with nothing saved, so also after Simu was swiped away while FTP kept the process alive. A tap or any button but a direction skips it, leaving Simu ends it. Music and popups wait for it (`MainActivity.boot`, `Music.waits`). Silent with the sounds off or while other music plays. Its first color is also the window color in both `themes.xml`.
