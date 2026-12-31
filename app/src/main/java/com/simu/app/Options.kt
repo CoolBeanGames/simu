@@ -133,7 +133,7 @@ fun google(a: MainActivity, p: ArtPage) {
 // ---- Playlists ----
 
 /** Systems whose games often come on several discs: they always offer to make playlists. */
-private val DISCS = setOf("psx", "ps2", "dreamcast")
+private val DISCS = setOf("psx", "ps2", "dreamcast", "gc")
 
 private fun allPlaylists(a: MainActivity, sets: List<List<Game>>) = Item("Make all playlists", if (sets.isEmpty()) "No game here has several discs without a playlist" else "${plural(sets.size, "game")} on several discs: one entry each, and the discs are hidden") {
     if (sets.isEmpty()) a.app.store.say("Nothing to do: no game here has several discs without a playlist.") else makePlaylists(a, sets)

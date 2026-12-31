@@ -84,6 +84,7 @@ class Store(private val ctx: Context) {
 
     /** Hears about awards earned here just now; not about those that came with the history of another device. */
     var onAwards: (List<Award>) -> Unit = {}
+    var onScan: (List<Game>) -> Unit = {}
 
     @Synchronized fun change(quiet: Boolean = false, op: (Stats) -> Stats) {
         val before = _stats.value
@@ -145,6 +146,7 @@ class Store(private val ctx: Context) {
             val games = Scanner.scan(root, assigned())
             libraryFile.save(Scanner.toJson(games))
             _library.value = Library(games)
+            runCatching { onScan(games) }.onFailure { Log.w("Store", it) }
             then.forEach { it() }
         } catch (e: Exception) {
             Log.w("Store", e)
@@ -207,6 +209,7 @@ open class App : Application() {
             sounds.play(Sound.TROPHY)
             store.notice.value = Notice(got.joinToString { it.title } + " · ${got.sumOf { it.xp }} XP", if (got.size == 1) "Trophy unlocked" else "Trophies unlocked")
         }
+        store.onScan = ::converted
         runCatching {
             getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) { updater.check(); store.scope.launch { ra.sendLate() } }
@@ -221,6 +224,18 @@ open class App : Application() {
         store.settings["core:${from.id}"].let { if (it.isNotEmpty()) store.settings["core:${to.id}"] = it }
         art.copy(from, to)
         songs.copy(from, to)
+    }
+
+    /** Games that were converted to CHD somewhere else, such as on a PC: what belonged to the old file goes along, once. */
+    private fun converted(games: List<Game>) {
+        val seen = File(filesDir, "converted.txt")
+        val known = runCatching { seen.readLines().toHashSet() }.getOrDefault(HashSet())
+        val new = games.filter { it.file.extension.equals("chd", true) && it.id !in known }
+        for (g in new) if (Kind.entries.none { art.art(g, it) != null }) {
+            val from = Chd.SOURCES.map { x -> Game(g.system, g.path.dropLast(3) + x, g.rel.dropLast(3) + x) }
+            from.firstOrNull { o -> store.stats.value.fav(o.id) || store.settings["core:${o.id}"].isNotEmpty() || songs.of(o) != null || Kind.entries.any { art.art(o, it) != null } }?.let { inherit(it, g) }
+        }
+        if (new.isNotEmpty()) seen.appendText(new.joinToString("") { it.id + "\n" })
     }
 
     private var refreshed = 0L

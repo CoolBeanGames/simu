@@ -210,10 +210,31 @@ class GamesUiTest : UiTest() {
 }
 
 class PspUiTest : UiTest() {
+    @Test fun gameCubeGamesRunInSimuAndWiiDiscsDont() {
+        fun zip(vararg f: Pair<String, String>) = java.io.ByteArrayOutputStream().also { o -> java.util.zip.ZipOutputStream(o).use { z -> f.forEach { (n, t) -> z.putNextEntry(java.util.zip.ZipEntry(n)); z.write(t.encodeToByteArray()); z.closeEntry() } } }.toByteArray()
+        TestApp.web = { u -> when { u.endsWith("/dolphin_libretro_android.so.zip") -> ByteArrayInputStream(zip("dolphin_libretro_android.so" to "core")); u.endsWith("/system/Dolphin.zip") -> ByteArrayInputStream(zip("dolphin-emu/Sys/codehandler.bin" to "c", "dolphin-emu/Sys/GameSettings/G.ini" to "g")); else -> throw IOException("offline") } }
+        fun disc(name: String, at: Int, mark: Long, head: Long = 0) = File(root, "gcn/$name").run { parentFile!!.mkdirs(); writeBytes(java.nio.ByteBuffer.allocate(40000).putInt(0, head.toInt()).putInt(at, mark.toInt()).array()) }
+        disc("Luigi's Mansion (USA).iso", 0x1C, 0xC2339F3D); disc("Wii Sports (USA).iso", 0x18, 0x5D1C9EA3); disc("Wii Play (USA).rvz", 0x48, 2, 0x52565A01); disc("Pikmin (USA).rvz", 0x48, 1, 0x52565A01); disc("Wii Fit (USA).ciso", 0x8018, 0x5D1C9EA3, 0x4349534F); disc("F-Zero GX (USA).gcz", 4, 0, 0x01C00BB1); disc("Wii Music (USA).gcz", 4, 0x01000000, 0x01C00BB1); disc("x.wbfs", 0, 0)
+        load(); val gc = store.library.value.bySystem["gc"]!!; assertEquals(7, gc.size); assertEquals(setOf("Wii Sports", "Wii Play", "Wii Fit", "Wii Music"), gc.filter { Emulators.isWii(it.file) }.map { it.title }.toSet()); assertNull(Systems["wii"])
+        ui.runOnUiThread { a.play(gc.first { it.title == "Luigi's Mansion" }) }; ui.waitUntil(20_000) { shadowOf(a).peekNextStartedActivity() != null }; assertTrue(started().getStringExtra("LIBRETRO")!!.endsWith("dolphin_libretro_android.so"))
+        @Suppress("DEPRECATION") assertEquals("g", File(android.os.Environment.getExternalStorageDirectory(), "RetroArch/system/dolphin-emu/Sys/GameSettings/G.ini").readText())
+        RetroLink.running(a).delete(); ui.runOnUiThread { a.play(gc.first { it.title == "Wii Sports" }) }; waitText("Simu plays GameCube games only"); shot("105-wii")
+    }
+
+    @Test fun gamesConvertedOnAPcKeepWhatWasTheirs() {
+        load(); File(root, "psx/Spyro (USA).cue").writeText("FILE \"Spyro (USA).bin\" BINARY\n"); File(root, "psx/Spyro (USA).bin").writeText("x"); load(); ui.waitUntil(10_000) { store.library.value.byId["psx/Spyro (USA).cue"] != null }
+        val old = store.library.value.byId["psx/Spyro (USA).cue"]!!; toggle(old); store.settings["core:${old.id}"] = "pcsx_rearmed"
+        File(root, "psx/Spyro (USA).chd").writeText("chd"); ui.runOnUiThread { store.rescan() }; ui.waitUntil(10_000) { store.library.value.byId["psx/Spyro (USA).chd"] != null }
+        ui.waitUntil(10_000) { store.stats.value.fav("psx/Spyro (USA).chd") }; assertFalse(store.stats.value.fav(old.id)); assertNull("hidden by it", store.library.value.byId[old.id]); assertEquals("pcsx_rearmed", store.settings["core:psx/Spyro (USA).chd"])
+        // Once: what the person changes afterwards stays.
+        toggle(store.library.value.byId["psx/Spyro (USA).chd"]!!); toggle(old); ui.runOnUiThread { store.rescan() }; ui.waitForIdle(); Thread.sleep(500); assertFalse(store.stats.value.fav("psx/Spyro (USA).chd"))
+    }
+    private fun toggle(e: Entry) = toggleFav(a, e)
+
     @Test fun theFirstPspGameBringsItsSavesAndFiles() {
         fun zip(vararg f: Pair<String, String>) = java.io.ByteArrayOutputStream().also { o -> java.util.zip.ZipOutputStream(o).use { z -> f.forEach { (n, t) -> z.putNextEntry(java.util.zip.ZipEntry(n)); z.write(t.encodeToByteArray()); z.closeEntry() } } }.toByteArray()
         val asked = ArrayList<String>()
-        TestApp.web = { u -> asked += u; when { u.endsWith("/ppsspp_libretro_android.so.zip") -> ByteArrayInputStream(zip("ppsspp_libretro_android.so" to "core")); u == RetroFiles.PSP_FILES -> ByteArrayInputStream(zip("PPSSPP/compat.ini" to "c", "PPSSPP/flash0/font/ltn0.pgf" to "f", "../evil" to "x")); else -> throw IOException("offline") } }
+        TestApp.web = { u -> asked += u; when { u.endsWith("/ppsspp_libretro_android.so.zip") -> ByteArrayInputStream(zip("ppsspp_libretro_android.so" to "core")); u.endsWith("/system/PPSSPP.zip") -> ByteArrayInputStream(zip("PPSSPP/compat.ini" to "c", "PPSSPP/flash0/font/ltn0.pgf" to "f", "../evil" to "x")); else -> throw IOException("offline") } }
         load()
         val stick = File(storages(a).first(), "PSP"); FakePsp.save(stick, "ULUS10002DATA", "hello", 1_700_000_000_000L); FakePsp.state(File(stick, "PPSSPP_STATE/ULUS10002_1.00_0.ppst"), "Lumines", 1_700_000_000_000L)
         val g = store.library.value.bySystem["psp"]!!.single()
@@ -221,7 +242,7 @@ class PspUiTest : UiTest() {
         ui.onNodeWithText("Play Lumines").performClick(); ui.waitForIdle(); assertEquals(RetroActivity::class.java.name, started().component!!.className); assertTrue(store.settings.on(PspSaves.DONE))
         @Suppress("DEPRECATION") val ra = File(android.os.Environment.getExternalStorageDirectory(), "RetroArch")
         assertEquals("f", File(ra, "system/PPSSPP/flash0/font/ltn0.pgf").readText()); assertEquals("DATA.BIN hello", File(ra, "saves/PPSSPP/PSP/SAVEDATA/ULUS10002DATA/DATA.BIN").readText()); assertArrayEquals(FakePsp.data, FakePsp.unpack(File(ra, "states/PPSSPP/Lumines (USA).state")))
-        assertFalse(a.app.emulators.retro.lacksFiles("ppsspp")); assertNull("all here", a.app.emulators.missing(g)); assertEquals(1, asked.count { it == RetroFiles.PSP_FILES })
+        assertFalse(a.app.emulators.retro.lacksFiles("ppsspp")); assertNull("all here", a.app.emulators.missing(g)); assertEquals(1, asked.count { it.endsWith("/system/PPSSPP.zip") })
         // Without its own files the core still plays: they may come another time.
         File(ra, "system/PPSSPP/compat.ini").delete(); TestApp.web = { throw IOException("offline") }; assertEquals("ppsspp", a.app.emulators.missing(g))
         RetroLink.running(a).delete(); ui.runOnUiThread { a.play(g) }; ui.waitUntil(10_000) { shadowOf(a).peekNextStartedActivity() != null }; assertEquals(RetroActivity::class.java.name, started().component!!.className)

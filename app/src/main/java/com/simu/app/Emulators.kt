@@ -10,6 +10,8 @@ import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Process
 import android.provider.DocumentsContract
+import java.io.File
+import java.io.RandomAccessFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,6 +72,7 @@ class Emulators(private val ctx: Context, private val store: Store, val retro: R
             Intent(Intent.ACTION_VIEW).setClassName(pkg, "org.ppsspp.ppsspp.PpssppActivity").setDataAndType(uri, "application/octet-stream").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } else {
             if (retro.abi == null) error("RetroArch needs a 64-bit device.")
+            if (g.system == "gc" && isWii(g.file)) error("This is a Wii disc. Simu plays GameCube games only.")
             retro.intent(g.path, with, g.title)
         }
     }.map { if (inside(it)) it else it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK) }
@@ -159,6 +162,18 @@ class Emulators(private val ctx: Context, private val store: Store, val retro: R
             val uri = DocumentsContract.buildDocumentUriUsingTree(tree, doc(path) ?: return null)
             return Intent(Intent.ACTION_MAIN).setClassName(pkg, "xyz.aethersx2.android.EmulationActivity").putExtra("bootPath", uri.toString())
         }
+
+        /** The same core would start them, but the owner wants no Wii. By the marks in the disc's first bytes, in every wrapping Dolphin knows. */
+        fun isWii(f: File): Boolean = runCatching {
+            RandomAccessFile(f, "r").use { r ->
+                fun at(p: Long): Int { r.seek(p); return r.readInt() }
+                when (val m = at(0)) {
+                    0x52565A01, 0x57494101 -> at(0x48) == 2      // RVZ, WIA: the kind of disc
+                    0x01C00BB1 -> at(4) != 0                      // GCZ
+                    else -> at((if (m == 0x4349534F) 0x8000L else 0L) + 0x18) == 0x5D1C9EA3      // CISO, or the disc itself
+                }
+            }
+        }.getOrDefault(false)
 
         const val PROCESS = ":retroarch"
     }

@@ -88,24 +88,24 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
     private var job: Job? = null
     fun stop() { job?.cancel() }
 
-    /** The files the PPSSPP core wants next to it: fonts, and what it knows about single games. */
-    private val pspFiles get() = File(read(runCatching { config.readLines() }.getOrDefault(emptyList()), "system_directory").takeIf { it.startsWith("/") } ?: @Suppress("DEPRECATION") "${Environment.getExternalStorageDirectory()}/RetroArch/system", "PPSSPP")
-    fun lacksFiles(core: String) = core == PSP && !File(pspFiles, "compat.ini").exists()
-    private fun unpackPsp(zip: File) {
-        val to = pspFiles
+    private fun system() = File(read(runCatching { config.readLines() }.getOrDefault(emptyList()), "system_directory").takeIf { it.startsWith("/") } ?: @Suppress("DEPRECATION") "${Environment.getExternalStorageDirectory()}/RetroArch/system")
+    fun lacksFiles(core: String) = FILES[core]?.let { !File(system(), it.last).exists() } ?: false
+    private fun unpack(zip: File, x: CoreFiles, step: (Int) -> Unit) {
+        val to = File(system(), x.last.substringBefore('/'))
         var last: ByteArray? = null
+        var n = 0
         ZipInputStream(zip.inputStream().buffered()).use { z ->
             while (true) {
                 val e = z.nextEntry ?: break
                 val f = File(to.parentFile, e.name)
                 if (e.isDirectory || !f.canonicalFile.toPath().startsWith(to.canonicalFile.toPath())) continue
-                // It tells whether all of them are here, so it comes at the end.
-                if (f.name == "compat.ini") { last = z.readBytes(); continue }
+                if (e.name == x.last) { last = z.readBytes(); continue }
                 f.parentFile!!.mkdirs()
                 f.outputStream().use { z.copyTo(it) }
+                step(++n)
             }
         }
-        File(to, "compat.ini").writeBytes(last ?: throw IOException("no compat.ini"))
+        File(to.parentFile, x.last).run { parentFile!!.mkdirs(); writeBytes(last ?: throw IOException("no ${x.last}")) }
     }
 
     /** Gets a core, and the files it wants, from RetroArch's own server. done hears null when it is there, otherwise what went wrong; nothing when it was stopped. */
@@ -134,7 +134,12 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
                     tmp.copyTo(File(coreDir, "$name.part"), overwrite = true).replace(core(name))      // the cache may lie on another storage
                 }
                 // Games run without these too, only not all of them well: no reason to stop here.
-                if (lacksFiles(name)) try { open(PSP_FILES).use { load(it, 0, "Its own files: ") }; unpackPsp(tmp) } catch (e: IOException) { Log.w("RetroFiles", e); store.say("The PSP core's own files couldn't be downloaded. Some games may look wrong until they are here; Simu tries again next time.") }
+                val x = FILES[name]
+                if (x != null && lacksFiles(name)) try {
+                    open(x.zip).use { load(it, 0, "Its own files: ") }
+                    val job = currentCoroutineContext()
+                    unpack(tmp, x) { n -> if (n % 50 == 1) { job.ensureActive(); _work.value = Work(title, "Unpacking its own files: ${number(n)}", 1f) } }
+                } catch (e: IOException) { Log.w("RetroFiles", e); store.say("The core's own files couldn't be downloaded. Some games may look wrong until they are here; Simu tries again next time.") }
                 null
             } catch (e: CancellationException) {
                 throw e
@@ -244,7 +249,13 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
         const val SERVER = "https://buildbot.libretro.com/nightly/android/latest"
         const val END = "_libretro_android.so"
         const val PSP = "ppsspp"
-        const val PSP_FILES = "https://buildbot.libretro.com/assets/system/PPSSPP.zip"
+        const val DOLPHIN = "dolphin"
+        /** Files some cores want in RetroArch's system folder: fonts, and what they know about single games. last is unpacked at the end, so it tells that all are there. */
+        class CoreFiles(val zip: String, val last: String)
+        val FILES = mapOf(
+            PSP to CoreFiles("https://buildbot.libretro.com/assets/system/PPSSPP.zip", "PPSSPP/compat.ini"),
+            DOLPHIN to CoreFiles("https://buildbot.libretro.com/assets/system/Dolphin.zip", "dolphin-emu/Sys/codehandler.bin"),
+        )
 
         fun read(lines: List<String>, key: String) = lines.firstOrNull { it.substringBefore('=').trim() == key }?.substringAfter('=')?.trim()?.trim('"').orEmpty()
 
