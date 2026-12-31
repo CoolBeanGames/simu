@@ -182,6 +182,8 @@ private val icons = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
     val s by app.store.stats.collectAsStateWithLifecycle()
     val settings by app.store.settings.all.collectAsStateWithLifecycle()
     val ra = raGame(app, g)
+    val lists by app.ra.work.collectAsStateWithLifecycle()
+    val offline = remember(ra?.id, lists == null) { ra != null && app.ra.offline.has(ra.id) }
     val play = s.games[g.id]
     Over(a.nav, g)
     val songs by app.songs.version.collectAsStateWithLifecycle()
@@ -189,6 +191,7 @@ private val icons = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
         Item("Play", play?.takeIf { it.last > 0 }?.let { "Last played ${day(it.last)}" }.orEmpty()) { a.play(g) },
         Item(if (s.fav(g.id)) "Remove from favorites" else "Add to favorites") { app.store.change { it.toggleFav(g.id, System.currentTimeMillis()) } },
         ra?.let { Item("Achievements", it.title, "${it.have} of ${it.total}") { a.nav.open(RaPage(it.id)) } },
+        ra?.let { Item("Download achievements", "The list and its pictures, so they work without internet", if (offline) "✓" else "") { getLists(a, listOf(g)) } },
         Item("Play with", if (settings["core:${g.id}"] == null) "Same as the other ${sys.name} games" else "Only for this game", coreName(app.emulators.chosen(g))) { a.nav.open(ListPage("core:${g.id}")) },
         Item("Artwork", "Cover, screenshot, logo and square picture") { changeArt(a, g) },
         remember(g.id, songs) { app.songs.of(g) != null }.let { has -> Item("Song", "Plays while this game is in front", if (has) "✓" else "None") { a.pickSong(g) } },
@@ -390,6 +393,7 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
                 add(Item(x.title, s ?: x.about, if (s != null) "Installed" else "") { if (s == null) a.browse(x.site) else app.emulators.openInfo(a, s) })
             }
             if (app.emulators.find(Emulators.NETHERSX2) != null) add(Item("Games folder for NetherSX2", netherHelp(lib.bySystem["ps2"]?.firstOrNull()?.let(Emulators::folder) ?: "${settings["root"] ?: "Your games folder"}/ps2")) { app.emulators.open(a, app.emulators.find(Emulators.NETHERSX2)!!) })
+            if ("psp" in lib.bySystem) add(Item("Bring saves from the PPSSPP app", "Saves and save states. Newer ones win, and nothing is deleted") { if (app.emulators.running() != null) store.say("Close the game that is running first.") else bringSaves(a, null, null) {} })
             add(head("Play with"))
             Systems.all.filter { it.id in lib.bySystem }.forEach { x -> add(Item(x.name, value = coreName(app.emulators.chosen(x))) { a.nav.open(ListPage("core:${x.id}")) }) }
         })
@@ -450,10 +454,8 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
                 } else Item("Earn achievements in games", "Sign in once with your RetroAchievements password", "Off") {
                     if (app.ra.player.isNotEmpty()) password(app.ra.player) else ask("RetroAchievements user name") { if (it.isNotBlank()) password(it.trim()) }
                 },
-                if (app.ra.plays && app.ra.signedIn) Item("Download the lists of all games", lists?.let { it.title + if (it.detail.isEmpty()) "" else ": ${it.detail}" } ?: "So a game you never started works offline too. Those you play are kept anyway", if (lists != null) "Running" else plural(here, "game")) {
-                    if (lists != null) showLists(a)
-                    else a.nav.ask = Choose("Download achievement lists?", "One list per second, to go easy on RetroAchievements: a large collection takes a while. You can use Simu meanwhile, stop, and go on later.", items = listOf(
-                        Item("Download") { app.ra.download(store.library.value.games) { store.say(it) }; showLists(a) }, Item("Cancel") {}))
+                if (app.ra.plays && app.ra.signedIn) Item("Download all achievements", lists?.let { it.title + if (it.detail.isEmpty()) "" else ": ${it.detail}" } ?: "So a game you never started works offline too. Those you play are kept anyway", if (lists != null) "Running" else plural(here, "game")) {
+                    getLists(a, store.library.value.games.filter { (Systems[it.system]?.ra ?: 0) > 0 })
                 } else null,
                 if (late > 0) Item("Waiting to be sent", "Earned offline. Select to try now", "$late") { store.scope.launch { store.say(app.ra.sendLate() ?: "Everything is sent"); app.ra.refresh() } } else null,
                 Item("Casual, not hardcore", "RetroAchievements counts hardcore only for emulators it has approved, and Simu is new. Until then your unlocks count as casual"),

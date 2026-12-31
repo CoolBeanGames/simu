@@ -196,7 +196,7 @@ class GamesUiTest : UiTest() {
         assertEquals(listOf("Crash Bandicoot", "Final Fantasy VII"), store.library.value.bySystem["psx"]!!.map { it.title })
         val g = store.library.value.bySystem["psp"]!!.single()
         assertEquals("without PPSSPP", "ppsspp", a.app.emulators.missing(g))
-        install("org.ppsspp.ppsspp")
+        install("org.ppsspp.ppsspp"); assertEquals("also with it", "ppsspp", a.app.emulators.chosen(g)); store.settings["core:psp"] = "ppsspp-app"
         assertNull(a.app.emulators.launch(a, g))
         val i = started()
         assertEquals(Intent.ACTION_VIEW, i.action); assertEquals("org.ppsspp.ppsspp.PpssppActivity", i.component!!.className); assertEquals("content", i.data!!.scheme)
@@ -206,6 +206,26 @@ class GamesUiTest : UiTest() {
         val columns = arrayOf("_display_name", "_size", "flags", "mime_type", "last_modified")
         a.contentResolver.query(i.data!!, columns, null, null, null)!!.use { assertTrue(it.moveToFirst()); assertEquals("Lumines (USA).iso", it.getString(0)); assertEquals(21L, it.getLong(1)); assertTrue(it.getLong(4) > 0) }
         assertNull(a.contentResolver.query(i.data!!.buildUpon().path("/psp/../../secret").build(), columns, null, null, null))
+    }
+}
+
+class PspUiTest : UiTest() {
+    @Test fun theFirstPspGameBringsItsSavesAndFiles() {
+        fun zip(vararg f: Pair<String, String>) = java.io.ByteArrayOutputStream().also { o -> java.util.zip.ZipOutputStream(o).use { z -> f.forEach { (n, t) -> z.putNextEntry(java.util.zip.ZipEntry(n)); z.write(t.encodeToByteArray()); z.closeEntry() } } }.toByteArray()
+        val asked = ArrayList<String>()
+        TestApp.web = { u -> asked += u; when { u.endsWith("/ppsspp_libretro_android.so.zip") -> ByteArrayInputStream(zip("ppsspp_libretro_android.so" to "core")); u == RetroFiles.PSP_FILES -> ByteArrayInputStream(zip("PPSSPP/compat.ini" to "c", "PPSSPP/flash0/font/ltn0.pgf" to "f", "../evil" to "x")); else -> throw IOException("offline") } }
+        load()
+        val stick = File(storages(a).first(), "PSP"); FakePsp.save(stick, "ULUS10002DATA", "hello", 1_700_000_000_000L); FakePsp.state(File(stick, "PPSSPP_STATE/ULUS10002_1.00_0.ppst"), "Lumines", 1_700_000_000_000L)
+        val g = store.library.value.bySystem["psp"]!!.single()
+        ui.runOnUiThread { a.play(g) }; waitText("Your PSP saves are here"); shot("101-psp-saves")
+        ui.onNodeWithText("Play Lumines").performClick(); ui.waitForIdle(); assertEquals(RetroActivity::class.java.name, started().component!!.className); assertTrue(store.settings.on(PspSaves.DONE))
+        @Suppress("DEPRECATION") val ra = File(android.os.Environment.getExternalStorageDirectory(), "RetroArch")
+        assertEquals("f", File(ra, "system/PPSSPP/flash0/font/ltn0.pgf").readText()); assertEquals("DATA.BIN hello", File(ra, "saves/PPSSPP/PSP/SAVEDATA/ULUS10002DATA/DATA.BIN").readText()); assertArrayEquals(FakePsp.data, FakePsp.unpack(File(ra, "states/PPSSPP/Lumines (USA).state")))
+        assertFalse(a.app.emulators.retro.lacksFiles("ppsspp")); assertNull("all here", a.app.emulators.missing(g)); assertEquals(1, asked.count { it == RetroFiles.PSP_FILES })
+        // Without its own files the core still plays: they may come another time.
+        File(ra, "system/PPSSPP/compat.ini").delete(); TestApp.web = { throw IOException("offline") }; assertEquals("ppsspp", a.app.emulators.missing(g))
+        RetroLink.running(a).delete(); ui.runOnUiThread { a.play(g) }; ui.waitUntil(10_000) { shadowOf(a).peekNextStartedActivity() != null }; assertEquals(RetroActivity::class.java.name, started().component!!.className)
+        ui.runOnUiThread { a.nav.open(ListPage("emulators")) }; ui.waitForIdle(); ui.onNodeWithText("Bring saves from the PPSSPP app").performClick(); waitText("Nothing new to copy"); shot("102-emulators")
     }
 }
 
@@ -266,6 +286,10 @@ class SettingsUiTest : UiTest() {
             assertTrue(cfg.readLines().containsAll(listOf("cheevos_enable = \"true\"", "cheevos_username = \"Ada\"", "cheevos_token = \"TOKEN\"", "cheevos_hardcore_mode_enable = \"false\"")))
             cfg.writeText(cfg.readText().replace("cheevos_enable = \"true\"", "cheevos_enable = \"false\"")); a.app.emulators.retro.configure(); assertTrue("turned off there stays off", "cheevos_enable = \"false\"" in cfg.readLines())
             val say = store::say; ui.runOnUiThread { a.app.ra.download(store.library.value.games) { say(it) } }; ui.waitUntil(20_000) { a.app.ra.work.value == null }; waitText("1 game ready"); assertEquals(1, a.app.ra.offline.count())
+            // One game, a selection, a system.
+            val metroid = store.library.value.games.first { it.title == "Super Metroid" }; val lists = ra.asked.count { it["r"] == "achievementsets" }
+            ui.runOnUiThread { a.nav.open(GamePage(metroid)) }; waitText("Download achievements"); shot("103-game"); ui.onNodeWithText("Download achievements").performClick(); waitText("work offline now"); assertEquals("asked again", lists + 1, ra.asked.count { it["r"] == "achievementsets" }); assertTrue("with pictures", a.app.ra.offline.badge("1").exists()); ui.runOnUiThread { a.nav.back() }
+            ui.runOnUiThread { gameMenu(a, metroid) }; see("Download achievements"); shot("104-game-menu"); ui.runOnUiThread { a.nav.ask = null; systemMenu(a, "snes", "SNES", store.library.value.bySystem["snes"]!!) }; see("Download achievements"); ui.runOnUiThread { a.nav.ask = null }
             // Now without internet: earned, shown, and sent later.
             ra.up = false; TestApp.web = { throw IOException("offline") }
             val sum = java.security.MessageDigest.getInstance("MD5").digest("2Ada0".encodeToByteArray()).joinToString("") { "%02x".format(it) }

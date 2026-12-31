@@ -173,6 +173,7 @@ open class App : Application() {
     lateinit var songs: Songs
     lateinit var batteries: Batteries
     lateinit var converter: Converter
+    lateinit var psp: PspSaves
     val accountsReady get() = BuildConfig.GOOGLE_CLIENT.isNotEmpty() && BuildConfig.OWN_KEY.isNotEmpty()
 
     /** Tests replace these. */
@@ -192,6 +193,7 @@ open class App : Application() {
         ra = RetroAchievements(this, store, http)
         art = ArtStore(this, store, ra, http) { emulators.apps.value }
         emulators = Emulators(this, store, RetroFiles(this, store, ::download))
+        psp = PspSaves(this, store, emulators.retro)
         drive = DriveSync(this, store, http)
         val (a, o) = projects()
         account = AccountStore(this, store, a, o)

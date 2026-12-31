@@ -37,6 +37,7 @@ fun gameMenu(a: MainActivity, g: Game) {
         discs?.let { d -> if (d.size > 1) Item("Generate playlist", "Puts ${d.size} discs behind one entry and hides them") { makePlaylists(a, listOf(d)) } else Item("Generate playlist", "No other disc of this game was found") },
         if (g.file.extension.equals("m3u", true)) Item("Remove playlist", "Shows the discs one by one again") { removePlaylist(a, g) } else null,
         if (app.converter.sources(listOf(g)).isNotEmpty()) Item("Convert to CHD", "The same game in a smaller file") { convert(a, listOf(g), g.title) } else null,
+        listsItem(a, listOf(g)),
         *artwork(a, g),
         head("File"),
         if (g.file.extension.equals("m3u", true)) Item("Delete with all discs", "The playlist and every disc in it") { delete(a, listOf(g)) } else Item("Delete", "Removes the game from this device") { delete(a, listOf(g)) },
@@ -65,6 +66,7 @@ fun systemMenu(a: MainActivity, id: String, title: String, all: List<Entry>) {
         system?.let { Item("Play with", value = coreName(app.emulators.chosen(it))) { a.nav.open(ListPage("core:${it.id}")) } },
         if (sets.isNotEmpty() || id in DISCS) allPlaylists(a, sets) else null,
         if (system != null && "chd" in system.exts) Item("Convert all to CHD", "Every .cue, .iso and .bin in this folder") { convert(a, games, title) } else null,
+        if (games.isNotEmpty()) listsItem(a, games) else null,
         if (system != null && games.isNotEmpty()) Item("Delete games by tag", "Only in $title") { byTag(a, setOf(id)) } else null,
         head("Artwork"),
         Item(if (app.art.panel(id) == null) "Choose a picture for this panel" else "Change the picture of this panel", "From the artwork sources, Google or this device") { a.nav.open(ArtPage(Panel(id, title), Kind.SCREEN, title.substringBefore(" /"))) },
@@ -85,6 +87,7 @@ fun simuMenu(a: MainActivity) {
         Item("Search") { search(a.nav) },
         Item("Look for new games") { app.store.rescan { app.art.fetchMissing() } },
         allPlaylists(a, playlists(games)),
+        listsItem(a, games),
         head("Artwork for every game"),
         Item("Scrape missing artwork") { scrape(a, app.art.everything().filter(app.art::lacks), ArtStore.Only.MISSING) },
         Item("Scrape all artwork again") { again(a, app.art.everything()) },
@@ -253,6 +256,7 @@ fun pickedMenu(a: MainActivity, p: Page, list: List<Entry>) {
         if (all.any { !stats.fav(it.id) }) Item("Add to favorites") { mark(true) } else Item("Remove from favorites") { mark(false) },
         if (games.isEmpty()) null else if (sets.isEmpty()) Item("Make playlists", "No selected game has several discs without a playlist") { app.store.say("Nothing to do: no selected game has several discs without a playlist.") }
         else Item("Make playlists", "${plural(sets.size, "game")} on several discs: one entry each, and the discs are hidden") { makePlaylists(a, sets) },
+        if (games.isEmpty()) null else listsItem(a, games),
         if (games.isEmpty()) null else Item("Convert to CHD", "Every selected .cue, .iso and .bin") { convert(a, games, plural(games.size, "selected game")) },
         head("Artwork"),
         Item("Scrape missing artwork") { scrape(a, all.filter(app.art::lacks), ArtStore.Only.MISSING) },
@@ -283,6 +287,56 @@ fun convert(a: MainActivity, games: List<Game>, title: String) {
         }
     }
 }
+
+// ---- Achievements for offline ----
+
+/** For one game, the selected ones, a system or everything; null where RetroAchievements has no such system. */
+private fun listsItem(a: MainActivity, games: List<Game>): Item? = games.filter { (Systems[it.system]?.ra ?: 0) > 0 }.ifEmpty { null }?.let { l ->
+    Item("Download achievements", if (l.size == 1) "The list and its pictures, so they work without internet" else "The lists of these games, so achievements work without internet") { getLists(a, l) }
+}
+
+fun getLists(a: MainActivity, games: List<Game>) {
+    val ra = a.app.ra
+    if (ra.work.value != null) return showLists(a)
+    if (!ra.signedIn || !ra.plays) {
+        a.nav.ask = Choose("Sign in first", if (ra.signedIn) "Turn on “Earn achievements in games” in the RetroAchievements settings. It asks for your password once." else "Simu needs your RetroAchievements account for this: “Sign in”, and then “Earn achievements in games”.", Icons.Default.EmojiEvents, listOf(Item("RetroAchievements settings") { a.nav.open(ListPage("ra")) }, Item("Cancel") {}))
+        return
+    }
+    // Pictures are many small files: with all of a collection's, RetroAchievements would have to send thousands.
+    fun go() { ra.download(games, again = games.size == 1, pictures = games.size <= 20) { a.app.store.say(it) }; showLists(a) }
+    if (games.size <= 20) go() else a.nav.ask = Choose("Download achievement lists?", "${plural(games.size, "game")}, one list per second to go easy on RetroAchievements: a large collection takes a while. You can use Simu meanwhile, stop, and go on later.", Icons.Default.EmojiEvents, listOf(Item("Download") { go() }, Item("Cancel") {}))
+}
+
+// ---- PSP saves ----
+
+/** Copies what the PPSSPP app has saved. first: the game that waits for it; then only something worth telling is told. */
+fun bringSaves(a: MainActivity, from: List<File>?, first: Game?, then: () -> Unit) {
+    val psp = a.app.psp
+    val store = a.app.store
+    val wait = Progress(PspSaves.TITLE, Icons.Default.Save, psp.work) { psp.stop() }
+    psp.bring(from) { m, why -> a.ui {
+        if (a.nav.ask === wait) a.nav.ask = null
+        val go = if (first != null) Item("Play ${first.title}") { then() } else Item("OK") {}
+        when {
+            why != null -> a.nav.ask = Choose("Your PSP saves weren't copied", why, Icons.Default.Warning, if (first != null) listOf(Item("Cancel") {}, Item("Play without them") { then() }) else listOf(go))
+            m == null -> if (first != null) then() else a.nav.ask = Choose("No saves found", "Simu found no folder with SAVEDATA or PPSSPP_STATE in it. PPSSPP shows where its memory stick is under Settings › System.", Icons.Default.Search, listOf(Item("Choose the folder") { a.nav.open(FolderPage("") { bringSaves(a, listOf(File(it)), null) {} }) }, Item("Cancel") {}))
+            else -> {
+                store.settings[PspSaves.DONE] = "1"
+                if (m.saves + m.states.size == 0 && m.problems.isEmpty()) { if (first != null) then() else store.say(if (m.kept > 0) "Nothing to copy: the saves in Simu are newer." else "Nothing new to copy.") }
+                else a.nav.ask = Choose("Your PSP saves are here", listOfNotNull(
+                    "${plural(m.saves, "save")} and ${plural(m.states.size, "save state")} from the PPSSPP app are in Simu now. The originals stay where they are.",
+                    m.states.groupBy({ it.first.title }, { it.second }).entries.joinToString("\n") { (t, s) -> "$t: state ${if (s.size == 1) "slot" else "slots"} ${s.sorted().joinToString(", ")}" }.ifEmpty { null },
+                    if (m.states.isEmpty()) null else "To load one, open the menu in the game, choose the state slot and then Load State.",
+                    if (m.kept > 0) "${plural(m.kept, "save")} in Simu ${if (m.kept == 1) "is" else "are"} newer and ${if (m.kept == 1) "was" else "were"} kept." else null,
+                    if (m.replaced > 0) "${plural(m.replaced, "older file")} of RetroArch went to RetroArch/simu-backup." else null,
+                    m.problems.distinct().take(4).joinToString("\n").ifEmpty { null },
+                ).joinToString("\n"), Icons.Default.Save, listOf(go))
+            }
+        }
+    } }
+    if (psp.work.value != null) a.nav.ask = wait
+}
+
 fun showLists(a: MainActivity) { a.nav.ask = Progress("Achievements for offline", Icons.Default.EmojiEvents, a.app.ra.work) { a.app.ra.stop() } }
 fun showConverting(a: MainActivity) { a.nav.ask = Progress("Convert to CHD", Icons.Default.Compress, a.app.converter.state) { a.app.converter.cancel() } }
 

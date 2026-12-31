@@ -30,7 +30,7 @@ apk = ROOT / f"app/build/outputs/Simu-{version}.apk"
 shutil.copyfile(ROOT / "app/build/outputs/apk/release/app-release.apk", apk)
 if any(n == "assets/music" or n.startswith("assets/sounds/") for n in zipfile.ZipFile(apk).namelist()):
     raise SystemExit("this APK has personal music or sounds in it: it must not be published")
-if not {"lib/arm64-v8a/libretroarch-activity.so", "assets/retroarch/info.zip", "assets/retroarch/autoconfig.zip", "assets/retroarch/overlays.zip"} <= set(zipfile.ZipFile(apk).namelist()):
+if not {"lib/arm64-v8a/libretroarch-activity.so", "lib/arm64-v8a/libzstd-jni-1.5.7-6.so", "assets/retroarch/info.zip", "assets/retroarch/autoconfig.zip", "assets/retroarch/overlays.zip"} <= set(zipfile.ZipFile(apk).namelist()):
     raise SystemExit("RetroArch is missing in this APK")
 with zipfile.ZipFile(apk) as z:      # RetroArch finds these by name at its start and crashes without them
     code = b"".join(z.read(n) for n in z.namelist() if n.endswith(".dex"))

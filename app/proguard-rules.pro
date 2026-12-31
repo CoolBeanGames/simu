@@ -7,3 +7,6 @@
 -keep class com.libretro.common.vfs.** { *; }
 -keep class com.simu.app.Retro { native <methods>; }
 -keepclassmembers class com.simu.app.RetroActivity { public *; }
+
+# Its native code finds these by name.
+-keep class com.github.luben.zstd.** { *; }

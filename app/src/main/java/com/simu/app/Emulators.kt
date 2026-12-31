@@ -22,8 +22,8 @@ data class AndroidApp(val pkg: String, val activity: String, val label: String, 
     override val id get() = "android/$pkg"
 }
 
-/** An emulator of its own, beside the RetroArch inside Simu. id is saved in people's settings: never change it. */
-class Standalone(val id: String, val title: String, val system: String, val site: String, val about: String, val pkgs: List<String>)
+/** An emulator of its own, beside the RetroArch inside Simu. id is saved in people's settings: never change it. first: better than the cores, so it is the default where it's installed. */
+class Standalone(val id: String, val title: String, val system: String, val site: String, val about: String, val pkgs: List<String>, val first: Boolean)
 
 /** What launching came to: null worked, otherwise what to tell the person. */
 class Emulators(private val ctx: Context, private val store: Store, val retro: RetroFiles) {
@@ -51,9 +51,9 @@ class Emulators(private val ctx: Context, private val store: Store, val retro: R
     /** The id of a standalone emulator or a core name: chosen for the game, else for the system, else the best one installed. */
     fun chosen(g: Game): String = store.settings["core:${g.id}"].ifEmpty { chosen(Systems[g.system]!!) }
     fun chosen(s: GameSystem): String = store.settings["core:${s.id}"].ifEmpty {
-        ALONE.firstOrNull { it.system == s.id && find(it) != null }?.id ?: s.cores.firstOrNull { it in cores.value } ?: s.cores.first()
+        ALONE.firstOrNull { it.system == s.id && it.first && find(it) != null }?.id ?: s.cores.firstOrNull { it in cores.value } ?: s.cores.first()
     }
-    fun options(s: GameSystem) = ALONE.filter { it.system == s.id }.map { it.id } + s.cores
+    fun options(s: GameSystem) = ALONE.filter { it.system == s.id }.let { a -> a.filter { it.first }.map { it.id } + s.cores + a.filter { !it.first }.map { it.id } }
 
     fun intent(g: Game): Result<Intent> = runCatching {
         if (!g.file.exists()) error("This file isn't there any more. Rescan your games in Settings.")
@@ -76,8 +76,8 @@ class Emulators(private val ctx: Context, private val store: Store, val retro: R
 
     private fun inside(i: Intent) = i.component?.packageName == ctx.packageName
 
-    /** The core that has to be downloaded before this game can start. */
-    fun missing(g: Game): String? = chosen(g).takeIf { c -> ALONE.none { it.id == c } && !retro.core(c).exists() }
+    /** The core that has to be downloaded before this game can start, or whose own files are missing. */
+    fun missing(g: Game): String? = chosen(g).takeIf { c -> ALONE.none { it.id == c } && (!retro.core(c).exists() || retro.lacksFiles(c)) }
 
     /** RetroArch is still open: the game in it, blank for its settings, or null. */
     fun running(): String? {
@@ -142,8 +142,8 @@ class Emulators(private val ctx: Context, private val store: Store, val retro: R
     }
 
     companion object {
-        val PPSSPP = Standalone("ppsspp-app", "PPSSPP", "psp", "https://www.ppsspp.org/download/", "For PSP games. Select to open ppsspp.org", listOf("org.ppsspp.ppssppgold", "org.ppsspp.ppsspp"))
-        val NETHERSX2 = Standalone("nethersx2-app", "NetherSX2", "ps2", "https://github.com/Trixarian/NetherSX2-patch", "For PlayStation 2 games. Select to open its page on GitHub", listOf("xyz.aethersx2.android", "xyz.aethersx2.tturnip", "xyz.aethersx2.cturnip"))
+        val PPSSPP = Standalone("ppsspp-app", "PPSSPP", "psp", "https://www.ppsspp.org/download/", "PSP games run in Simu itself. This app is only needed if you prefer it. Select to open ppsspp.org", listOf("org.ppsspp.ppssppgold", "org.ppsspp.ppsspp"), false)
+        val NETHERSX2 = Standalone("nethersx2-app", "NetherSX2", "ps2", "https://github.com/Trixarian/NetherSX2-patch", "For PlayStation 2 games. Select to open its page on GitHub", listOf("xyz.aethersx2.android", "xyz.aethersx2.tturnip", "xyz.aethersx2.cturnip"), true)
         val ALONE = listOf(PPSSPP, NETHERSX2)
 
         /** The system's folder a game is in. */

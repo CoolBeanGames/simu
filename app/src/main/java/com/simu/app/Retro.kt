@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.util.zip.ZipInputStream
 
@@ -87,34 +88,53 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
     private var job: Job? = null
     fun stop() { job?.cancel() }
 
-    /** Gets a core from RetroArch's own server. done hears null when it is there, otherwise what went wrong; nothing when it was stopped. */
+    /** The files the PPSSPP core wants next to it: fonts, and what it knows about single games. */
+    private val pspFiles get() = File(read(runCatching { config.readLines() }.getOrDefault(emptyList()), "system_directory").takeIf { it.startsWith("/") } ?: @Suppress("DEPRECATION") "${Environment.getExternalStorageDirectory()}/RetroArch/system", "PPSSPP")
+    fun lacksFiles(core: String) = core == PSP && !File(pspFiles, "compat.ini").exists()
+    private fun unpackPsp(zip: File) {
+        val to = pspFiles
+        var last: ByteArray? = null
+        ZipInputStream(zip.inputStream().buffered()).use { z ->
+            while (true) {
+                val e = z.nextEntry ?: break
+                val f = File(to.parentFile, e.name)
+                if (e.isDirectory || !f.canonicalFile.toPath().startsWith(to.canonicalFile.toPath())) continue
+                // It tells whether all of them are here, so it comes at the end.
+                if (f.name == "compat.ini") { last = z.readBytes(); continue }
+                f.parentFile!!.mkdirs()
+                f.outputStream().use { z.copyTo(it) }
+            }
+        }
+        File(to, "compat.ini").writeBytes(last ?: throw IOException("no compat.ini"))
+    }
+
+    /** Gets a core, and the files it wants, from RetroArch's own server. done hears null when it is there, otherwise what went wrong; nothing when it was stopped. */
     @Synchronized fun fetch(name: String, done: (String?) -> Unit) {
         if (_work.value != null) return done("Another core is still being downloaded.")
         val title = "Getting ${coreName(name)}"
         _work.value = Work(title, "Once, the first time a core is needed", 0f)
         job = store.scope.launch {
             val tmp = File(ctx.cacheDir, "$name.core")
-            val why = try {
-                open("$SERVER/$abi/$name$END.zip").use { raw ->
-                    ZipInputStream(raw).use { z ->
-                        val e = generateSequence { z.nextEntry }.first { it.name.endsWith(END) }
-                        val all = e.size
-                        tmp.outputStream().use { out ->
-                            val b = ByteArray(1 shl 16)
-                            var sum = 0L
-                            while (true) {
-                                val n = z.read(b)
-                                if (n < 0) break
-                                out.write(b, 0, n)
-                                sum += n
-                                currentCoroutineContext().ensureActive()
-                                _work.value = Work(title, "${sum / 1_000_000} MB" + if (all > 0) " of ${all / 1_000_000} MB" else "", if (all > 0) sum.toFloat() / all else 0f)
-                            }
-                        }
-                    }
+            suspend fun load(from: InputStream, all: Long, what: String) = tmp.outputStream().use { out ->
+                val b = ByteArray(1 shl 16)
+                var sum = 0L
+                while (true) {
+                    val n = from.read(b)
+                    if (n < 0) break
+                    out.write(b, 0, n)
+                    sum += n
+                    currentCoroutineContext().ensureActive()
+                    _work.value = Work(title, "$what${sum / 1_000_000} MB" + if (all > 0) " of ${all / 1_000_000} MB" else "", if (all > 0) sum.toFloat() / all else 0f)
                 }
-                coreDir.mkdirs()
-                tmp.copyTo(File(coreDir, "$name.part"), overwrite = true).replace(core(name))      // the cache may lie on another storage
+            }
+            val why = try {
+                if (!core(name).exists()) {
+                    open("$SERVER/$abi/$name$END.zip").use { raw -> ZipInputStream(raw).use { z -> val e = generateSequence { z.nextEntry }.first { it.name.endsWith(END) }; load(z, e.size, "") } }
+                    coreDir.mkdirs()
+                    tmp.copyTo(File(coreDir, "$name.part"), overwrite = true).replace(core(name))      // the cache may lie on another storage
+                }
+                // Games run without these too, only not all of them well: no reason to stop here.
+                if (lacksFiles(name)) try { open(PSP_FILES).use { load(it, 0, "Its own files: ") }; unpackPsp(tmp) } catch (e: IOException) { Log.w("RetroFiles", e); store.say("The PSP core's own files couldn't be downloaded. Some games may look wrong until they are here; Simu tries again next time.") }
                 null
             } catch (e: CancellationException) {
                 throw e
@@ -223,6 +243,8 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
     companion object {
         const val SERVER = "https://buildbot.libretro.com/nightly/android/latest"
         const val END = "_libretro_android.so"
+        const val PSP = "ppsspp"
+        const val PSP_FILES = "https://buildbot.libretro.com/assets/system/PPSSPP.zip"
 
         fun read(lines: List<String>, key: String) = lines.firstOrNull { it.substringBefore('=').trim() == key }?.substringAfter('=')?.trim()?.trim('"').orEmpty()
 

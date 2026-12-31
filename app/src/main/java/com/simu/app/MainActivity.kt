@@ -275,8 +275,8 @@ class MainActivity : ComponentActivity() {
         ready(g)
     }
     private fun ready(g: Game) {
-        val core = app.emulators.missing(g) ?: return started(g)
-        getCore(core) { started(g) }
+        val core = app.emulators.missing(g) ?: return saves(g)
+        getCore(core) { saves(g) }
     }
     fun getCore(core: String, then: () -> Unit) {
         val retro = app.emulators.retro
@@ -289,6 +289,8 @@ class MainActivity : ComponentActivity() {
         } }
         nav.ask = wait
     }
+    /** Before the first PSP game: what was played in the PPSSPP app goes on here. */
+    private fun saves(g: Game) { if (app.emulators.chosen(g) != RetroFiles.PSP || app.store.settings.on(PspSaves.DONE)) started(g) else bringSaves(this, null, g) { started(g) } }
     private fun started(g: Game) { app.emulators.launch(this, g)?.let { why -> nav.ask = Choose("Couldn't start ${g.title}", why, Icons.Default.Warning, listOf(Item("OK") {}, Item("Emulator settings") { nav.open(ListPage("emulators")) })) } }
     private val leaving = ArrayDeque<AndroidApp>()
     private val uninstalled = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { uninstallNext() }

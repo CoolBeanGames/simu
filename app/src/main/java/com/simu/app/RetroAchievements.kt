@@ -79,8 +79,8 @@ class RetroAchievements(private val ctx: Context, private val store: Store, priv
     private var job: Job? = null
     fun stop() { job?.cancel() }
 
-    /** Gets the lists of these games, slowly on purpose: RetroAchievements is run by volunteers. done hears what it came to. */
-    @Synchronized fun download(games: List<Game>, done: (String) -> Unit) {
+    /** Gets the lists of these games, slowly on purpose: RetroAchievements is run by volunteers. again: also those that are here; pictures: the badges too. done hears what it came to. */
+    @Synchronized fun download(games: List<Game>, again: Boolean = false, pictures: Boolean = false, done: (String) -> Unit) {
         if (_work.value != null) return
         _work.value = Work("Looking which games have achievements", "", 0f)
         job = store.scope.launch {
@@ -96,14 +96,17 @@ class RetroAchievements(private val ctx: Context, private val store: Store, priv
                 var n = 0
                 for ((id, x) in ids) {
                     n++
-                    if (offline.has(id) && offline.age(id) < FRESH) { had++; continue }
+                    if (!again && offline.has(id) && offline.age(id) < FRESH) { had++; if (pictures) offline.badges(id); continue }
                     _work.value = Work("Downloading achievement lists", "$n of ${ids.size} · ${x.first}", n.toFloat() / ids.size)
                     var ok = offline.fetch(player, store.secrets["ra.token"], RaOffline.agent(), id, x.second, id in begun)
                     if (ok == null) { delay(PAUSE * 20); ok = offline.fetch(player, store.secrets["ra.token"], RaOffline.agent(), id, x.second, id in begun) }
                     when (ok) { null -> throw IOException("away"); true -> got++; false -> failed++ }
+                    if (pictures) offline.badges(id)
                     delay(PAUSE)
                 }
-                if (ids.isEmpty()) "None of your games are on RetroAchievements, or their list couldn't be loaded." else "${plural(got + had, "game")} ready for offline achievements." + if (failed > 0) " ${plural(failed, "list")} couldn't be read." else ""
+                val one = games.singleOrNull()
+                if (one != null) { if (ids.isEmpty()) "RetroAchievements has nothing for “${one.title}”, or its list couldn't be loaded." else if (failed > 0) "The list of “${one.title}” couldn't be read." else "The achievements of “${one.title}” work offline now." }
+                else if (ids.isEmpty()) "None of these games are on RetroAchievements, or their list couldn't be loaded." else "${plural(got + had, "game")} ready for offline achievements." + if (failed > 0) " ${plural(failed, "list")} couldn't be read." else ""
             } catch (e: CancellationException) {
                 throw e
             } catch (e: HttpError) {

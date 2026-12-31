@@ -1,8 +1,8 @@
 # Handoff
 
 ## Decisions by the owner
-- RetroArch is built into Simu since 0.11.0 and works as it does by itself, but in Simu's look; nobody leaves Simu for it. PSP games are to use RetroArch's PPSSPP core instead of a PPSSPP of their own (the owner's choice). Dolphin (GameCube only, no Wii) follows. An installed PPSSPP is still the default for PSP until then, and NetherSX2 for PS2.
-- The plan, one build per step: 1. RetroArch (done), 2. achievements that work fully offline, one layer for all emulators (done), 3. PSP with RetroArch's core: the default, and its system files (`assets/system/PPSSPP.zip` on RetroArch's server) fetched with it, 4. Dolphin, 5. a "Friends" tab with the people one follows in Sink, their feeds and a search, 6. "now playing" in Sink Accounts, 7. "listening to" from Sink's music and podcast apps, 8. games played and achievements in the feeds of Sink and Simu.
+- RetroArch is built into Simu since 0.11.0 and works as it does by itself, but in Simu's look; nobody leaves Simu for it. PSP games use RetroArch's PPSSPP core, also where the PPSSPP app is installed (the owner's choice; the app can still be picked under "Play with"). An installed NetherSX2 is the default for PS2. Dolphin (GameCube only, no Wii) is next.
+- The plan, one build per step: 1. RetroArch (done), 2. achievements that work fully offline, one layer for all emulators (done), 3. PSP with RetroArch's core (done), 4. Dolphin, 5. a "Friends" tab with the people one follows in Sink, their feeds and a search, 6. "now playing" in Sink Accounts, 7. "listening to" from Sink's music and podcast apps, 8. games played and achievements in the feeds of Sink and Simu.
 - Simu is GPLv3, and its code repo public, because the emulators in it are GPL. Never put a secret or anything personal in the repo.
 - Four tabs: home, games, profile, settings. Xbox 360 NXE look. Landscape by default.
 - Sink account for who someone is; Simu's own data in its own Firebase project, `simu-sink`.
@@ -29,6 +29,7 @@ From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, S
 | `Options.kt` | The menus behind Start, long press and right click |
 | `Retro.kt`, `RetroActivity.kt`, `native/retroarch/simu.c` | RetroArch inside Simu: its cores and settings; its window and menu; the native side of that menu |
 | `Emulators.kt`, `GameProvider.kt` | Starting games and apps (`Standalone` = an emulator besides RetroArch); handing a file to PPSSPP |
+| `PspSaves.kt` | Saves and save states from the PPSSPP app to RetroArch's PPSSPP core; which game a PSP disc is |
 | `RaOffline.kt` | RetroAchievements for emulators, online and offline: the lists, the unlocks that wait, and the local server they ask |
 | `RetroAchievements.kt`, `Art.kt` | Achievements and matching games to them; pictures and their sources |
 | `Account.kt`, `SinkAccount.kt`, `Firebase.kt` | Sign-in and sync over REST, from Game Tracker |
@@ -62,6 +63,8 @@ From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, S
 - What RetroAchievements asks of emulators (docs.retroachievements.org, "Hardcore compliance requirements", and the head of `dorequest.php` in RAWeb): a name of one's own, so RetroArch calls itself `Simu/<version>` there; each person's own sign-in; lists stay on the device and are never passed on; go easy on the server (`PAUSE`). Hardcore only counts for approved emulators, so it is off and not in the menu. It can be applied for once Simu has been public for six months.
 - An unlock keeps its real time up to 14 days; RetroAchievements takes no older one. `FakeRa` in `RaOfflineTest.kt` checks requests the way the real server does.
 - Two sign-ins at RetroAchievements: the web API key for looking (profile, progress, matching games), and the password, never saved, for the key emulators use (`ra.token`). `RetroFiles.adopt` and `configure` keep that one the same as in `retroarch.cfg`; `ra.given` is what was written there last.
+- The PPSSPP core comes with files of its own (`RetroFiles.PSP_FILES`, unpacked to RetroArch's system folder; `compat.ini` is written last and tells that all are there).
+- Before the first PSP game `PspSaves` brings the saves of the PPSSPP app (setting `psp.saves`; by hand under Emulators). The app's files are only read, the newer save wins, and what is replaced goes to `RetroArch/simu-backup`. A `.ppst` holds the same data as a RetroArch state of the core (`SaveStart...`): a header of 176 bytes and zstd there, RZIP here. Checked with real states of 2.0.2: the core loaded them on a PC and showed the right scene. `SIMU_PPST=<folder>` makes `PspSavesTest` convert real ones.
 - PPSSPP reads five columns by position from the provider; `FileProvider` returns two and fails.
 - The sound of the start video fades over its last 1.5 seconds; a skip fades picture and sound before `booted()`.
 - Music never cuts: every start, stop and change goes through `Music.Voice`, which fades. In tests, let the time pass with `faded()`.
