@@ -26,11 +26,30 @@ data class Person(val handle: String, val name: String = "", val photo: String =
 /** One entry of someone's feed. from: the app it was made in. */
 data class Post(val id: String, val user: String, val text: String, val at: Long, val from: String)
 
+/** A song or an episode, as Sink and Pod-Sink show it to everyone in users/{user name}.listening. artist is the show of an episode. */
+data class Listen(val title: String, val artist: String, val album: String, val podcast: Boolean, val at: Long, val app: String) {
+    val from get() = if (artist.isEmpty()) "" else if (podcast) " from $artist" else " by $artist"
+    companion object { fun of(o: JSONObject, app: String) = Listen(o.optString("title"), o.optString("artist"), o.optString("album"), o.optBoolean("podcast"), o.optLong("at"), app).takeIf { it.title.isNotBlank() } }
+}
+
+/** What plays now. As in Sink itself: a phone that died in the middle of a song stops counting after 45 minutes. */
+fun listensNow(o: JSONObject?, app: String, now: Long): Listen? = o?.takeIf { it.optBoolean("playing") }?.optJSONObject("now")?.let { Listen.of(it, app) }?.takeIf { now - it.at < 45 * 60_000 }
+
+/** The last plays as entries of a feed. Songs of one album after another, within 3 hours, are one entry. */
+fun listened(o: JSONObject?, app: String, user: String): List<Post> {
+    val groups = ArrayList<MutableList<Listen>>()
+    for (l in o?.optJSONArray("recent")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let { x -> Listen.of(x, app) } } }.orEmpty().sortedByDescending { it.at }) {
+        val last = groups.lastOrNull()?.last()
+        if (last != null && !l.podcast && !last.podcast && l.album.isNotBlank() && l.album.equals(last.album, true) && last.at - l.at < 3 * 3600_000L) groups.last() += l else groups += mutableListOf(l)
+    }
+    return groups.map { g -> g.first().let { l -> Post("$user-listen-${l.at}", user, "Listened to " + (if (g.size == 1) l.title + l.from else "${g.size} songs of ${l.album}${l.from}"), l.at, app) } }
+}
+
 /** The projects of the other Sink apps. What people show of themselves there is open to everyone, so Simu reads it without signing in. It never writes there. */
 class SinkApp(val id: String, val title: String, val project: Firebase)
 
 /** null while it wasn't loaded yet. */
-data class SocialState(val friends: List<Person>? = null, val playing: Map<String, Now> = emptyMap(), val busy: Boolean = false, val error: String? = null)
+data class SocialState(val friends: List<Person>? = null, val playing: Map<String, Now> = emptyMap(), val listening: Map<String, Listen> = emptyMap(), val busy: Boolean = false, val error: String? = null)
 
 /** The people someone follows. The list is part of their Sink account, so it is the same in every Sink app. */
 class Social(ctx: Context, private val account: AccountStore, private val accounts: Firebase, val apps: List<SinkApp>, private val now: () -> Long = System::currentTimeMillis) {
@@ -78,20 +97,28 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
         look(me)
     }
 
-    /** What the friends play now. Those who do come first. */
+    /** What the friends play and listen to now. Those who do come first. */
     private fun look(me: Identity) {
         looked = now()
-        val playing = playing(_state.value.friends.orEmpty().map { it.handle }) ?: return
-        if (this.me?.handle == me.handle) _state.update { it.copy(playing = playing, friends = order(it.friends.orEmpty(), playing)) }
+        val all = _state.value.friends.orEmpty().map { it.handle }
+        val playing = playing(all)
+        val listening = listening(all)
+        if (this.me?.handle == me.handle) _state.update { s -> s.copy(playing = playing ?: s.playing.filterValues { it.live(now()) }, listening = listening).run { copy(friends = order(friends.orEmpty(), this)) } }
     }
-    private fun order(people: List<Person>, playing: Map<String, Now>) = people.sortedWith(compareBy({ playing[it.handle] == null }, { it.title.lowercase() }))
+    private fun order(people: List<Person>, s: SocialState) = people.sortedWith(compareBy({ if (it.handle in s.playing) 0 else if (it.handle in s.listening) 1 else 2 }, { it.title.lowercase() }))
+    /** In Sink or Pod-Sink; the newer one when both say so. */
+    private fun listening(handles: List<String>): Map<String, Listen> = apps.flatMap { x ->
+        runCatching { handles.chunked(100).flatMap { some -> x.project.getAll(null, some.map { "users/$it" }, listOf("listening")).values }.mapNotNull { d -> listensNow(d.fields.optJSONObject("listening"), x.id, now())?.let { d.id to it } } }
+            .onFailure { Log.w("Social", it) }.getOrDefault(emptyList())
+    }.sortedBy { it.second.at }.toMap()
+    fun listening(handle: String): Listen? = listening(listOf(handle))[handle]
     /** Null when that can't be read, such as before the rules know it. */
     private fun playing(handles: List<String>): Map<String, Now>? = runCatching {
         handles.chunked(100).flatMap { some -> accounts.getAll(null, some.map { "playing/$it" }).values }.associate { it.id to Now.of(it.fields) }.filterValues { it.live(now()) && it.title.isNotEmpty() }
     }.onFailure { Log.w("Social", it) }.getOrNull()
     fun playing(handle: String): Now? = playing(listOf(handle))?.get(handle)
     private fun keep(me: Identity, people: List<Person>) {
-        _state.update { it.copy(friends = order(people, it.playing)) }
+        _state.update { it.copy(friends = order(people, it)) }
         file.writeText(JSONObject().put("owner", me.handle).put("friends", JSONArray(people.map { it.toJson() })).toString())
     }
 
@@ -148,12 +175,13 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
         })
     }
 
-    /** What someone posted, in every app, newest first. An app that can't be reached is left out, unless none can. */
+    /** What someone posted and listened to, in every app, newest first. An app that can't be reached is left out, unless none can. */
     fun feed(handle: String): List<Post> {
         val all = apps.map { x ->
             runCatching {
-                val gone = x.project.get(null, "users/$handle", listOf("deletedPosts"))?.fields?.optJSONArray("deletedPosts").let { a -> (0 until (a?.length() ?: 0)).map { "$handle-${a!!.optString(it)}" }.toSet() }
-                x.project.where(null, "posts", "user", handle, listOf("text", "at")).filter { it.id !in gone }.map { Post(it.id, handle, plainPost(it.fields.optString("text")), it.fields.optLong("at"), x.id) }
+                val user = x.project.get(null, "users/$handle", listOf("deletedPosts", "listening"))?.fields
+                val gone = user?.optJSONArray("deletedPosts").let { a -> (0 until (a?.length() ?: 0)).map { "$handle-${a!!.optString(it)}" }.toSet() }
+                x.project.where(null, "posts", "user", handle, listOf("text", "at")).filter { it.id !in gone }.map { Post(it.id, handle, plainPost(it.fields.optString("text")), it.fields.optLong("at"), x.id) } + listened(user?.optJSONObject("listening"), x.id, handle)
             }
         }
         if (all.isNotEmpty() && all.all { it.isFailure }) throw all.first().exceptionOrNull()!!

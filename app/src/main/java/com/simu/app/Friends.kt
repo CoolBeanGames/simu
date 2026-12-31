@@ -46,7 +46,8 @@ private fun colorOf(p: Person) = COLORS[Math.floorMod(p.handle.hashCode(), COLOR
     if (me.me?.complete != true) return listOf(Tile("Sign in with Sink", "Then the people you follow in Sink are here too", Color(0xFF3F7F0E), Icons.Default.AccountCircle) { a.nav.open(ListPage("account")) })
     return buildList {
         if (friends == null) add(if (s.busy || s.error == null) Tile("Looking for your friends", "The people you follow in Sink", Color(0xFF515B66), Icons.Default.Group, x = menu) {} else Tile("Couldn't load your friends", "${s.error} Select to try again", Color(0xFFB4541A), Icons.Default.CloudOff, x = menu) { social.open(true) })
-        friends?.forEach { p -> val n = s.playing[p.handle]; add(Tile(p.title, n?.let { "Playing ${it.title}" } ?: about(p), colorOf(p), Icons.Default.Person, p.picture, more = n?.detail ?: p.bio, x = { personMenu(a, p) }) { a.nav.open(PersonPage(p.handle)) }) }
+        friends?.forEach { p -> val n = s.playing[p.handle]; val l = s.listening[p.handle]; val hears = l?.let { "Listening to ${it.title}${it.from}" }
+            add(Tile(p.title, n?.let { "Playing ${it.title}" } ?: hears ?: about(p), colorOf(p), Icons.Default.Person, p.picture, more = if (n != null) listOfNotNull(n.detail, hears).joinToString(" · ") else l?.let { "in ${social.title(it.app)}" } ?: p.bio, x = { personMenu(a, p) }) { a.nav.open(PersonPage(p.handle)) }) }
         add(Tile("Find people", if (friends?.isEmpty() == true) "You don't follow anyone yet" else "By name or user name", Color(0xFF5B9A10), Icons.Default.PersonSearch, x = menu) { findPeople(a) })
     }
 }
@@ -85,6 +86,7 @@ private fun personMenu(a: MainActivity, p: Person) {
     val who by produceState<Result<Person?>?>(null, p.handle, turn) { value = withContext(Dispatchers.IO) { runCatching { social.person(p.handle) } } }
     val feed by produceState<Result<List<Post>>?>(null, p.handle, turn) { value = null; value = withContext(Dispatchers.IO) { runCatching { social.feed(p.handle) } } }
     val playing by produceState<Now?>(null, p.handle, turn) { value = withContext(Dispatchers.IO) { social.playing(p.handle) } }
+    val hears by produceState<Listen?>(null, p.handle, turn) { value = withContext(Dispatchers.IO) { social.listening(p.handle) } }
     val x = who?.getOrNull()
     val mine = a.app.account.state.collectAsStateWithLifecycle().value.me
     val items = buildList {
@@ -92,6 +94,7 @@ private fun personMenu(a: MainActivity, p: Person) {
         // Unfollowing is in the options: not something for one press on the first line.
         if (x != null && mine?.complete == true && mine.handle != x.handle && s.friends != null && !social.follows(x)) add(follow(a, x))
         playing?.let { add(Item("Playing ${it.title}", "${it.detail} · started ${ago(it.at)}")) }
+        hears?.let { add(Item("Listening to ${it.title}", listOf(it.artist, "in ${social.title(it.app)}").filter(String::isNotEmpty).joinToString(" · "))) }
         val posts = feed?.getOrNull()
         when {
             who?.isFailure == true || feed?.isFailure == true -> add(Item("Couldn't load this page", "Are you online? Select to try again", onClick = retry))
