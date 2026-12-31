@@ -4,8 +4,10 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color.TRANSPARENT
 import android.graphics.drawable.ColorDrawable
+import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager.LayoutParams
 import androidx.activity.ComponentDialog
@@ -48,11 +50,23 @@ class RetroActivity : RetroActivityCamera() {
 
     override fun onCreate(saved: Bundle?) {
         RetroLink.running(this).writeText(intent.getStringExtra(RetroLink.TITLE).orEmpty())
+        achievements()
         super.onCreate(saved)
         window.addFlags(LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
         intent.getStringExtra(RetroLink.WAY)?.takeIf { it.isNotEmpty() }?.let { Retro.send(Retro.OPEN, 0, it.encodeToByteArray()) }
         sounds
+    }
+
+    /** RetroArch asks Simu for its achievements, in this process: Simu's own may end while a game runs. Has to be done before RetroArch reads its settings. */
+    private fun achievements() {
+        runCatching { Retro.agent(RaOffline.agent().substringBefore(' ').encodeToByteArray()) }
+        val f = File(intent.getStringExtra("CONFIGFILE") ?: return)
+        val host = runCatching {
+            val net = getSystemService(ConnectivityManager::class.java)
+            RaServer(RaOffline(File(noBackupFilesDir, RaOffline.FOLDER), Http(6_000, 20_000), { net.activeNetwork != null })).host
+        }.onFailure { Log.w("RetroActivity", it) }.getOrDefault("")
+        runCatching { val t = File(f.path + ".ra"); t.writeText(RetroFiles.merge(f.readLines(), mapOf("cheevos_custom_host" to host)).joinToString("\n", postfix = "\n")); t.replace(f) }.onFailure { Log.w("RetroActivity", it) }
     }
 
     /** Simu wants it to stop, or the same game was chosen again. */

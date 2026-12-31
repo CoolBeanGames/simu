@@ -30,11 +30,11 @@ open class TestApp : App() {
     override val boots = false
     override val http = object : Http() {
         override fun open(url: String): InputStream = web(url)
-        override fun bytes(url: String, headers: Map<String, String>, method: String, body: ByteArray?): ByteArray = web(url).readBytes()
+        override fun bytes(url: String, headers: Map<String, String>, method: String, body: ByteArray?): ByteArray = fake?.takeIf { url == RaOffline.SERVER || url.startsWith(RetroAchievements.MEDIA) }?.bytes(url, headers, method, body) ?: web(url).readBytes()
     }
     override fun filesAllowed() = true
     override fun projects() = Firebase("demo-accounts", "fake", emulator = true) to Firebase("demo-own", "fake", emulator = true)
-    companion object { @Volatile var web: (String) -> InputStream = { throw IOException("offline") } }
+    companion object { @Volatile var web: (String) -> InputStream = { throw IOException("offline") }; @Volatile var fake: Http? = null }
 }
 
 /** Drives the real app on the JVM with gamepad keys. Screens are saved to app/build/screens. Two classes, so they run side by side. */
@@ -244,6 +244,36 @@ class SettingsUiTest : UiTest() {
         ui.runOnUiThread { a.nav.open(RaPage(5)) }; waitText("Bombs"); shot("09-achievements")
         press(B, down, down); waitText("Sign in with Sink"); shot("10-profile")
         press(right, right, A); waitText("Press start"); shot("11-awards")
+    }
+
+    @Test fun achievementsAreEarnedAndDownloadedForOffline() {
+        val ra = FakeRa(); TestApp.fake = ra; RetroAchievements.PAUSE = 0
+        TestApp.web = { u -> ByteArrayInputStream(when {
+            "GetUserProfile" in u -> """{"User":"Ada","UserPic":"","TotalPoints":1,"TotalSoftcorePoints":0}"""
+            "CompletionProgress" in u -> """{"Count":1,"Total":1,"Results":[{"GameID":7,"Title":"Super Metroid","ConsoleName":"SNES","ImageIcon":"/i.png","NumAwarded":1,"MaxPossible":3,"HighestAwardKind":null}]}"""
+            "RecentAchievements" in u -> "[]"
+            "GetGameList" in u -> """[{"ID":7,"Title":"Super Metroid","Hashes":["abc","def"]}]"""
+            else -> throw IOException("offline")
+        }.encodeToByteArray()) }
+        try {
+            load(); assertNull(kotlinx.coroutines.runBlocking { a.app.ra.signIn("ada", "key") }); ra.unlocks[1] = ra.now
+            ui.runOnUiThread { a.nav.open(ListPage("ra")) }; ui.onNodeWithText("Earn achievements in games").performClick(); ui.waitForIdle(); shot("98-ra-password")
+            (a.nav.ask as Type).let { assertTrue(it.secret); ui.runOnUiThread { a.nav.ask = null; it.done("wrong") } }; waitText("Invalid user/password"); assertFalse(a.app.ra.plays)
+            ui.onNodeWithText("Earn achievements in games").performClick(); (a.nav.ask as Type).let { ui.runOnUiThread { a.nav.ask = null; it.done("right") } }
+            ui.waitUntil(10_000) { a.app.ra.plays }; ui.waitForIdle(); shot("99-ra-on")
+            // RetroArch gets the same sign-in, and signing out there counts here.
+            val cfg = a.app.emulators.retro.config; a.app.emulators.retro.configure()
+            assertTrue(cfg.readLines().containsAll(listOf("cheevos_enable = \"true\"", "cheevos_username = \"Ada\"", "cheevos_token = \"TOKEN\"", "cheevos_hardcore_mode_enable = \"false\"")))
+            cfg.writeText(cfg.readText().replace("cheevos_enable = \"true\"", "cheevos_enable = \"false\"")); a.app.emulators.retro.configure(); assertTrue("turned off there stays off", "cheevos_enable = \"false\"" in cfg.readLines())
+            val say = store::say; ui.runOnUiThread { a.app.ra.download(store.library.value.games) { say(it) } }; ui.waitUntil(20_000) { a.app.ra.work.value == null }; waitText("1 game ready"); assertEquals(1, a.app.ra.offline.count())
+            // Now without internet: earned, shown, and sent later.
+            ra.up = false; TestApp.web = { throw IOException("offline") }
+            val sum = java.security.MessageDigest.getInstance("MD5").digest("2Ada0".encodeToByteArray()).joinToString("") { "%02x".format(it) }
+            assertTrue(a.app.ra.offline.answer("r=awardachievement&u=Ada&t=TOKEN&a=2&h=0&m=def&v=$sum", "Simu/1").good)
+            ui.runOnUiThread { a.nav.open(RaPage(7)) }; waitText("Waiting to be sent"); ui.onNodeWithText("2 of 3").assertIsDisplayed(); shot("100-ra-waiting")
+            ra.up = true; ra.now = System.currentTimeMillis() / 1000; assertNull(kotlinx.coroutines.runBlocking { a.app.ra.sendLate() }); assertTrue(2 in ra.unlocks)
+            cfg.writeText(cfg.readText().replace("\"TOKEN\"", "\"\"")); a.app.emulators.retro.adopt(); assertFalse("signed out in RetroArch's menu", a.app.ra.plays)
+        } finally { TestApp.fake = null; RetroAchievements.PAUSE = 1000 }
     }
 
     @Test fun settingsWorkWithTheGamepad() {

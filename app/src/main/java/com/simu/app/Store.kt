@@ -207,7 +207,7 @@ open class App : Application() {
         }
         runCatching {
             getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) { updater.check() }
+                override fun onAvailable(network: Network) { updater.check(); store.scope.launch { ra.sendLate() } }
             })
         }
     }
@@ -225,13 +225,14 @@ open class App : Application() {
 
     /** Simu went off screen: the moment to put in an update without getting in anyone's way. Not while a game runs or files are moving. */
     fun left() {
-        if (store.settings["session"].isEmpty() && emulators.running() == null && emulators.retro.work.value == null && converter.state.value == null && FtpService.address.value == null && !drive.state.value.busy && store.settings.on("update.auto", true)) updater.installQuietly()
+        if (store.settings["session"].isEmpty() && emulators.running() == null && emulators.retro.work.value == null && ra.work.value == null && converter.state.value == null && FtpService.address.value == null && !drive.state.value.busy && store.settings.on("update.auto", true)) updater.installQuietly()
     }
 
     /** Coming back to Simu, from a game or anything else. */
     fun resumed() {
         updater.check()
         if (emulators.running() != null) return      // its game goes on
+        emulators.retro.adopt()
         val played = emulators.ended()
         val now = System.currentTimeMillis()
         if (!played && now - refreshed < 10 * 60_000) return
@@ -239,6 +240,7 @@ open class App : Application() {
         // Android games need no folder.
         if (store.root == null) art.fetchMissing() else store.rescan { art.fetchMissing() }
         store.scope.launch {
+            ra.sendLate()
             ra.refresh()
             account.sync()
             drive.sync()

@@ -224,6 +224,10 @@ bool simu_holds(void)
 /* Android's own Back. It comes while the buttons are being read, so it waits for the next frame. */
 void simu_back(void) { back = true; }
 
+/* What it calls itself at RetroAchievements: it is a changed RetroArch, so it mustn't go by that name. */
+static char agent[64] = "Simu/0";
+const char *simu_agent(void) { return agent; }
+
 static void typed(const char *text, bool cancel)
 {
    input_driver_state_t *in = input_state_get_ptr();
@@ -428,6 +432,16 @@ JNIEXPORT void JNICALL Java_com_simu_app_Retro_send(JNIEnv *env, jobject self, j
    }
    pthread_mutex_unlock(&lock);
    free(s);
+}
+
+/* Before RetroArch starts. */
+JNIEXPORT void JNICALL Java_com_simu_app_Retro_agent(JNIEnv *env, jobject self, jbyteArray text)
+{
+   jsize n = (*env)->GetArrayLength(env, text);
+   if (n >= (jsize)sizeof(agent))
+      n = sizeof(agent) - 1;
+   (*env)->GetByteArrayRegion(env, text, 0, n, (jbyte*)agent);
+   agent[n] = '\0';
 }
 
 JNIEXPORT void JNICALL Java_com_simu_app_Retro_hold(JNIEnv *env, jobject self, jboolean on)

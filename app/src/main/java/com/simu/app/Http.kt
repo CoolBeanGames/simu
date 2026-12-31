@@ -14,7 +14,7 @@ fun enc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 fun sha1(s: String) = java.security.MessageDigest.getInstance("SHA-1").digest(s.encodeToByteArray()).joinToString("") { "%02x".format(it) }
 
 /** Plain HTTPS requests. Errors never contain the address: it can hold a key. */
-open class Http {
+open class Http(private val connect: Int = 15_000, private val read: Int = 60_000) {
     open fun open(url: String): InputStream = request(url).inputStream
 
     open fun bytes(url: String, headers: Map<String, String> = emptyMap(), method: String = "GET", body: ByteArray? = null): ByteArray {
@@ -26,8 +26,8 @@ open class Http {
 
     private fun request(url: String, headers: Map<String, String> = emptyMap(), method: String = "GET", body: ByteArray? = null): HttpURLConnection {
         val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 15_000
-        c.readTimeout = 60_000
+        c.connectTimeout = connect
+        c.readTimeout = read
         // HttpURLConnection has no PATCH; Google accepts it as an override.
         if (method == "PATCH") { c.requestMethod = "POST"; c.setRequestProperty("X-HTTP-Method-Override", "PATCH") } else c.requestMethod = method
         c.setRequestProperty("User-Agent", "Simu/${BuildConfig.VERSION_NAME}")

@@ -26,6 +26,8 @@ object Retro {
     external fun send(what: Int, arg: Int, text: ByteArray?)
     /** A window of Simu has the keyboard: not a reason for RetroArch to stop. */
     external fun hold(on: Boolean)
+    /** Its name at RetroAchievements; before it starts. */
+    external fun agent(name: ByteArray)
 
     const val ACTION = 0; const val SELECT = 1; const val TEXT = 2; const val CANCEL_TEXT = 3; const val TOGGLE = 4; const val OPEN = 5; const val QUIT = 6
 
@@ -149,8 +151,18 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
         mark.writeText("${BuildConfig.VERSION_CODE}")
     }
 
+    /** Signed in or out in RetroArch's own menu since: Simu follows. */
+    @Synchronized fun adopt() {
+        val now = runCatching { config.readLines() }.getOrNull()?.let { l -> read(l, "cheevos_token") to read(l, "cheevos_username") } ?: return
+        if (now.first == store.secrets["ra.given"]) return
+        store.secrets["ra.token"] = now.first
+        store.secrets["ra.player"] = now.second
+        store.secrets["ra.given"] = now.first
+    }
+
     /** RetroArch's settings are the person's. Simu sets the first values, and always only what holds the two together. */
     @Synchronized fun configure() {
+        adopt()
         val f = config
         val first = !f.exists()
         val audio = ctx.getSystemService(AudioManager::class.java)
@@ -158,6 +170,15 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
         set["menu_driver"] = "simu"
         // The same button says yes in Simu and in RetroArch's menu.
         set["menu_swap_ok_cancel_buttons"] = if (store.settings.on("swap")) "false" else "true"
+        // RetroAchievements turns hardcore unlocks of emulators it hasn't approved into casual ones, and asks them not to offer it.
+        set["cheevos_hardcore_mode_enable"] = "false"
+        val token = store.secrets["ra.token"]
+        if (token != store.secrets["ra.given"]) {
+            set["cheevos_enable"] = "${token.isNotEmpty()}"
+            set["cheevos_username"] = store.secrets["ra.player"]
+            set["cheevos_token"] = token
+            set["cheevos_password"] = ""
+        }
         if (first) {
             set["menu_show_start_screen"] = "false"
             // One file, written anew each time: RetroArch/logs. The only thing that tells why a core didn't start.
@@ -178,6 +199,7 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
             tmp.writeText(text.joinToString("\n", postfix = "\n"))
             tmp.replace(f)
         }
+        store.secrets["ra.given"] = token
     }
 
     /** Everything RetroArch wants to know when it starts. Without a game it opens its menu, at the page that way leads to. */
@@ -201,6 +223,8 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
     companion object {
         const val SERVER = "https://buildbot.libretro.com/nightly/android/latest"
         const val END = "_libretro_android.so"
+
+        fun read(lines: List<String>, key: String) = lines.firstOrNull { it.substringBefore('=').trim() == key }?.substringAfter('=')?.trim()?.trim('"').orEmpty()
 
         /** Lines of a RetroArch config with some values changed; the order and everything else stays. */
         fun merge(old: List<String>, set: Map<String, String>): List<String> {

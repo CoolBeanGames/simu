@@ -2,9 +2,14 @@ package com.simu.app
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
@@ -15,7 +20,7 @@ import java.io.InputStream
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
-data class RaAchievement(val id: Int, val title: String, val what: String, val points: Int, val badge: String, val earned: String?, val hardcore: Boolean, val game: String = "")
+data class RaAchievement(val id: Int, val title: String, val what: String, val points: Int, val badge: String, val earned: String?, val hardcore: Boolean, val game: String = "", val waiting: Boolean = false)
 data class RaGame(val id: Int, val title: String, val icon: String, val boxArt: String, val have: Int, val total: Int, val achievements: List<RaAchievement>, val ingame: String = "", val titleScreen: String = "")
 data class RaProgress(val id: Int, val title: String, val console: String, val icon: String, val have: Int, val total: Int, val award: String)
 data class RaState(val user: String = "", val picture: String = "", val points: Int = 0, val softPoints: Int = 0, val games: List<RaProgress> = emptyList(), val recent: List<RaAchievement> = emptyList(), val busy: Boolean = false, val error: String? = null)
@@ -28,9 +33,14 @@ class RetroAchievements(private val ctx: Context, private val store: Store, priv
     private val cache = File(ctx.filesDir, "ra").apply { mkdirs() }
     private val _state = MutableStateFlow(RaState(user = store.secrets["ra.user"]))
     val state: StateFlow<RaState> = _state
+    /** The answers and unlocks RetroArch's process works with too. */
+    val offline = RaOffline(File(ctx.noBackupFilesDir, RaOffline.FOLDER), http)
+    /** Signed in for earning achievements, not only for looking at them. */
+    val plays get() = store.secrets["ra.token"].isNotEmpty()
+    val player get() = store.secrets["ra.player"].ifEmpty { store.secrets["ra.user"] }
     val signedIn get() = store.secrets["ra.user"].isNotEmpty() && store.secrets["ra.key"].isNotEmpty()
 
-    init { File(cache, "me.json").takeIf { signedIn && it.exists() }?.let { f -> runCatching { _state.value = parse(JSONObject(f.readText())) } } }
+    init { RetroAchievements.badges = offline::badge; File(cache, "me.json").takeIf { signedIn && it.exists() }?.let { f -> runCatching { _state.value = parse(JSONObject(f.readText())) } } }
 
     private fun call(name: String, args: String, key: String = store.secrets["ra.key"]) = http.text("https://retroachievements.org/API/API_$name.php?y=${enc(key)}&$args")
 
@@ -51,7 +61,71 @@ class RetroAchievements(private val ctx: Context, private val store: Store, priv
         return null
     }
 
+    /** The password goes to RetroAchievements once and is forgotten; what stays is the key it gives emulators. Null when it worked. */
+    fun signInToPlay(user: String, password: String): String? {
+        val (why, me) = offline.signIn(user.trim(), password, RaOffline.agent())
+        if (me == null) return why
+        store.secrets["ra.player"] = me.getString("User")
+        store.secrets["ra.token"] = me.getString("Token")
+        return null
+    }
+    fun stopPlaying() { stop(); store.secrets["ra.token"] = ""; offline.forget() }
+
+    /** What was earned offline goes to RetroAchievements. Null when nothing is left. */
+    suspend fun sendLate(): String? = lock.withLock { if (!plays || offline.waiting(player).isEmpty()) null else offline.send(player, store.secrets["ra.token"]) }
+
+    private val _work = MutableStateFlow<Work?>(null)
+    val work: StateFlow<Work?> = _work
+    private var job: Job? = null
+    fun stop() { job?.cancel() }
+
+    /** Gets the lists of these games, slowly on purpose: RetroAchievements is run by volunteers. done hears what it came to. */
+    @Synchronized fun download(games: List<Game>, done: (String) -> Unit) {
+        if (_work.value != null) return
+        _work.value = Work("Looking which games have achievements", "", 0f)
+        job = store.scope.launch {
+            var got = 0; var had = 0; var failed = 0
+            val end = try {
+                val ids = LinkedHashMap<Int, Pair<String, List<String>>>()
+                games.forEachIndexed { n, g ->
+                    ensureActive()
+                    _work.value = Work("Looking which games have achievements", g.title, n.toFloat() / games.size)
+                    find(g)?.let { ids.getOrPut(it) { g.title to titles(Systems[g.system]!!.ra)?.firstOrNull { t -> t.id == it }?.hashes.orEmpty() } }
+                }
+                val begun = state.value.games.filter { it.have > 0 }.map { it.id }.toSet()
+                var n = 0
+                for ((id, x) in ids) {
+                    n++
+                    if (offline.has(id) && offline.age(id) < FRESH) { had++; continue }
+                    _work.value = Work("Downloading achievement lists", "$n of ${ids.size} · ${x.first}", n.toFloat() / ids.size)
+                    var ok = offline.fetch(player, store.secrets["ra.token"], RaOffline.agent(), id, x.second, id in begun)
+                    if (ok == null) { delay(PAUSE * 20); ok = offline.fetch(player, store.secrets["ra.token"], RaOffline.agent(), id, x.second, id in begun) }
+                    when (ok) { null -> throw IOException("away"); true -> got++; false -> failed++ }
+                    delay(PAUSE)
+                }
+                if (ids.isEmpty()) "None of your games are on RetroAchievements, or their list couldn't be loaded." else "${plural(got + had, "game")} ready for offline achievements." + if (failed > 0) " ${plural(failed, "list")} couldn't be read." else ""
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: HttpError) {
+                if (e.status == 401) "RetroAchievements wants you to sign in again." else "RetroAchievements answered with an error. ${got + had} games are ready."
+            } catch (_: Exception) {
+                "The connection broke off. ${plural(got + had, "game")} ready; start it again to get the rest."
+            } finally { _work.value = null }
+            done(end)
+        }
+    }
+
+    /** For a game whose achievements are looked at: its list and pictures, so all of it is there offline. */
+    fun keep(id: Int) {
+        if (!plays) return
+        runCatching {
+            if (!offline.has(id) || offline.age(id) > FRESH) offline.fetch(player, store.secrets["ra.token"], RaOffline.agent(), id, synchronized(this) { loaded.values.flatten() }.firstOrNull { it.id == id }?.hashes.orEmpty(), state.value.games.any { it.id == id && it.have > 0 })
+            offline.badges(id)
+        }
+    }
+
     fun signOut() {
+        stopPlaying()
         store.secrets["ra.user"] = ""; store.secrets["ra.key"] = ""
         File(cache, "me.json").delete()
         _state.value = RaState()
@@ -102,9 +176,9 @@ class RetroAchievements(private val ctx: Context, private val store: Store, priv
         val text = try {
             call("GetGameInfoAndUserProgress", "g=$id&u=${enc(store.secrets["ra.user"])}&a=1").also { JSONObject(it); f.writeText(it) }
         } catch (_: Exception) {
-            f.takeIf { it.exists() }?.readText() ?: return null
+            f.takeIf { it.exists() }?.readText() ?: return offline.game(id, player)
         }
-        return runCatching { parseGame(JSONObject(text)) }.getOrNull()
+        return runCatching { offline.withLate(parseGame(JSONObject(text)), player) }.getOrNull()
     }
 
     /** The RetroAchievements id of a game in the library, or null. */
@@ -144,7 +218,12 @@ class RetroAchievements(private val ctx: Context, private val store: Store, priv
 
     companion object {
         const val MEDIA = "https://media.retroachievements.org"
-        fun badge(a: RaAchievement) = "$MEDIA/Badge/${a.badge}${if (a.earned == null) "_lock" else ""}.png"
+        private const val FRESH = 14L * 24 * 3600 * 1000
+        /** Between two lists. Tests don't wait. */
+        @Volatile var PAUSE = 1000L
+        /** Where pictures lie that are here already. */
+        @Volatile var badges: (String) -> File? = { null }
+        fun badge(a: RaAchievement): String { val n = a.badge + if (a.earned == null) "_lock" else ""; return badges(n)?.takeIf { it.exists() }?.let { "file://${it.path}" } ?: "$MEDIA/Badge/$n.png" }
 
         fun parseGame(o: JSONObject): RaGame {
             // An empty list comes as [] instead of {}.

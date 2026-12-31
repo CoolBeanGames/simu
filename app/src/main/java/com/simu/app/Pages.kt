@@ -213,12 +213,12 @@ fun day(t: Long): String = DateFormat.getDateInstance(DateFormat.MEDIUM).format(
 }
 
 @Composable private fun RaView(a: MainActivity, p: RaPage) {
-    val g by produceState<Result<RaGame?>?>(null, p.id) { value = Result.success(withContext(Dispatchers.IO) { a.app.ra.game(p.id) }) }
+    val g by produceState<Result<RaGame?>?>(null, p.id) { value = Result.success(withContext(Dispatchers.IO) { a.app.ra.game(p.id) }); withContext(Dispatchers.IO) { a.app.ra.keep(p.id) } }
     val x = g?.getOrNull()
     Listing(a, p, x?.title ?: "Achievements", x?.let { "${it.have} of ${it.total}" }.orEmpty(), when {
         g == null -> listOf(Item("Loading"))
-        x == null -> listOf(Item("Couldn't reach RetroAchievements", "Try again when you're online."))
-        else -> x.achievements.sortedBy { it.earned == null }.map { Item(it.title, it.what, "${it.points}" + if (it.hardcore) " · Hardcore" else if (it.earned != null) " · Unlocked" else "", RetroAchievements.badge(it)) }
+        x == null -> listOf(Item("Couldn't reach RetroAchievements", "Its list isn't on this device yet. Try again when you're online."))
+        else -> x.achievements.sortedBy { it.earned == null }.map { Item(it.title, it.what, "${it.points}" + if (it.waiting) " · Waiting to be sent" else if (it.hardcore) " · Hardcore" else if (it.earned != null) " · Unlocked" else "", RetroAchievements.badge(it)) }
     })
 }
 
@@ -436,20 +436,42 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
                 Item("Get it on the web", s.site) { a.browse(s.site) })
         }
 
-        p.id == "ra" -> Listing(a, p, "RetroAchievements", ra.user, if (app.ra.signedIn) listOf(
+        p.id == "ra" -> {
+            val lists by app.ra.work.collectAsStateWithLifecycle()
+            val here = remember(lists == null, secrets) { app.ra.offline.count() }
+            val late = remember(lists == null, secrets, ra) { app.ra.offline.waiting(app.ra.player).size }
+            fun password(user: String) = ask("Password of $user", "Sent to RetroAchievements once, to get the key emulators use. Simu doesn't keep the password.", secret = true) { pw ->
+                if (pw.isNotEmpty()) store.scope.launch { store.say(app.ra.signInToPlay(user, pw) ?: "You earn achievements in games now") }
+            }
+            val playing = listOfNotNull(
+                head("While playing"),
+                if (app.ra.plays) Item("Earn achievements in games", "As ${app.ra.player}. Also offline: what you earn is sent as soon as there is internet", "On") {
+                    confirm("Stop earning achievements?", if (late > 0) "${plural(late, "achievement")} not sent yet will go out when you turn this on again." else "Games go on without them, and the downloaded lists are removed.", "Turn off") { app.ra.stopPlaying() }
+                } else Item("Earn achievements in games", "Sign in once with your RetroAchievements password", "Off") {
+                    if (app.ra.player.isNotEmpty()) password(app.ra.player) else ask("RetroAchievements user name") { if (it.isNotBlank()) password(it.trim()) }
+                },
+                if (app.ra.plays && app.ra.signedIn) Item("Download the lists of all games", lists?.let { it.title + if (it.detail.isEmpty()) "" else ": ${it.detail}" } ?: "So a game you never started works offline too. Those you play are kept anyway", if (lists != null) "Running" else plural(here, "game")) {
+                    if (lists != null) showLists(a)
+                    else a.nav.ask = Choose("Download achievement lists?", "One list per second, to go easy on RetroAchievements: a large collection takes a while. You can use Simu meanwhile, stop, and go on later.", items = listOf(
+                        Item("Download") { app.ra.download(store.library.value.games) { store.say(it) }; showLists(a) }, Item("Cancel") {}))
+                } else null,
+                if (late > 0) Item("Waiting to be sent", "Earned offline. Select to try now", "$late") { store.scope.launch { store.say(app.ra.sendLate() ?: "Everything is sent"); app.ra.refresh() } } else null,
+                Item("Casual, not hardcore", "RetroAchievements counts hardcore only for emulators it has approved, and Simu is new. Until then your unlocks count as casual"),
+            )
+            Listing(a, p, "RetroAchievements", ra.user, (if (app.ra.signedIn) listOf(
             Item("Refresh", ra.error ?: if (ra.busy) "Loading" else "${number(ra.points)} points, ${plural(ra.games.sumOf { it.have }, "achievement")}") { store.scope.launch { app.ra.refresh() } },
             Item("Your games") { a.nav.open(ListPage("ragames")) },
             Item("Sign out") { confirm("Sign out of RetroAchievements?", "The XP from it leaves your level until you sign in again.", "Sign out") { app.ra.signOut() } },
-            Item("Unlocking achievements", "Also sign in under Settings › RetroArch › Achievements and in PPSSPP (Settings › Tools › RetroAchievements). They do the unlocking; Simu shows it."),
         ) else listOf(
             Item("Sign in", "With your user name and web API key") {
-                ask("RetroAchievements user name") { user -> if (user.isNotBlank()) ask("Web API key", "On retroachievements.org: Settings › Keys. Simu never needs your password.") { key ->
+                ask("RetroAchievements user name") { user -> if (user.isNotBlank()) ask("Web API key", "On retroachievements.org: Settings › Keys. It shows Simu your profile and progress.") { key ->
                     store.scope.launch { store.say(app.ra.signIn(user, key) ?: "Signed in") }
                 } }
             },
             Item("Find your web API key", "retroachievements.org/settings") { a.browse("https://retroachievements.org/settings") },
             Item("What it's worth", "Each achievement adds $XP_PER_RA XP to your level, and mastering a game $XP_PER_RA_MASTERY XP"),
-        ))
+        )) + playing)
+        }
 
         p.id == "drive" -> {
             val d by app.drive.state.collectAsStateWithLifecycle()

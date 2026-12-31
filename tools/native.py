@@ -35,6 +35,11 @@ EDITS = [
                   "void runloop_task_msg_queue_push(retro_task_t *task, const char *msg,\n      unsigned prio, unsigned duration, bool flush)\n{\n   SIMU_NOTE(msg);\n"),
     ("pkg/android/phoenix-common/jni/Android.mk", "$(RARCH_DIR)/griffin/griffin_cpp.cpp\n", "$(RARCH_DIR)/griffin/griffin_cpp.cpp \\\n\t\t\t\t\t\t\t$(RARCH_DIR)/simu.c\n"),
     ("pkg/android/phoenix-common/jni/Android.mk", "LOCAL_C_INCLUDES := \\\n", "LOCAL_C_INCLUDES := $(LOCAL_PATH)/$(RARCH_DIR) \\\n"),
+    # RetroAchievements wants every emulator to go by its own name, and counts hardcore only for those it has approved. So Simu has no hardcore mode yet.
+    ("cheevos/cheevos_client.c", "void rcheevos_get_user_agent(rcheevos_locals_t *locals,", "extern const char *simu_agent(void);\nvoid rcheevos_get_user_agent(rcheevos_locals_t *locals,"),
+    ("cheevos/cheevos_client.c", '"RetroArch/%s (%s %d.%d)", PACKAGE_VERSION, tmp', '"%s (%s %d.%d)", simu_agent(), tmp'),
+    ("cheevos/cheevos_client.c", '"RetroArch/%s", PACKAGE_VERSION', '"%s", simu_agent()'),
+    ("menu/menu_displaylist.c", "               {MENU_ENUM_LABEL_CHEEVOS_HARDCORE_MODE_ENABLE,                          PARSE_ONLY_BOOL,   false  },\n", ""),
     # 16 KB pages: newer devices load nothing else.
     ("pkg/android/phoenix-common/jni/Android.mk", "LOCAL_LDLIBS += -lOpenSLES -lz\n", "LOCAL_LDLIBS += -lOpenSLES -lz\nLOCAL_LDFLAGS += -Wl,-z,max-page-size=16384\n"),
 ]

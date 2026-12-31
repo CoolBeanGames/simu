@@ -4,7 +4,7 @@ Your games on Android, styled after the Xbox 360's NXE dashboard. It lists the g
 
 - **Games:** choose one folder with a folder per system inside (`snes`, `psx`, `psp`...). An `.m3u` playlist stands for its discs; `.cue` and `.gdi` hide their tracks. Android apps have a section of their own.
 - **RetroArch inside:** its quick menu, settings, core options, controls, cheats and shaders, all in Simu's look. Start and Select together open the menu during a game. Cores are downloaded when a game first needs them. Saves lie in `RetroArch/`, where the separate app has them too.
-- **Achievements:** sign in to RetroAchievements with your user name and web API key.
+- **Achievements:** sign in to RetroAchievements and earn them while playing, also without internet: a game you started once online, or whose list you downloaded, works offline, and what you earn is sent later with its real time. Unlocks count as casual, not hardcore.
 - **Account:** the shared Sink account. Play history, favorites and level follow you.
 - **Artwork:** covers, screenshots, logos and square pictures, also for Android games, from pictures on the device, Libretro Thumbnails, RetroAchievements and Google Play; with your own keys also ScreenScraper, SteamGridDB, TheGamesDB and IGDB.
 - **Bulk select:** press X in a list to mark several games, then delete, scrape, convert or make playlists for all of them.

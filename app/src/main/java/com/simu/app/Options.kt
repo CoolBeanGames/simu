@@ -283,6 +283,7 @@ fun convert(a: MainActivity, games: List<Game>, title: String) {
         }
     }
 }
+fun showLists(a: MainActivity) { a.nav.ask = Progress("Achievements for offline", Icons.Default.EmojiEvents, a.app.ra.work) { a.app.ra.stop() } }
 fun showConverting(a: MainActivity) { a.nav.ask = Progress("Convert to CHD", Icons.Default.Compress, a.app.converter.state) { a.app.converter.cancel() } }
 
 /** The question at the end of a conversion. */
