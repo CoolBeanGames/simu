@@ -1,7 +1,7 @@
 // Loads simu.rules into the emulator as project demo-own and checks what they allow and refuse. Run by test.py.
 import { readFileSync } from 'node:fs';
 const P = 'demo-own', HOST = 'http://127.0.0.1:8080';
-const root = `projects/${P}/databases/(default)/documents`;
+let root = `projects/${P}/databases/(default)/documents`;
 const loaded = await fetch(`${HOST}/emulator/v1/projects/${P}:securityRules`, { method: 'PUT', headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ rules: { files: [{ name: 'simu.rules', content: readFileSync(new URL('./simu.rules', import.meta.url), 'utf8') }] } }) });
 if (!loaded.ok) { console.log('rules not accepted:', await loaded.text()); process.exit(1); }
@@ -36,5 +36,26 @@ expect('no extra fields', await put(a, file, { gz: str('x'), more: str('x') }), 
 expect('text only', await put(a, file, { gz: { integerValue: '1' } }), false);
 expect('the time is the server\'s', await commit(a, file, { gz: str('x'), ts: { timestampValue: '2020-01-01T00:00:00Z' } }), false);
 expect('nothing else can be written', await put(a, `users/${h}`, { gz: str('x') }), false);
+
+// Sink Accounts: the emulator starts with accounts.rules for every project that got none of its own.
+root = 'projects/demo-accounts/databases/(default)/documents';
+const c = await signIn(), d = await signIn(), at = { integerValue: String(Date.now()) }, on = { booleanValue: true };
+const game = { user: str(h), app: str('simu'), title: str('Chrono Trigger'), detail: str('Super Nintendo'), at, on };
+expect('accounts: a name is claimed', await claim(c, h, K), true);
+expect('now playing is saved', await put(c, `playing/${h}`, game), true);
+expect('everyone sees it', await get(null, `playing/${h}`), true);
+expect('it is changed', await put(c, `playing/${h}`, { ...game, on: { booleanValue: false } }), true);
+expect('a stranger can not write it', await put(d, `playing/${h}`, game), false);
+expect('nor signed out', await put(null, `playing/${h}`, game), false);
+expect('nor under another name', await put(c, `playing/${h}`, { ...game, user: str('someone') }), false);
+expect('no extra fields', await put(c, `playing/${h}`, { ...game, more: str('x') }), false);
+expect('a title is needed', await put(c, `playing/${h}`, { ...game, title: str('') }), false);
+expect('no endless title', await put(c, `playing/${h}`, { ...game, title: str('x'.repeat(201)) }), false);
+expect('on is yes or no', await put(c, `playing/${h}`, { ...game, on: str('yes') }), false);
+expect('the time is the server\'s', await commit(c, `playing/${h}`, { ...game, ts: { timestampValue: '2020-01-01T00:00:00Z' } }), false);
+const remove = async (who) => (await fetch(`${HOST}/v1/${root}:commit`, { method: 'POST', headers: hdr(who), body: JSON.stringify({ writes: [{ delete: `${root}/playing/${h}` }] }) })).status;
+expect('a stranger can not delete it', await remove(d), false);
+expect('the owner deletes it', await remove(c), true);
+expect('profiles still take no other fields', await put(c, `profiles/${h}`, { user: str(h), name: str('x'), photo: str(''), banner: str(''), bio: str(''), playing: str('x') }), false);
 console.log(failed ? `${failed} FAILED` : 'All rules checks passed');
 process.exit(failed ? 1 : 0);

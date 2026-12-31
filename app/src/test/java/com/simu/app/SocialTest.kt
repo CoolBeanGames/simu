@@ -1,6 +1,7 @@
 package com.simu.app
 
 import androidx.compose.ui.test.*
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -15,7 +16,8 @@ import java.util.UUID
 
 /** Friends against the Firebase emulator, with the real rules of Sink Accounts. Sink's own projects are stand-ins that everyone may read and nobody may write. */
 class SocialTest : UiTest() {
-    private val id = UUID.randomUUID().toString().take(6)
+    /** With a letter first: the search has to cope with "Ann b2c4d5" as well as "Ann B2c4d5". */
+    private val id = "b" + UUID.randomUUID().toString().take(5)
     private val accounts = Firebase("demo-accounts", "fake", emulator = true)
 
     private fun send(method: String, path: String, body: String) = (URL("http://127.0.0.1:8080/$path").openConnection() as HttpURLConnection).run {
@@ -49,7 +51,7 @@ class SocialTest : UiTest() {
 
     @Test fun followingSearchingAndReadingAFeed() {
         tab(); waitText("Sign in with Sink"); shot("110-friends-signed-out")
-        val h = "me$id"; signIn(h); waitText("You don't follow anyone yet")
+        val h = "me$id"; store.settings[NowPlaying.KEY] = "0"; signIn(h); waitText("You don't follow anyone yet")
         // Search, by the start of a name in any capitals or of the user name. Deleted people aren't found.
         press(Y); assertTrue(a.nav.ask is Type); ui.onNodeWithTag("text").performTextInput("ann"); press(KeyEventStart); waitText("Ann $id"); shot("111-people")
         assertEquals(listOf("ann$id"), social.search("ANN $id").map { it.handle } ); assertEquals(listOf("bob$id"), social.search("@bob$id").map { it.handle }); assertTrue(social.search("ann").none { it.handle == "gone$id" }); assertTrue(social.search("  ").isEmpty())
@@ -58,12 +60,29 @@ class SocialTest : UiTest() {
         val feed = social.feed("ann$id"); assertEquals(listOf("sink", "pod"), feed.map { it.from }); assertEquals("New episode of The Show is great", feed[1].text)
         // Follow: in the shared list, and someone followed meanwhile in another app stays.
         has("demo-accounts", "profiles/$h", JSONObject().put("friends", JSONArray().put("bob$id")).put("friendsAt", System.currentTimeMillis() + 60_000)); val at = accounts.get(null, "profiles/$h")!!.fields.getLong("friendsAt")
-        press(A); ui.waitUntil(10_000) { follows(h).contains("ann$id") }; assertEquals("""["bob$id","ann$id"]""", follows(h)); assertTrue(accounts.get(null, "profiles/$h")!!.fields.getLong("friendsAt") > at); waitText("Unfollow")
+        press(A); ui.waitUntil(10_000) { follows(h).contains("ann$id") }; assertEquals("""["bob$id","ann$id"]""", follows(h)); assertTrue(accounts.get(null, "profiles/$h")!!.fields.getLong("friendsAt") > at); waitText("You follow Ann"); ui.onNodeWithText("Follow").assertDoesNotExist(); press(KeyEventStart); waitText("Unfollow"); press(B)
         tab(); social.open(true); waitText("Bob $id"); ui.waitUntil(10_000) { !social.state.value.busy }; assertEquals(listOf("Ann $id", "Bob $id"), social.state.value.friends!!.map { it.title }); ui.waitForIdle(); shot("113-friends")
         ui.runOnUiThread { a.nav.spot("tab$FRIENDS").intValue = 0 }; press(X); assertTrue(a.nav.ask is Choose); shot("114-friend-menu"); press(down, A); ui.waitUntil(10_000) { follows(h) == """["bob$id"]""" }
         // Without internet the tab still shows who they are; signed out it shows nobody.
         val kept = Social(a.app, a.app.account, Firebase("demo-accounts", "fake"), listOf(SinkApp("sink", "Sink", Firebase("demo-nowhere", "")))); kept.open(); assertEquals(listOf("Bob $id"), kept.state.value.friends!!.map { it.title })
         a.app.account.signOut(); ui.waitUntil(5_000) { a.app.account.state.value.me == null }; ui.waitForIdle(); waitText("Sign in with Sink"); assertNull(social.state.value.friends)
+    }
+
+    @Test fun whatIsPlayedShowsWhileItRuns() {
+        val h = "play$id"; load(); cores("snes9x"); signIn(h); val g = store.library.value.byId["snes/Chrono Trigger (USA).sfc"]!!
+        fun doc() = accounts.get(null, "playing/$h")?.fields
+        // Nothing leaves the device before the person agreed.
+        ui.runOnUiThread { a.play(g) }; ui.waitUntil(10_000) { store.settings["session"].isNotEmpty() }; runBlocking { a.app.playing.sync().join() }; assertNull(doc())
+        tab(); waitText("Show what you play?"); shot("115-ask-to-share"); press(A); ui.waitUntil(10_000) { doc() != null }
+        doc()!!.let { assertEquals("Chrono Trigger", it.getString("title")); assertEquals("Super Nintendo", it.getString("detail")); assertEquals("simu", it.getString("app")); assertTrue(it.getBoolean("on")); assertTrue(Now.of(it).live()); assertFalse(Now.of(it).live(System.currentTimeMillis() + 5 * 3600_000L)) }
+        RetroLink.running(a).delete(); a.app.emulators.ended(); ui.waitUntil(10_000) { doc()?.getBoolean("on") == false }
+        ui.waitUntil(5_000) { store.settings[NowPlaying.SENT] == h }
+        // Friends who play come first, and whoever was selected stays selected.
+        has("demo-accounts", "profiles/$h", JSONObject().put("friends", JSONArray().put("ann$id").put("bob$id")).put("friendsAt", 5L)); tab(); social.open(true); ui.waitUntil(10_000) { social.state.value.run { !busy && friends?.size == 2 } }; ui.waitForIdle()
+        has("demo-accounts", "playing/bob$id", JSONObject().put("user", "bob$id").put("app", "simu").put("title", "Final Fantasy VII").put("detail", "PlayStation").put("at", System.currentTimeMillis() - 20 * 60_000).put("on", true)); social.open(true); waitText("Playing Final Fantasy VII"); assertEquals("bob$id", social.state.value.friends!![0].handle); assertEquals(1, a.nav.spot("tab$FRIENDS").intValue); ui.runOnUiThread { a.nav.spot("tab$FRIENDS").intValue = 0 }; shot("116-friend-plays")
+        press(A); waitText("started 20 min ago"); shot("117-person-plays")
+        // Turned off, it is gone.
+        ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(ListPage("account")) }; waitText("Show what I play"); shot("118-account"); a.app.playing.share(false); ui.waitUntil(10_000) { doc() == null }
     }
 
     @Test fun followsFromBeforeSinkAccountsKeptThem() {

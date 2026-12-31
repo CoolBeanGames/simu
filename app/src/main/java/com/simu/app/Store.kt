@@ -85,6 +85,8 @@ class Store(private val ctx: Context) {
     /** Hears about awards earned here just now; not about those that came with the history of another device. */
     var onAwards: (List<Award>) -> Unit = {}
     var onScan: (List<Game>) -> Unit = {}
+    /** A game began or ended. */
+    var onSession: () -> Unit = {}
 
     @Synchronized fun change(quiet: Boolean = false, op: (Stats) -> Stats) {
         val before = _stats.value
@@ -170,6 +172,7 @@ open class App : Application() {
     lateinit var drive: DriveSync
     lateinit var account: AccountStore
     lateinit var social: Social
+    lateinit var playing: NowPlaying
     lateinit var updater: Updater
     lateinit var music: Music
     lateinit var sounds: Sounds
@@ -203,6 +206,8 @@ open class App : Application() {
         val (a, o) = projects()
         account = AccountStore(this, store, a, o)
         social = Social(this, account, a, sinkApps())
+        playing = NowPlaying(store, account, a) { id -> store.library.value.byId[id] ?: emulators.apps.value.firstOrNull { it.id == id } }
+        store.onSession = { playing.sync() }
         updater = Updater(this, ::download)
         music = Music(this, store)
         songs = Songs(this)
@@ -216,7 +221,7 @@ open class App : Application() {
         store.onScan = ::converted
         runCatching {
             getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) { updater.check(); store.scope.launch { ra.sendLate() } }
+                override fun onAvailable(network: Network) { updater.check(); playing.sync(); store.scope.launch { ra.sendLate() } }
             })
         }
     }

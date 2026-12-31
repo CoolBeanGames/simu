@@ -91,6 +91,8 @@ class Firebase(val project: String, private val apiKey: String, emulator: Boolea
         http("$store$root:commit", s.token, JSONObject().put("writes", JSONArray().put(write)).toString())
     }
 
+    fun delete(s: Session, path: String) { http("$store$root:commit", s.token, JSONObject().put("writes", JSONArray().put(JSONObject().put("delete", "$root/$path"))).toString()) }
+
     private fun http(url: String, token: String?, body: String?, form: Boolean = false): String {
         val c = URL(url).openConnection() as HttpURLConnection
         try {

@@ -518,6 +518,9 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
                     else -> {
                         add(Item(me.name.ifEmpty { me.handle }, me.bio, "@${me.handle}", remember(me.photo) { photo(me.photo) }))
                         add(Item("Sync now", if (s.synced > 0) "Up to date" else "Your play history, favorites and level") { scope.launch { app.account.sync() } })
+                        val no by app.playing.refused.collectAsStateWithLifecycle()
+                        val shows = settings[NowPlaying.KEY] == "1"
+                        add(toggle("Show what I play", if (shows && no) "Sink Accounts doesn't take it yet: its new rules have to be published first" else "Everyone sees the name of your game while it runs, in Simu and other Sink apps", shows) { app.playing.share(it) })
                         add(Item("Sign out") { confirm("Sign out?", "Your games and history stay on this device.", "Sign out") { app.account.signOut() } })
                     }
                 }

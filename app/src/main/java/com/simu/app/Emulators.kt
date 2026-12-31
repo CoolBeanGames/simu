@@ -122,6 +122,7 @@ class Emulators(private val ctx: Context, private val store: Store, val retro: R
         from.startActivity(i)
         if (id != null) {
             store.settings["session"] = "${System.currentTimeMillis()} $id"
+            store.onSession()
             store.change { it.played(store.device, id, 0, System.currentTimeMillis(), started = true) }
         }
         null
@@ -133,6 +134,7 @@ class Emulators(private val ctx: Context, private val store: Store, val retro: R
     fun ended(now: Long = System.currentTimeMillis()): Boolean {
         val s = store.settings["session"].ifEmpty { return false }
         store.settings["session"] = ""
+        store.onSession()
         val seconds = ((now - (s.substringBefore(' ').toLongOrNull() ?: now)) / 1000).coerceIn(0, 4 * 3600)
         if (seconds >= 30) store.change { it.played(store.device, s.substringAfter(' '), seconds, now, started = false) }
         return true

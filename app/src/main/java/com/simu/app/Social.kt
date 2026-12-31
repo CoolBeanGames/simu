@@ -30,7 +30,7 @@ data class Post(val id: String, val user: String, val text: String, val at: Long
 class SinkApp(val id: String, val title: String, val project: Firebase)
 
 /** null while it wasn't loaded yet. */
-data class SocialState(val friends: List<Person>? = null, val busy: Boolean = false, val error: String? = null)
+data class SocialState(val friends: List<Person>? = null, val playing: Map<String, Now> = emptyMap(), val busy: Boolean = false, val error: String? = null)
 
 /** The people someone follows. The list is part of their Sink account, so it is the same in every Sink app. */
 class Social(ctx: Context, private val account: AccountStore, private val accounts: Firebase, val apps: List<SinkApp>, private val now: () -> Long = System::currentTimeMillis) {
@@ -42,6 +42,7 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
     private val me get() = account.state.value.me?.takeIf { it.complete }
     private val sink get() = apps.first().project
     private var loaded = 0L
+    private var looked = 0L
     private var owner = ""
 
     /** Shows what is known at once, and looks for news when that is older than half an hour. */
@@ -50,10 +51,12 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
         if (owner != me.handle) {
             owner = me.handle
             loaded = 0
+            looked = 0
             _state.value = SocialState(runCatching { JSONObject(file.readText()).takeIf { it.getString("owner") == me.handle }?.getJSONArray("friends")?.objects()?.map { Person.of(it.getString("user"), it) } }.getOrNull())
         }
-        if (_state.value.busy || !again && now() - loaded < 30 * 60_000) return
-        work { load(me) }
+        if (_state.value.busy) return
+        if (again || now() - loaded > 30 * 60_000) work { load(me) }
+        else if (now() - looked > 2 * 60_000) scope.launch { look(me) }
     }
 
     private fun work(op: () -> Unit): Job {
@@ -68,13 +71,27 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
     }
 
     private fun load(me: Identity) {
-        val people = people(follows(me.handle).first).sortedBy { it.title.lowercase() }
+        val people = people(follows(me.handle).first)
         if (this.me?.handle != me.handle) return
         loaded = now()
         keep(me, people)
+        look(me)
     }
+
+    /** What the friends play now. Those who do come first. */
+    private fun look(me: Identity) {
+        looked = now()
+        val playing = playing(_state.value.friends.orEmpty().map { it.handle }) ?: return
+        if (this.me?.handle == me.handle) _state.update { it.copy(playing = playing, friends = order(it.friends.orEmpty(), playing)) }
+    }
+    private fun order(people: List<Person>, playing: Map<String, Now>) = people.sortedWith(compareBy({ playing[it.handle] == null }, { it.title.lowercase() }))
+    /** Null when that can't be read, such as before the rules know it. */
+    private fun playing(handles: List<String>): Map<String, Now>? = runCatching {
+        handles.chunked(100).flatMap { some -> accounts.getAll(null, some.map { "playing/$it" }).values }.associate { it.id to Now.of(it.fields) }.filterValues { it.live(now()) && it.title.isNotEmpty() }
+    }.onFailure { Log.w("Social", it) }.getOrNull()
+    fun playing(handle: String): Now? = playing(listOf(handle))?.get(handle)
     private fun keep(me: Identity, people: List<Person>) {
-        _state.update { it.copy(friends = people) }
+        _state.update { it.copy(friends = order(people, it.playing)) }
         file.writeText(JSONObject().put("owner", me.handle).put("friends", JSONArray(people.map { it.toJson() })).toString())
     }
 
@@ -102,7 +119,7 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
     fun search(text: String): List<Person> {
         val t = text.trim().removePrefix("@")
         if (t.isEmpty()) return emptyList()
-        val names = listOf(t, t.lowercase(), t.lowercase().split(' ').joinToString(" ") { w -> w.replaceFirstChar(Char::uppercase) }, t.uppercase()).distinct()
+        val names = listOf(t, t.lowercase(), t.lowercase().replaceFirstChar(Char::uppercase), t.lowercase().split(' ').joinToString(" ") { w -> w.replaceFirstChar(Char::uppercase) }, t.uppercase()).distinct()
         val found = accounts.startsWith(null, "profiles", "user", t.lowercase(), 20, listOf("user")) + names.flatMap { accounts.startsWith(null, "profiles", "name", it, 20, listOf("user")) }
         return people(found.map { it.fields.optString("user") }.filter(SinkAccount.HANDLE::matches).distinct().take(40))
     }
@@ -123,7 +140,7 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
                     break
                 } catch (e: CloudError) { if (e.status !in listOf(400, 409, 412) || attempt == 4) throw e }
             }
-            keep(me, (_state.value.friends.orEmpty().filter { it.handle != p.handle } + if (on) listOf(p) else emptyList()).sortedBy { it.title.lowercase() })
+            keep(me, (_state.value.friends.orEmpty().filter { it.handle != p.handle } + if (on) listOf(p) else emptyList()))
             if (on) "You follow ${p.title}" else "You no longer follow ${p.title}"
         } catch (e: Exception) {
             Log.w("Social", e)

@@ -227,7 +227,7 @@ class PspUiTest : UiTest() {
         load(); File(root, "psx/Spyro (USA).cue").writeText("FILE \"Spyro (USA).bin\" BINARY\n"); File(root, "psx/Spyro (USA).bin").writeText("x"); load(); ui.waitUntil(10_000) { store.library.value.byId["psx/Spyro (USA).cue"] != null }
         val old = store.library.value.byId["psx/Spyro (USA).cue"]!!; toggle(old); store.settings["core:${old.id}"] = "pcsx_rearmed"
         File(root, "psx/Spyro (USA).chd").writeText("chd"); ui.runOnUiThread { store.rescan() }; ui.waitUntil(10_000) { store.library.value.byId["psx/Spyro (USA).chd"] != null }
-        ui.waitUntil(10_000) { store.stats.value.fav("psx/Spyro (USA).chd") }; assertFalse(store.stats.value.fav(old.id)); assertNull("hidden by it", store.library.value.byId[old.id]); assertEquals("pcsx_rearmed", store.settings["core:psx/Spyro (USA).chd"])
+        ui.waitUntil(10_000) { store.stats.value.fav("psx/Spyro (USA).chd") && store.settings["core:psx/Spyro (USA).chd"].isNotEmpty() }; assertFalse(store.stats.value.fav(old.id)); assertNull("hidden by it", store.library.value.byId[old.id]); assertEquals("pcsx_rearmed", store.settings["core:psx/Spyro (USA).chd"])
         // Once: what the person changes afterwards stays.
         toggle(store.library.value.byId["psx/Spyro (USA).chd"]!!); toggle(old); ui.runOnUiThread { store.rescan() }; ui.waitForIdle(); Thread.sleep(500); assertFalse(store.stats.value.fav("psx/Spyro (USA).chd"))
     }
