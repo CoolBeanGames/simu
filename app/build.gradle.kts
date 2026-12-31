@@ -32,8 +32,10 @@ android {
         applicationId = "com.simu.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.10.1"
+        versionCode = 15
+        versionName = "0.11.0"
+        // RetroArch is native code. x86_64 only for the Android emulator on a PC: -Ppc
+        ndk { abiFilters += if (project.hasProperty("pc")) listOf("x86_64") else listOf("arm64-v8a") }
         buildConfigField("String", "REPO", "\"CoolBeanGames/simu-releases\"")   // public; where Updater looks
         buildConfigField("String", "ACCOUNTS_PROJECT", "\"${accounts.project}\"")
         buildConfigField("String", "ACCOUNTS_KEY", "\"${accounts.key}\"")
@@ -69,6 +71,8 @@ android {
             signingConfig = signingConfigs.findByName("release")
         }
     }
+    // Extracted at installation, as RetroArch expects, and smaller to download.
+    packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += "**/libretroarch-activity.so" } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

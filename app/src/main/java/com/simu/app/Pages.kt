@@ -301,8 +301,8 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
     return "Play $name with" to listOf(Item(if (isSystem) "Automatic" else "Same as the other games", if (isSystem) "The best one you have installed" else coreName(app.emulators.chosen(sys)), if (now.isEmpty()) "✓" else "") { pick("") }) +
         app.emulators.options(sys).map { c ->
             val own = Emulators.ALONE.firstOrNull { it.id == c }
-            val there = if (own != null) app.emulators.find(own) != null else have?.contains(c)
-            Item(coreName(c), when (there) { true -> "Installed"; false -> if (own != null) "Not installed" else "Not in RetroArch yet: download it there first"; null -> "RetroArch core" }, if (now == c) "✓" else "") { pick(c) }
+            val there = if (own != null) app.emulators.find(own) != null else c in have
+            Item(coreName(c), when (there) { true -> "Installed"; false -> if (own != null) "Not installed" else "Downloaded when a game first needs it" }, if (now == c) "✓" else "") { pick(c) }
         }
 }
 
@@ -383,9 +383,8 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
         }
 
         p.id == "emulators" -> Listing(a, p, "Emulators", "", buildList {
-            val r = app.emulators.retroArch
             val cores by app.emulators.cores.collectAsStateWithLifecycle()
-            add(Item("RetroArch", when { r == null -> "Not installed. Select to open retroarch.com"; cores == null -> r; else -> "$r · ${plural(cores!!.size, "usable core")}" }, if (r != null) "Installed" else "") { if (r == null) a.browse("https://www.retroarch.com/?page=platforms") else app.emulators.openInfo(a, r) })
+            add(Item("RetroArch", if (cores.isEmpty()) "Its cores are downloaded when a game first needs them" else plural(cores.size, "core"), "Part of Simu") { a.nav.open(ListPage("retroarch")) })
             for (x in Emulators.ALONE) {
                 val s = app.emulators.find(x)
                 add(Item(x.title, s ?: x.about, if (s != null) "Installed" else "") { if (s == null) a.browse(x.site) else app.emulators.openInfo(a, s) })
@@ -393,6 +392,23 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
             if (app.emulators.find(Emulators.NETHERSX2) != null) add(Item("Games folder for NetherSX2", netherHelp(lib.bySystem["ps2"]?.firstOrNull()?.let(Emulators::folder) ?: "${settings["root"] ?: "Your games folder"}/ps2")) { app.emulators.open(a, app.emulators.find(Emulators.NETHERSX2)!!) })
             add(head("Play with"))
             Systems.all.filter { it.id in lib.bySystem }.forEach { x -> add(Item(x.name, value = coreName(app.emulators.chosen(x))) { a.nav.open(ListPage("core:${x.id}")) }) }
+        })
+
+        p.id == "retroarch" -> Listing(a, p, "RetroArch", "Part of Simu", buildList {
+            fun page(title: String, detail: String, way: String) = add(Item(title, detail) { app.emulators.openRetroArch(a, way) })
+            add(head("Settings"))
+            page("Video", "Size, filters, sync, fullscreen", "settings/video_settings")
+            page("Audio", "Volume, delay, sync", "settings/audio_settings")
+            page("Controllers", "Buttons, hotkeys, vibration, turbo", "settings/input_settings")
+            page("Touch controls", "The buttons on the screen", "settings/onscreen_display_settings/onscreen_overlay_settings")
+            page("Latency", "Run-ahead and what else makes games react faster", "settings/latency_settings")
+            page("Saving", "Save states, automatic saves", "settings/saving_settings")
+            page("Fast forward and rewind", "", "settings/frame_throttle_settings")
+            page("Achievements", "Sign in here to unlock achievements while you play", "settings/retro_achievements_settings")
+            page("All settings", "Everything RetroArch has", "settings")
+            add(head("More"))
+            page("Download and update", "Cores, cheats, shaders, touch controls", "online_updater")
+            page("RetroArch's main menu", "Netplay, information, playlists", "")
         })
 
         p.id == "art" -> {
@@ -424,7 +440,7 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
             Item("Refresh", ra.error ?: if (ra.busy) "Loading" else "${number(ra.points)} points, ${plural(ra.games.sumOf { it.have }, "achievement")}") { store.scope.launch { app.ra.refresh() } },
             Item("Your games") { a.nav.open(ListPage("ragames")) },
             Item("Sign out") { confirm("Sign out of RetroAchievements?", "The XP from it leaves your level until you sign in again.", "Sign out") { app.ra.signOut() } },
-            Item("Unlocking achievements", "Also sign in inside RetroArch (Settings › Achievements) and PPSSPP (Settings › Tools › RetroAchievements). They do the unlocking; Simu shows it."),
+            Item("Unlocking achievements", "Also sign in under Settings › RetroArch › Achievements and in PPSSPP (Settings › Tools › RetroAchievements). They do the unlocking; Simu shows it."),
         ) else listOf(
             Item("Sign in", "With your user name and web API key") {
                 ask("RetroAchievements user name") { user -> if (user.isNotBlank()) ask("Web API key", "On retroachievements.org: Settings › Keys. Simu never needs your password.") { key ->
@@ -504,7 +520,8 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
         p.id == "about" -> {
             val u by app.updater.state.collectAsStateWithLifecycle()
             Listing(a, p, "About and updates", "", listOfNotNull(
-                Item("Simu ${BuildConfig.VERSION_NAME}", "Starts your games in RetroArch, PPSSPP and NetherSX2. It isn't an emulator and comes without games"),
+                Item("Simu ${BuildConfig.VERSION_NAME}", "With RetroArch inside, also starts PPSSPP and NetherSX2. It comes without games"),
+                Item("Source code and licenses", "Free software under the GNU GPL, version 3, without warranty. Contains RetroArch by the libretro team") { a.browse("https://github.com/CoolBeanGames/simu") },
                 u.ready?.let { Item("Install Simu $it", "Downloaded and checked") { app.updater.install() } },
                 flip("Update by itself", "New versions from GitHub are downloaded and go in when you leave Simu. Android asks you to confirm the first one", "update.auto", true),
                 Item("Check for updates", if (u.busy) "Checking" else u.message ?: "Simu also looks by itself") { app.updater.check(asked = true) },

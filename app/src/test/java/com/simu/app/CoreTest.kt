@@ -12,6 +12,12 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class CoreTest {
+    @Test fun retroArchsSettingsStayThePersons() {
+        val old = listOf("# mine", "menu_driver = \"ozone\"", "video_vsync = \"false\"", "strange line")
+        assertEquals(listOf("# mine", "menu_driver = \"simu\"", "video_vsync = \"false\"", "strange line", "new = \"1\""), RetroFiles.merge(old, mapOf("menu_driver" to "simu", "new" to "1")))
+        assertEquals(old, RetroFiles.merge(old, emptyMap()))
+    }
+
     @get:Rule val tmp = TemporaryFolder()
     private fun file(path: String, text: String = "x") = File(tmp.root, path).apply { parentFile!!.mkdirs(); writeText(text) }
     private fun scan(assigned: Map<String, String> = emptyMap()) = Scanner.scan(tmp.root, assigned).map { it.id }

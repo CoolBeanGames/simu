@@ -228,15 +228,18 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
     val lib by app.store.library.collectAsStateWithLifecycle()
     val drive by app.drive.state.collectAsStateWithLifecycle()
     val ftp by FtpService.address.collectAsStateWithLifecycle()
+    val ra by app.ra.state.collectAsStateWithLifecycle()
+    val account by app.account.state.collectAsStateWithLifecycle()
     fun t(title: String, detail: String, color: Long, icon: ImageVector, page: String) = Tile(title, detail, Color(color), icon) { a.nav.open(ListPage(page)) }
     return listOf(
         t("Games", if (lib.scanning) "Looking for games" else plural(lib.games.size, "game"), 0xFF5B9A10, Icons.Default.FolderOpen, "games"),
-        t("Emulators", listOfNotNull(app.emulators.retroArch?.let { "RetroArch" }, *Emulators.ALONE.filter { app.emulators.find(it) != null }.map { it.title }.toTypedArray()).joinToString(", ").ifEmpty { "None installed yet" }, 0xFF3B4A5A, Icons.Default.SportsEsports, "emulators"),
+        t("Emulators", listOf("RetroArch", *Emulators.ALONE.filter { app.emulators.find(it) != null }.map { it.title }.toTypedArray()).joinToString(", "), 0xFF3B4A5A, Icons.Default.SportsEsports, "emulators"),
+        t("RetroArch", "Video, sound, controllers, cores and everything else", 0xFF1B1F2A, Icons.Default.Gamepad, "retroarch"),
         t("Artwork", "Covers, screenshots and logos", 0xFF6B4E8E, Icons.Default.Image, "art"),
-        t("RetroAchievements", if (app.ra.signedIn) "Signed in as ${app.ra.state.value.user}" else "Not connected", 0xFF2B4B7E, Icons.Default.MilitaryTech, "ra"),
+        t("RetroAchievements", if (app.ra.signedIn) "Signed in as ${ra.user}" else "Not connected", 0xFF2B4B7E, Icons.Default.MilitaryTech, "ra"),
         t("Save sync", if (!app.drive.on) "Off" else if (drive.busy) "Syncing" else "Google Drive is on", 0xFF1F72C4, Icons.Default.CloudSync, "drive"),
         t("File transfer", ftp ?: "Send games from a PC over FTP", 0xFF16697A, Icons.Default.SwapHoriz, "ftp"),
-        t("Sink account", app.account.state.value.me?.takeIf { it.complete }?.let { "@${it.handle}" } ?: "Not signed in", 0xFF3F7F0E, Icons.Default.AccountCircle, "account"),
+        t("Sink account", account.me?.takeIf { it.complete }?.let { "@${it.handle}" } ?: "Not signed in", 0xFF3F7F0E, Icons.Default.AccountCircle, "account"),
         t("Display and controls", "Theme, rotation, music, home screen, buttons", 0xFF9A3B2B, Icons.Default.Tune, "display"),
         t("About and updates", "Simu ${BuildConfig.VERSION_NAME}", 0xFF515B66, Icons.Default.Info, "about"),
     )

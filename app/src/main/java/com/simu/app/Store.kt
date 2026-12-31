@@ -155,7 +155,7 @@ class Store(private val ctx: Context) {
     companion object { const val FOLDER = "folder:" }
 }
 
-/** RetroArch and PPSSPP need a real path, so Simu has to be allowed to use one too. */
+/** The emulators need a real path, so Simu has to be allowed to use one too. */
 fun hasFiles(ctx: Context) = (ctx.applicationContext as App).filesAllowed()
 private fun mayUseFiles(ctx: Context) = if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
 else ctx.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -182,12 +182,16 @@ open class App : Application() {
     open fun download(url: String): InputStream = http.open(url)
     open fun projects() = Firebase(BuildConfig.ACCOUNTS_PROJECT, BuildConfig.ACCOUNTS_KEY) to Firebase(BuildConfig.OWN_PROJECT, BuildConfig.OWN_KEY)
 
+    /** RetroArch has a process of its own, and there Simu only draws its menu. Two of everything would write the same files. */
+    private fun forRetroArch() = runCatching { File("/proc/self/cmdline").readText().trimEnd('\u0000').endsWith(Emulators.PROCESS) }.getOrDefault(false)
+
     override fun onCreate() {
         super.onCreate()
+        if (forRetroArch()) return
         store = Store(this)
         ra = RetroAchievements(this, store, http)
         art = ArtStore(this, store, ra, http) { emulators.apps.value }
-        emulators = Emulators(this, store)
+        emulators = Emulators(this, store, RetroFiles(this, store, ::download))
         drive = DriveSync(this, store, http)
         val (a, o) = projects()
         account = AccountStore(this, store, a, o)
@@ -221,12 +225,13 @@ open class App : Application() {
 
     /** Simu went off screen: the moment to put in an update without getting in anyone's way. Not while a game runs or files are moving. */
     fun left() {
-        if (store.settings["session"].isEmpty() && converter.state.value == null && FtpService.address.value == null && !drive.state.value.busy && store.settings.on("update.auto", true)) updater.installQuietly()
+        if (store.settings["session"].isEmpty() && emulators.running() == null && emulators.retro.work.value == null && converter.state.value == null && FtpService.address.value == null && !drive.state.value.busy && store.settings.on("update.auto", true)) updater.installQuietly()
     }
 
     /** Coming back to Simu, from a game or anything else. */
     fun resumed() {
         updater.check()
+        if (emulators.running() != null) return      // its game goes on
         val played = emulators.ended()
         val now = System.currentTimeMillis()
         if (!played && now - refreshed < 10 * 60_000) return

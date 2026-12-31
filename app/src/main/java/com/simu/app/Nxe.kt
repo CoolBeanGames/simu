@@ -300,13 +300,19 @@ class Item(val title: String, val detail: String = "", val value: String = "", v
 fun head(title: String) = Item(title, head = true)
 fun toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) = Item(title, detail, if (on) "On" else "Off") { set(!on) }
 
-@Composable fun Menu(items: List<Item>, sel: MutableIntState, modifier: Modifier = Modifier, tight: Boolean = false, onPad: (Pad) -> Boolean? = { false }) {
+/** seen hears which rows are on screen while the list is scrolled by hand, hold is a long press. Without pad someone else moves the selection. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable fun Menu(items: List<Item>, sel: MutableIntState, modifier: Modifier = Modifier, tight: Boolean = false, seen: ((Int, Int) -> Unit)? = null, hold: ((Int) -> Unit)? = null, pad: Boolean = true, onPad: (Pad) -> Boolean? = { false }) {
     val look = LocalLook.current
     val list = rememberLazyListState()
     val density = LocalDensity.current.density
     val pads = LocalPads.current
-    HearMoves(sel)
+    if (pad) HearMoves(sel)
     val now by rememberUpdatedState(items)
+    if (seen != null) {
+        val tell by rememberUpdatedState(seen)
+        LaunchedEffect(list) { snapshotFlow { if (list.isScrollInProgress) list.layoutInfo.visibleItemsInfo.let { v -> if (v.isEmpty()) null else v.first().index to v.last().index } else null }.collect { it?.let { (a, b) -> tell(a, b) } } }
+    }
     fun move(by: Int): Boolean {
         val to = generateSequence(sel.intValue + by) { it + by }.takeWhile { it in now.indices }.firstOrNull { !now[it].head } ?: return true
         sel.intValue = to
@@ -317,12 +323,12 @@ fun toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) =
         if (items.getOrNull(sel.intValue)?.head == true) items.indices.firstOrNull { it > sel.intValue && !items[it].head }?.let { sel.intValue = it }
     }
     LaunchedEffect(sel.intValue) {
-        val seen = list.layoutInfo.visibleItemsInfo
+        val shown = list.layoutInfo.visibleItemsInfo
         val cue = if (sel.intValue < items.lastIndex) 26 * density else 0f      // the last bit is under the arrow
-        val fits = seen.firstOrNull { it.index == sel.intValue }?.let { it.offset >= 0 && it.offset + it.size + cue <= list.layoutInfo.viewportEndOffset } == true
+        val fits = shown.firstOrNull { it.index == sel.intValue }?.let { it.offset >= 0 && it.offset + it.size + cue <= list.layoutInfo.viewportEndOffset } == true
         if (!fits) list.animateScrollToItem(maxOf(0, sel.intValue - 2))
     }
-    OnPad { p ->
+    if (pad) OnPad { p ->
         when (p) {
             Pad.UP -> move(-1)
             Pad.DOWN -> move(1)
@@ -340,7 +346,7 @@ fun toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) =
                 val fg = if (on) Color.White else look.text
                 Row(
                     Modifier.fillMaxWidth().then(if (on) Modifier.background(Brush.verticalGradient(listOf(lerp(look.swirl, Color.Black, .22f), lerp(look.swirl, Color.Black, .48f)))) else Modifier)
-                        .semantics { selected = on }.clickable(x.onClick != null) { pads.heard(Pad.A); sel.intValue = i; x.onClick?.invoke() }.padding(horizontal = 16.dp, vertical = if (tight) 4.dp else 8.dp).heightIn(min = if (tight) 26.dp else 32.dp),
+                        .semantics { selected = on }.combinedClickable(x.onClick != null, onLongClick = hold?.let { { it(i) } }) { pads.heard(Pad.A); if (pad) sel.intValue = i; x.onClick?.invoke() }.padding(horizontal = 16.dp, vertical = if (tight) 4.dp else 8.dp).heightIn(min = if (tight) 26.dp else 32.dp),
                     Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
                 ) {
                     if (x.image != null) Picture(x.image, Modifier.size(40.dp).clip(RoundedCornerShape(4.dp)))

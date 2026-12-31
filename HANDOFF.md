@@ -1,7 +1,9 @@
 # Handoff
 
 ## Decisions by the owner
-- Links games to emulators, never emulates. RetroArch for everything, standalone PPSSPP for PSP and NetherSX2 for PS2.
+- RetroArch is built into Simu since 0.11.0 and works as it does by itself, but in Simu's look; nobody leaves Simu for it. PPSSPP (without its own menu) and Dolphin (GameCube only, no Wii) follow the same way. Until then the installed PPSSPP is started for PSP, and NetherSX2 for PS2.
+- The plan, one build per step: 1. RetroArch (done), 2. achievements that work fully offline, one layer for all emulators, 3. PPSSPP, 4. Dolphin, 5. a "Friends" tab with the people one follows in Sink, their feeds and a search, 6. "now playing" in Sink Accounts, 7. "listening to" from Sink's music and podcast apps, 8. games played and achievements in the feeds of Sink and Simu.
+- Simu is GPLv3, and its code repo public, because the emulators in it are GPL. Never put a secret or anything personal in the repo.
 - Four tabs: home, games, profile, settings. Xbox 360 NXE look. Landscape by default.
 - Sink account for who someone is; Simu's own data in its own Firebase project, `simu-sink`.
 - RetroAchievements count toward the level, but for far less XP than anything else (1 each).
@@ -25,6 +27,7 @@ From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, S
 | `Store.kt`, `Stats.kt`, `Profile.kt` | App class, settings, library; history that merges between devices; XP and awards |
 | `Discs.kt`, `Chd.kt` | Playlists for games on several discs, conversion jobs; writing CHD files |
 | `Options.kt` | The menus behind Start, long press and right click |
+| `Retro.kt`, `RetroActivity.kt`, `native/retroarch/simu.c` | RetroArch inside Simu: its cores and settings; its window and menu; the native side of that menu |
 | `Emulators.kt`, `GameProvider.kt` | Starting games and apps (`Standalone` = an emulator besides RetroArch); handing a file to PPSSPP |
 | `RetroAchievements.kt`, `Art.kt` | Achievements and matching games to them; pictures and their sources |
 | `Account.kt`, `SinkAccount.kt`, `Firebase.kt` | Sign-in and sync over REST, from Game Tracker |
@@ -48,8 +51,12 @@ From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, S
 - Favorites hold games and Android apps (`favorites` in `Options.kt`), so what gets its list is an `Entry`, not always a `Game`.
 - A playlist or CHD is a new `Game.id`. `App.inherit` brings the favorite mark, cover and emulator along, but not play time.
 - Gamepad: `MainActivity.dispatchKeyEvent` turns keys into `Pad`, and the newest `OnPad` on screen hears them first. There is no Compose focus, and questions are drawn in the window instead of as dialogs, so this holds everywhere.
-- RetroArch answers `QUERY_INSTALLED_CORES` with its cores. Older versions don't, and then the first core in the list is assumed.
-- RetroArch's config can't be read on Android 11+, so save folders are its defaults unless the person picks others.
+- `python tools/native.py` fetches RetroArch's source (a fixed version), makes the changes listed in its `EDITS`, and builds it into `app/src/main/jniLibs`. Git ignores source and results; a release runs it too. With `--abi x86_64` and Gradle's `-Ppc` also for an Android emulator on a PC. Not at the same time as the tests: the PC runs out of memory.
+- RetroArch's menu: `simu.c` is a menu driver that draws nothing but publishes each page as JSON; `RetroActivity` draws it in a second window that takes touches but not the focus, so RetroArch keeps reading the gamepad (key repeat, binding, swapped buttons are all its own). Only while typing does that window take the focus (`Retro.hold`). So everything RetroArch can do is there, and a new version of it brings its new settings along.
+- RetroArch has the process `:retroarch`; `App.onCreate` does nothing there. It starts once per process, so the process ends with every game. `RetroLink.running` is a file that exists while it is open: with the process gone, it crashed. Touching the class `RetroActivity` in Simu's own process loads all of RetroArch: use `RetroLink`.
+- RetroArch looks up Java methods by name (`GET_METHOD_ID` in `platform_unix.c`). A missing one crashes at the start; the shrinker keeps them (`proguard-rules.pro`). The files in `com/retroarch` and `com/libretro` are RetroArch's own, unchanged.
+- Cores come from RetroArch's server at first use and lie in Simu's private `cores` folder. Saves, states, BIOS files and logs are in `RetroArch/` on the shared storage, the same place as for the separate app, so old saves go on. `retroarch.cfg` is in `Android/data/com.simu.app/files`; the settings of a separately installed RetroArch can't be read.
+- 64-bit devices only since RetroArch is inside.
 - PPSSPP reads five columns by position from the provider; `FileProvider` returns two and fails.
 - The sound of the start video fades over its last 1.5 seconds; a skip fades picture and sound before `booted()`.
 - Music never cuts: every start, stop and change goes through `Music.Voice`, which fades. In tests, let the time pass with `faded()`.

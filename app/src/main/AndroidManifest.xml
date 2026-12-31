@@ -12,18 +12,17 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Only to show the battery of Bluetooth headphones. -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <uses-feature android:glEsVersion="0x00020000" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
     <queries>
-        <package android:name="com.retroarch" />
-        <package android:name="com.retroarch.aarch64" />
-        <package android:name="com.retroarch.ra32" />
         <package android:name="org.ppsspp.ppsspp" />
         <package android:name="org.ppsspp.ppssppgold" />
         <package android:name="xyz.aethersx2.android" />
@@ -76,6 +75,20 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity-alias>
+        <!-- RetroArch. A process and a task of its own: it can only start once per process, and Simu's icon must not close the game. -->
+        <activity
+            android:name=".RetroActivity"
+            android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|fontScale|density|colorMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:process=":retroarch"
+            android:screenOrientation="sensorLandscape"
+            android:taskAffinity="com.simu.app.game"
+            android:theme="@style/Theme.Game"
+            tools:ignore="DiscouragedApi,LockedOrientationActivity">
+            <meta-data android:name="android.app.lib_name" android:value="retroarch-activity" />
+        </activity>
         <service android:name=".FtpService" android:exported="false" android:foregroundServiceType="dataSync" />
         <service android:name=".WorkService" android:exported="false" android:foregroundServiceType="dataSync" />
         <receiver android:name=".InstallReceiver" android:exported="false" />

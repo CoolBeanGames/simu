@@ -1,0 +1,438 @@
+/* Simu's menu for RetroArch: it draws nothing. It hands the page RetroArch is on to the app, which draws it over the game,
+ * and takes back what was chosen there. RetroArch still builds every list, reads the gamepad and does the work.
+ *
+ * This file is part of Simu. It is free software under the GNU General Public License, version 3 or later, like RetroArch.
+ *
+ * Everything here runs on RetroArch's own thread, except the functions at the end, which the app calls. A lock is between them. */
+
+#include <jni.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <file/file_path.h>
+#include <lists/file_list.h>
+#include <string/stdstring.h>
+#include <features/features_cpu.h>
+
+#include "menu/menu_driver.h"
+#include "menu/menu_entries.h"
+#include "menu/menu_input.h"
+#include "input/input_driver.h"
+#include "configuration.h"
+#include "command.h"
+#include "content.h"
+#include "msg_hash.h"
+#include "paths.h"
+#include "retroarch.h"
+#include "runloop.h"
+
+/* What the app can ask for. The same numbers are in Retro.kt. */
+enum { DO_ACTION, DO_SELECT, DO_TEXT, DO_CANCEL_TEXT, DO_TOGGLE, DO_OPEN, DO_QUIT };
+/* Rows around the selection that are sent along; some lists have thousands. */
+#define ROWS 60
+
+typedef struct { int what, arg; char *text; } job_t;
+
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static job_t jobs[32];
+static int job_first, job_count;
+static char *page;             /* the newest page, as JSON */
+static size_t page_len;
+static int page_no;
+static int holding;            /* a window of the app has the focus: not a reason to stop */
+
+/* Only on RetroArch's thread. */
+static char message[8192], note[512];
+static retro_time_t note_until, next_look;
+static bool dirty = true, was_alive;
+static enum menu_action pending = MENU_ACTION_NOOP;
+static char way[512];          /* labels still to be opened, with slashes between them */
+static int patience, bottom = 1;
+static bool back;
+
+/* ---- Writing JSON ---- */
+
+typedef struct { char *s; size_t n, room; } buf_t;
+
+static void put(buf_t *b, const char *s, size_t n)
+{
+   if (b->n + n + 1 > b->room)
+   {
+      size_t room = (b->n + n + 1) * 2;
+      char *more  = (char*)realloc(b->s, room);
+      if (!more)
+         return;
+      b->s    = more;
+      b->room = room;
+   }
+   memcpy(b->s + b->n, s, n);
+   b->n      += n;
+   b->s[b->n] = '\0';
+}
+static void lit(buf_t *b, const char *s) { put(b, s, strlen(s)); }
+static void num(buf_t *b, const char *key, long v)
+{
+   char t[96];
+   snprintf(t, sizeof(t), "\"%s\":%ld,", key, v);
+   lit(b, t);
+}
+static void str(buf_t *b, const char *key, const char *s)
+{
+   lit(b, "\""); lit(b, key); lit(b, "\":\"");
+   for (; s && *s; s++)
+   {
+      unsigned char c = (unsigned char)*s;
+      if (c == '"' || c == '\\') { char e[2] = { '\\', (char)c }; put(b, e, 2); }
+      else if (c == '\n') lit(b, "\\n");
+      else if (c < 32) lit(b, " ");
+      else put(b, s, 1);
+   }
+   lit(b, "\",");
+}
+static void close_with(buf_t *b, char c)
+{
+   if (b->n && b->s[b->n - 1] == ',')
+      b->n--;
+   put(b, &c, 1);
+}
+
+/* ---- The page ---- */
+
+static file_list_t *rows(void)  { menu_list_t *l = menu_state_get_ptr()->entries.list; return MENU_LIST_GET_SELECTION(l, 0); }
+static file_list_t *stack(void) { menu_list_t *l = menu_state_get_ptr()->entries.list; return MENU_LIST_GET(l, 0); }
+static const char *top(void)    { file_list_t *s = stack(); return s && s->size && s->list[s->size - 1].label ? s->list[s->size - 1].label : ""; }
+static int depth(void)          { file_list_t *s = stack(); return s ? (int)s->size : 0; }
+static bool alive(void)         { return (menu_state_get_ptr()->flags & MENU_ST_FLAG_ALIVE) != 0; }
+/* A game, not the empty core that RetroArch runs behind its menu. */
+static bool playing(void)       { return (runloop_state_get_ptr()->flags & RUNLOOP_FLAG_CORE_RUNNING) && !string_is_empty(path_get(RARCH_PATH_CONTENT)); }
+static bool quick(void)         { return playing() && string_is_equal(top(), msg_hash_to_str(MENU_ENUM_LABEL_CONTENT_SETTINGS)); }
+
+static void build(buf_t *b, retro_time_t now)
+{
+   struct menu_state *st = menu_state_get_ptr();
+   lit(b, "{");
+   num(b, "alive", alive());
+   num(b, "game", playing());
+   if (alive() && !*way)
+   {
+      char title[512];
+      size_t i, from, to;
+      file_list_t *l = rows();
+      size_t n       = l ? l->size : 0;
+      size_t sel     = st->selection_ptr;
+      title[0]       = '\0';
+      menu_entries_get_title(title, sizeof(title));
+      str(b, "title", title);
+      str(b, "label", top());
+      num(b, "quick", quick());
+      num(b, "depth", depth());
+      num(b, "bottom", bottom);
+      num(b, "size", (long)n);
+      num(b, "sel", (long)sel);
+      from = sel > ROWS ? sel - ROWS : 0;
+      to   = sel + ROWS < n ? sel + ROWS : n;
+      num(b, "from", (long)from);
+      lit(b, "\"rows\":[");
+      for (i = from; i < to; i++)
+      {
+         menu_entry_t e;
+         MENU_ENTRY_INITIALIZE(e);
+         e.flags |= MENU_ENTRY_FLAG_PATH_ENABLED | MENU_ENTRY_FLAG_LABEL_ENABLED | MENU_ENTRY_FLAG_RICH_LABEL_ENABLED
+                  | MENU_ENTRY_FLAG_VALUE_ENABLED | MENU_ENTRY_FLAG_SUBLABEL_ENABLED;
+         menu_entry_get(&e, 0, i, NULL, true);
+         lit(b, "{");
+         str(b, "t", *e.rich_label ? e.rich_label : e.path);
+         str(b, "s", e.sublabel);
+         str(b, "v", e.enum_idx == MENU_ENUM_LABEL_CHEEVOS_PASSWORD ? e.password_value : e.value);
+         str(b, "l", e.label);
+         num(b, "k", e.setting_type);
+         num(b, "c", (e.flags & MENU_ENTRY_FLAG_CHECKED) != 0);
+         close_with(b, '}');
+         lit(b, ",");
+      }
+      close_with(b, ']');
+      lit(b, ",");
+      str(b, "message", message);
+      if (menu_input_dialog_get_display_kb())
+      {
+         const char *what = st->input_dialog_kb_label_setting;
+         str(b, "ask", st->input_dialog_kb_label);
+         str(b, "typed", menu_input_dialog_get_buffer());
+         num(b, "secret", strstr(what, "password") != NULL);
+      }
+   }
+   else if (*way)
+      num(b, "opening", 1);
+   if (now < note_until)
+      str(b, "note", note);
+   close_with(b, '}');
+}
+
+static void publish(void)
+{
+   retro_time_t now = cpu_features_get_time_usec();
+   buf_t b          = { NULL, 0, 0 };
+   if (alive() != was_alive)
+   {
+      was_alive = alive();
+      dirty     = true;
+   }
+   /* Values also change by themselves, for example during a download. */
+   if (!dirty && now < next_look)
+      return;
+   dirty     = false;
+   next_look = now + 200000;
+   build(&b, now);
+   if (!b.s)
+      return;
+   pthread_mutex_lock(&lock);
+   if (page && page_len == b.n && !memcmp(page, b.s, b.n))
+      free(b.s);
+   else
+   {
+      free(page);
+      page     = b.s;
+      page_len = b.n;
+      page_no++;
+   }
+   pthread_mutex_unlock(&lock);
+}
+
+/* ---- Called from RetroArch ---- */
+
+/* A message or the progress of a task. */
+void simu_note(const char *text)
+{
+   if (string_is_empty(text))
+      return;
+   strlcpy(note, text, sizeof(note));
+   note_until = cpu_features_get_time_usec() + 3000000;
+   dirty      = true;
+}
+
+bool simu_holds(void)
+{
+   bool h;
+   pthread_mutex_lock(&lock);
+   h = holding != 0;
+   pthread_mutex_unlock(&lock);
+   return h;
+}
+
+/* Android's own Back. It comes while the buttons are being read, so it waits for the next frame. */
+void simu_back(void) { back = true; }
+
+static void typed(const char *text, bool cancel)
+{
+   input_driver_state_t *in = input_state_get_ptr();
+   if (!menu_input_dialog_get_display_kb() || !in->keyboard_line.enabled)
+      return;
+   input_keyboard_line_clear(in);
+   if (!cancel && *text)
+      input_keyboard_line_append(&in->keyboard_line, text, strlen(text));
+   /* Its own path for Return: takes the text, closes the line and lets the buttons work again. */
+   if (cancel)
+   {
+      if (in->keyboard_line.cb)
+         in->keyboard_line.cb(in->keyboard_line.userdata, NULL);
+      input_keyboard_line_free(in);
+      in->flags &= ~INP_FLAG_KB_MAPPING_BLOCKED;
+   }
+   else
+      input_keyboard_event(true, RETROK_RETURN, '\n', 0, RETRO_DEVICE_KEYBOARD);
+}
+
+/* Once per frame, before anything else. */
+void simu_pump(void)
+{
+   if (!alive())
+      pending = MENU_ACTION_NOOP;          /* it came too late */
+   if (back && !*way)
+   {
+      if (alive()) pending = MENU_ACTION_CANCEL;
+      else         command_event(CMD_EVENT_MENU_TOGGLE, NULL);
+   }
+   back = false;
+   for (;;)
+   {
+      job_t j;
+      pthread_mutex_lock(&lock);
+      if (!job_count || pending != MENU_ACTION_NOOP)
+      {
+         pthread_mutex_unlock(&lock);
+         break;
+      }
+      j         = jobs[job_first];
+      job_first = (job_first + 1) % (int)ARRAY_SIZE(jobs);
+      job_count--;
+      pthread_mutex_unlock(&lock);
+      switch (j.what)
+      {
+         case DO_ACTION:
+            if (alive())
+               pending = (enum menu_action)j.arg;
+            break;
+         case DO_SELECT:
+         {
+            file_list_t *l = rows();
+            if (alive() && l && j.arg >= 0 && (size_t)j.arg < l->size)
+               menu_state_get_ptr()->selection_ptr = (size_t)j.arg;
+            break;
+         }
+         case DO_TEXT:        typed(j.text ? j.text : "", false); break;
+         case DO_CANCEL_TEXT: typed("", true); break;
+         case DO_TOGGLE:      command_event(CMD_EVENT_MENU_TOGGLE, NULL); break;
+         case DO_OPEN:
+            strlcpy(way, j.text ? j.text : "", sizeof(way));
+            patience = 0;
+            bottom   = 1;
+            break;
+         case DO_QUIT:        command_event(CMD_EVENT_QUIT, NULL); break;
+      }
+      free(j.text);
+      dirty = true;
+   }
+   publish();
+}
+
+/* Follows the way that DO_OPEN gave, one page per call. */
+static enum menu_action walk(void)
+{
+   char want[128];
+   size_t i;
+   char *slash    = strchr(way, '/');
+   size_t n       = slash ? (size_t)(slash - way) : strlen(way);
+   file_list_t *l = rows();
+   strlcpy(want, way, n + 1 < sizeof(want) ? n + 1 : sizeof(want));
+   for (i = 0; l && i < l->size; i++)
+      if (string_is_equal(l->list[i].label, want))
+      {
+         menu_state_get_ptr()->selection_ptr = i;
+         if (slash) memmove(way, slash + 1, strlen(slash + 1) + 1);
+         else       way[0] = '\0';
+         patience = 0;
+         bottom++;
+         return MENU_ACTION_OK;
+      }
+   /* The page may still be loading. When it never comes, stay where it got to. */
+   if (++patience > 120)
+      way[0] = '\0';
+   return MENU_ACTION_NOOP;
+}
+
+/* The menu is about to take one step with what the buttons said. */
+enum menu_action simu_action(enum menu_action action)
+{
+   if (*way)
+      action = walk();
+   else if (pending != MENU_ACTION_NOOP)
+      action = pending;
+   pending = MENU_ACTION_NOOP;
+   if (action != MENU_ACTION_NOOP)
+      dirty = true;
+   if (menu_input_dialog_get_display_kb())
+      return action;
+   if (quick())
+   {
+      /* Back closes the menu here; the page above it, RetroArch's main menu, is on the button that searches elsewhere. */
+      if (action == MENU_ACTION_CANCEL) { command_event(CMD_EVENT_MENU_TOGGLE, NULL); return MENU_ACTION_NOOP; }
+      if (action == MENU_ACTION_SEARCH) return MENU_ACTION_CANCEL;
+   }
+   else if (action == MENU_ACTION_CANCEL && depth() <= bottom)
+   {
+      /* Back from where the app came in. */
+      command_event(playing() ? CMD_EVENT_MENU_TOGGLE : CMD_EVENT_QUIT, NULL);
+      return MENU_ACTION_NOOP;
+   }
+   return action;
+}
+
+/* ---- The menu driver ---- */
+
+static void *simu_init(void **userdata, bool threaded)
+{
+   menu_handle_t *menu = (menu_handle_t*)calloc(1, sizeof(*menu));
+   *userdata           = calloc(1, 1);     /* nothing to keep, but RetroArch frees it */
+   dirty               = true;
+   return menu;
+}
+static void simu_message(void *data, const char *msg)
+{
+   if (strcmp(message, msg ? msg : ""))
+      dirty = true;
+   strlcpy(message, msg ? msg : "", sizeof(message));
+}
+static void simu_render(void *data, unsigned w, unsigned h, bool idle)
+{
+   menu_handle_t *menu = menu_state_get_ptr()->driver_data;
+   /* A message box is sent again with every step while it is open. */
+   if (*message && menu && string_is_empty(menu->menu_state_msg))
+      simu_message(NULL, "");
+}
+static void simu_populate(void *data, const char *path, const char *label, unsigned k) { dirty = true; }
+static void simu_toggle(void *data, bool on) { dirty = true; }
+static void simu_clear(void *data, bool pending_push) { dirty = true; }
+
+menu_ctx_driver_t menu_ctx_simu = {
+   .render_messagebox = simu_message,
+   .render            = simu_render,
+   .init              = simu_init,
+   .populate_entries  = simu_populate,
+   .toggle            = simu_toggle,
+   .navigation_clear  = simu_clear,
+   .navigation_set    = simu_clear,
+   .ident             = "simu",
+   .entry_action      = generic_menu_entry_action,
+};
+
+/* ---- Called from the app, on any thread ---- */
+
+/* The newest page when it isn't the one with this number, otherwise null. The number comes first, then a line break. */
+JNIEXPORT jbyteArray JNICALL Java_com_simu_app_Retro_page(JNIEnv *env, jobject self, jint seen)
+{
+   jbyteArray out = NULL;
+   pthread_mutex_lock(&lock);
+   if (page && page_no != seen)
+   {
+      char head[16];
+      int n = snprintf(head, sizeof(head), "%d\n", page_no);
+      if ((out = (*env)->NewByteArray(env, (jsize)(n + page_len))))
+      {
+         (*env)->SetByteArrayRegion(env, out, 0, n, (const jbyte*)head);
+         (*env)->SetByteArrayRegion(env, out, n, (jsize)page_len, (const jbyte*)page);
+      }
+   }
+   pthread_mutex_unlock(&lock);
+   return out;
+}
+
+JNIEXPORT void JNICALL Java_com_simu_app_Retro_send(JNIEnv *env, jobject self, jint what, jint arg, jbyteArray text)
+{
+   char *s = NULL;
+   if (text)
+   {
+      jsize n = (*env)->GetArrayLength(env, text);
+      if ((s = (char*)calloc(1, (size_t)n + 1)))
+         (*env)->GetByteArrayRegion(env, text, 0, n, (jbyte*)s);
+   }
+   pthread_mutex_lock(&lock);
+   if (job_count < (int)ARRAY_SIZE(jobs))
+   {
+      job_t *j = &jobs[(job_first + job_count++) % (int)ARRAY_SIZE(jobs)];
+      j->what  = what;
+      j->arg   = arg;
+      j->text  = s;
+      s        = NULL;
+   }
+   pthread_mutex_unlock(&lock);
+   free(s);
+}
+
+JNIEXPORT void JNICALL Java_com_simu_app_Retro_hold(JNIEnv *env, jobject self, jboolean on)
+{
+   pthread_mutex_lock(&lock);
+   holding = on;
+   pthread_mutex_unlock(&lock);
+}

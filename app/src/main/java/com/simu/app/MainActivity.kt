@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -38,6 +39,7 @@ import androidx.core.content.IntentCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.android.gms.auth.api.identity.Identity
 import kotlinx.coroutines.delay
@@ -163,6 +165,18 @@ class MainActivity : ComponentActivity() {
         files.value = hasFiles(this)
         app.emulators.refresh()
         app.resumed()
+        still()
+    }
+
+    /** Home was pressed during a game, and now Simu is opened again: the game waits behind it. */
+    private fun still() {
+        val game = app.emulators.running() ?: return
+        if (nav.ask != null) return
+        val name = game.ifEmpty { "RetroArch" }
+        nav.ask = Choose("$name is still open", items = listOf(
+            Item("Resume") { app.emulators.back(this) },
+            Item("Close it", if (game.isEmpty()) "" else "What the game saved itself is kept") { app.emulators.back(this, close = true) },
+        ))
     }
 
     override fun onWindowFocusChanged(focus: Boolean) {
@@ -255,7 +269,27 @@ class MainActivity : ComponentActivity() {
         if (pkg == null || app.emulators.chosen(g) != nether.id || app.store.settings.on("nether.told")) return start(g)
         nav.ask = Choose("Once, before the first game", netherHelp(Emulators.folder(g)), Icons.Default.Warning, listOf(Item("Open NetherSX2") { app.emulators.open(this, pkg) }, Item("Done, play ${g.title}") { app.store.settings["nether.told"] = "1"; start(g) }))
     }
-    private fun start(g: Game) { app.emulators.launch(this, g)?.let { why -> nav.ask = Choose("Couldn't start ${g.title}", why, Icons.Default.Warning, listOf(Item("OK") {}, Item("Emulator settings") { nav.open(ListPage("emulators")) })) } }
+    private fun start(g: Game) {
+        if (app.emulators.running() != null) return still()
+        if (app.emulators.leaving()) { app.store.scope.launch { app.emulators.gone(); runOnUiThread { ready(g) } }; return }
+        ready(g)
+    }
+    private fun ready(g: Game) {
+        val core = app.emulators.missing(g) ?: return started(g)
+        getCore(core) { started(g) }
+    }
+    fun getCore(core: String, then: () -> Unit) {
+        val retro = app.emulators.retro
+        if (retro.abi == null) { nav.ask = Choose("RetroArch can't run here", "It needs a 64-bit device.", Icons.Default.Warning, listOf(Item("OK") {})); return }
+        val wait = Progress("Getting the core for this game", Icons.Default.Download, retro.work) { retro.stop() }
+        retro.fetch(core) { why -> runOnUiThread {
+            if (nav.ask === wait) nav.ask = null
+            if (why != null) nav.ask = Choose("No core yet", why, Icons.Default.Warning, listOf(Item("OK") {}, Item("Emulator settings") { nav.open(ListPage("emulators")) }))
+            else if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) then()
+        } }
+        nav.ask = wait
+    }
+    private fun started(g: Game) { app.emulators.launch(this, g)?.let { why -> nav.ask = Choose("Couldn't start ${g.title}", why, Icons.Default.Warning, listOf(Item("OK") {}, Item("Emulator settings") { nav.open(ListPage("emulators")) })) } }
     private val leaving = ArrayDeque<AndroidApp>()
     private val uninstalled = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { uninstallNext() }
     private fun uninstallNext() { val x = leaving.removeFirstOrNull() ?: return; runCatching { uninstalled.launch(Intent(Intent.ACTION_DELETE, Uri.parse("package:${x.pkg}"))) } }

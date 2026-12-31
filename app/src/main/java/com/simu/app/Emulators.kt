@@ -1,54 +1,44 @@
 package com.simu.app
 
-import android.content.BroadcastReceiver
+import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.net.Uri
-import android.os.Build
+import android.os.Process
 import android.provider.DocumentsContract
-import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class AndroidApp(val pkg: String, val activity: String, val label: String, val isGame: Boolean) : Entry {
     override val title get() = label
     override val id get() = "android/$pkg"
 }
 
-/** An emulator of its own, beside RetroArch. id is saved in people's settings: never change it. */
+/** An emulator of its own, beside the RetroArch inside Simu. id is saved in people's settings: never change it. */
 class Standalone(val id: String, val title: String, val system: String, val site: String, val about: String, val pkgs: List<String>)
 
 /** What launching came to: null worked, otherwise what to tell the person. */
-class Emulators(private val ctx: Context, private val store: Store) {
+class Emulators(private val ctx: Context, private val store: Store, val retro: RetroFiles) {
     private val pm = ctx.packageManager
-    /** Core names RetroArch says it has; null until it answers (versions before 1.22 or so never do). */
-    private val _cores = MutableStateFlow<Set<String>?>(null)
-    val cores: StateFlow<Set<String>?> = _cores
+    /** The cores RetroArch has here. Others are downloaded when a game first needs them. */
+    val cores: StateFlow<Set<String>> get() = retro.cores
     private val _apps = MutableStateFlow<List<AndroidApp>>(emptyList())
     val apps: StateFlow<List<AndroidApp>> = _apps
 
     private fun installed(pkg: String) = runCatching { pm.getApplicationInfo(pkg, 0).enabled }.getOrDefault(false)
-    val retroArch: String? get() = store.settings["retroarch"].takeIf { it.isNotEmpty() && installed(it) } ?: RETROARCH.firstOrNull(::installed)
     /** The installed package, or null. */
     fun find(s: Standalone): String? = s.pkgs.firstOrNull(::installed)
 
-    init {
-        ContextCompat.registerReceiver(ctx, object : BroadcastReceiver() {
-            override fun onReceive(c: Context, i: Intent) {
-                // Any app can send this, so it only ever picks among names Simu already knows.
-                val known = Systems.all.flatMap { it.cores }.toSet()
-                _cores.value = i.getStringArrayExtra("CORES").orEmpty().map { it.substringBefore("_libretro") }.filter { it in known }.toSet()
-            }
-        }, IntentFilter("com.retroarch.INSTALLED_CORES_RESULT"), ContextCompat.RECEIVER_EXPORTED)
-    }
-
     fun refresh() {
-        retroArch?.let { ctx.sendBroadcast(Intent("com.retroarch.QUERY_INSTALLED_CORES").setClassName(it, "com.retroarch.browser.receiver.InstalledCoresReceiver")) }
+        retro.look()
         val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         _apps.value = pm.queryIntentActivities(i, 0).map { it.activityInfo }.filter { it.packageName != ctx.packageName }.distinctBy { it.packageName }.map { a ->
             @Suppress("DEPRECATION") val game = a.applicationInfo.category == ApplicationInfo.CATEGORY_GAME || a.applicationInfo.flags and ApplicationInfo.FLAG_IS_GAME != 0
@@ -61,7 +51,7 @@ class Emulators(private val ctx: Context, private val store: Store) {
     /** The id of a standalone emulator or a core name: chosen for the game, else for the system, else the best one installed. */
     fun chosen(g: Game): String = store.settings["core:${g.id}"].ifEmpty { chosen(Systems[g.system]!!) }
     fun chosen(s: GameSystem): String = store.settings["core:${s.id}"].ifEmpty {
-        ALONE.firstOrNull { it.system == s.id && (find(it) != null || retroArch == null) }?.id ?: s.cores.firstOrNull { it in _cores.value.orEmpty() } ?: s.cores.first()
+        ALONE.firstOrNull { it.system == s.id && find(it) != null }?.id ?: s.cores.firstOrNull { it in cores.value } ?: s.cores.first()
     }
     fun options(s: GameSystem) = ALONE.filter { it.system == s.id }.map { it.id } + s.cores
 
@@ -79,14 +69,43 @@ class Emulators(private val ctx: Context, private val store: Store) {
             val uri = GameProvider.uri(ctx, g)
             Intent(Intent.ACTION_VIEW).setClassName(pkg, "org.ppsspp.ppsspp.PpssppActivity").setDataAndType(uri, "application/octet-stream").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         } else {
-            val pkg = retroArch ?: error("RetroArch isn't installed. Get it from retroarch.com.")
-            _cores.value?.let { if (with !in it) error("RetroArch doesn't have the core “$with” yet. In RetroArch: Main Menu › Load Core › Download a Core.") }
-            Intent(Intent.ACTION_MAIN).setClassName(pkg, "com.retroarch.browser.retroactivity.RetroActivityFuture")
-                .putExtra("ROM", g.path)
-                .putExtra("LIBRETRO", "/data/data/$pkg/cores/${with}_libretro_android.so")
-                .putExtra("CONFIGFILE", "/storage/emulated/0/Android/data/$pkg/files/retroarch.cfg")
+            if (retro.abi == null) error("RetroArch needs a 64-bit device.")
+            retro.intent(g.path, with, g.title)
         }
-    }.map { it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK) }
+    }.map { if (inside(it)) it else it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK) }
+
+    private fun inside(i: Intent) = i.component?.packageName == ctx.packageName
+
+    /** The core that has to be downloaded before this game can start. */
+    fun missing(g: Game): String? = chosen(g).takeIf { c -> ALONE.none { it.id == c } && !retro.core(c).exists() }
+
+    /** RetroArch is still open: the game in it, blank for its settings, or null. */
+    fun running(): String? {
+        val mark = RetroLink.running(ctx)
+        if (!mark.exists()) return null
+        if (alive()) return mark.readText()
+        val name = mark.readText()
+        mark.delete()
+        store.say("${name.ifEmpty { "RetroArch" }} stopped unexpectedly. RetroArch/logs on this device says more; another core may work better.")
+        return null
+    }
+    private fun alive() = ctx.getSystemService(ActivityManager::class.java).runningAppProcesses.orEmpty().any { it.processName.endsWith(PROCESS) }
+    /** RetroArch has closed its window, but its process is still going away. It must not get the next game. */
+    fun leaving() = alive() && !RetroLink.running(ctx).exists()
+    /** Waits for that. It has saved already, so one that hangs is ended. */
+    suspend fun gone() {
+        withTimeoutOrNull(3000) { while (leaving()) delay(50) } ?: ctx.getSystemService(ActivityManager::class.java).runningAppProcesses.orEmpty().filter { it.processName.endsWith(PROCESS) }.forEach { Process.killProcess(it.pid) }
+    }
+    fun back(from: Context, close: Boolean = false) {
+        from.startActivity(Intent(ctx, RetroActivity::class.java).apply { if (close) action = RetroLink.CLOSE })
+    }
+    /** RetroArch without a game: way leads to a page of its settings, blank is its main menu. */
+    fun openRetroArch(from: Context, way: String = "") {
+        if (running() != null) return back(from)
+        if (leaving()) { store.scope.launch(Dispatchers.Main) { gone(); openRetroArch(from, way) }; return }
+        if (retro.abi == null) return store.say("RetroArch needs a 64-bit device.")
+        runCatching { from.startActivity(retro.intent(null, null, "", way)) }.onFailure { store.say("RetroArch couldn't be opened.") }
+    }
 
     fun launch(from: Context, g: Game): String? {
         val i = intent(g).getOrElse { return it.message }
@@ -141,7 +160,7 @@ class Emulators(private val ctx: Context, private val store: Store) {
             return Intent(Intent.ACTION_MAIN).setClassName(pkg, "xyz.aethersx2.android.EmulationActivity").putExtra("bootPath", uri.toString())
         }
 
-        val RETROARCH = listOf("com.retroarch.aarch64", "com.retroarch", "com.retroarch.ra32")
+        const val PROCESS = ":retroarch"
     }
 }
 

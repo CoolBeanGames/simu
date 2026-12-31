@@ -1,8 +1,9 @@
 # Simu
 
-An Android front end for emulators, styled after the Xbox 360's NXE dashboard. It lists the games in your folders and starts them in RetroArch, in PPSSPP for PSP or in NetherSX2 for PS2. It isn't an emulator and contains no games.
+Your games on Android, styled after the Xbox 360's NXE dashboard. It lists the games in your folders and plays them with RetroArch, which is built in. PSP games can also start in PPSSPP and PS2 games in NetherSX2, when those are installed. It contains no games. Needs a 64-bit device with Android 8 or newer.
 
 - **Games:** choose one folder with a folder per system inside (`snes`, `psx`, `psp`...). An `.m3u` playlist stands for its discs; `.cue` and `.gdi` hide their tracks. Android apps have a section of their own.
+- **RetroArch inside:** its quick menu, settings, core options, controls, cheats and shaders, all in Simu's look. Start and Select together open the menu during a game. Cores are downloaded when a game first needs them. Saves lie in `RetroArch/`, where the separate app has them too.
 - **Achievements:** sign in to RetroAchievements with your user name and web API key.
 - **Account:** the shared Sink account. Play history, favorites and level follow you.
 - **Artwork:** covers, screenshots, logos and square pictures, also for Android games, from pictures on the device, Libretro Thumbnails, RetroAchievements and Google Play; with your own keys also ScreenScraper, SteamGridDB, TheGamesDB and IGDB.
@@ -20,9 +21,17 @@ An Android front end for emulators, styled after the Xbox 360's NXE dashboard. I
 | Command | What it does |
 |---|---|
 | `python tools/test.py` | Every test, on the local Firebase emulator. Screenshots land in `app/build/screens` |
+| `python tools/native.py` | Gets and builds RetroArch, needed before the app is built. `--abi x86_64` also for an Android emulator, then build the app with `-Ppc` |
 | `python tools/failures.py` | What failed in the last run |
 | `python tools/release.py "What is new"` | Tests, builds, tags and publishes. Raise `versionCode` and `versionName` and commit first |
 | `python tools/arcade.py` | Updates the arcade titles |
 
-Code is in this private repo; APKs go to the public `CoolBeanGames/simu-releases`, where the app looks for updates.
+Code is in this repo; APKs go to the public `CoolBeanGames/simu-releases`, where the app looks for updates.
 Signing needs `keystore.properties` and its keystore, which exist only on the owner's PC. **Without that keystore no installed copy can be updated: keep a backup.**
+
+## License
+
+Simu's code is free software under the [GNU General Public License, version 3](LICENSE) or later, without any warranty. As an additional permission, it may be combined with Google's Play services and sign-in libraries.
+The start video, music, sounds and pictures belong to their makers and aren't covered by it.
+
+It contains [RetroArch](https://github.com/libretro/RetroArch) (GPLv3 or later), changed as listed in `tools/native.py` and `native/retroarch`. The cores it downloads have licenses of their own. Simu isn't made or endorsed by the RetroArch team, Microsoft, or any maker of consoles.

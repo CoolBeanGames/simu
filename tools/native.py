@@ -1,0 +1,115 @@
+"""Gets the source of the emulators inside Simu, changes the few lines Simu needs, and builds them.
+
+    python tools/native.py                 everything a release needs (does nothing when it is all there already)
+    python tools/native.py --abi x86_64    also for the Android emulator on a PC
+
+Results go to app/src/main/jniLibs and app/src/main/assets/retroarch, which git ignores. The source stays in native/src, ignored too.
+Every change to an emulator's own files is in EDITS below; Simu's own files for it are in native/<name>."""
+import concurrent.futures, hashlib, os, pathlib, shutil, subprocess, sys, urllib.request, zipfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SRC, LIBS, ASSETS = ROOT / "native/src", ROOT / "app/src/main/jniLibs", ROOT / "app/src/main/assets/retroarch"
+SDK = pathlib.Path(os.environ.get("ANDROID_HOME") or pathlib.Path(os.environ["LOCALAPPDATA"]) / "Android/Sdk")
+NDK = SDK / "ndk/27.2.12479018"
+RETROARCH = "v1.22.2"
+
+# file, what is there, what it becomes. Each must be there exactly once, so a new version of RetroArch can't slip through unnoticed.
+EDITS = [
+    ("input/drivers/android_input.c", "ALooper_pollAll(settings", "ALooper_pollOnce(settings"),     # gone from today's NDK
+    # Simu's keyboard takes the focus for a moment: the game is paused already, and the menu has to go on.
+    ("input/drivers/android_input.c", "static void android_input_poll_main_cmd(void)\n{", "extern bool simu_holds(void);\nstatic void android_input_poll_main_cmd(void)\n{"),
+    ("input/drivers/android_input.c", "      case APP_CMD_LOST_FOCUS:\n         {", "      case APP_CMD_LOST_FOCUS:\n         if (!simu_holds())\n         {"),
+    # Android's Back opens the menu during a game and goes back in it. Some gamepads send the same key for Select: that stays a button.
+    ("input/drivers/android_input.c", "static INLINE void android_input_poll_event_type_key(\n", "extern void simu_back(void);\nstatic INLINE void android_input_poll_event_type_key(\n"),
+    ("input/drivers/android_input.c", "   int keysym   = keycode;\n\n   /* Handle 'duplicate' inputs", "   int keysym   = keycode;\n\n   if (keycode == AKEYCODE_BACK && (source & AINPUT_SOURCE_GAMEPAD) != AINPUT_SOURCE_GAMEPAD && (source & AINPUT_SOURCE_JOYSTICK) != AINPUT_SOURCE_JOYSTICK)\n   {\n      if (action == AKEY_EVENT_ACTION_DOWN && !AKeyEvent_getRepeatCount(event))\n         simu_back();\n      return;\n   }\n\n   /* Handle 'duplicate' inputs"),
+    ("menu/menu_driver.h", "extern menu_ctx_driver_t menu_ctx_rgui;", "extern menu_ctx_driver_t menu_ctx_rgui;\nextern menu_ctx_driver_t menu_ctx_simu;"),
+    ("menu/menu_driver.c", "const menu_ctx_driver_t *menu_ctx_drivers[] = {\n", "const menu_ctx_driver_t *menu_ctx_drivers[] = {\n   &menu_ctx_simu,\n"),
+    ("runloop.c", "\nint runloop_iterate(void)\n{", "\nextern void simu_pump(void);\nint runloop_iterate(void)\n{"),
+    ("runloop.c", "   switch ((enum runloop_state_enum)runloop_check_state(\n", "   simu_pump();\n\n   switch ((enum runloop_state_enum)runloop_check_state(\n"),
+    ("runloop.c", "static enum runloop_state_enum runloop_check_state(\n", "extern enum menu_action simu_action(enum menu_action action);\nstatic enum runloop_state_enum runloop_check_state(\n"),
+    ("runloop.c", "      else if (!menu_driver_iterate(menu_st, p_disp, anim_get_ptr(),\n               settings, action, current_time))",
+                  "      else if (!menu_driver_iterate(menu_st, p_disp, anim_get_ptr(),\n               settings, simu_action(action), current_time))"),
+    ("runloop.c", "\nvoid runloop_msg_queue_push(\n", "\nextern void simu_note(const char *text);\nvoid runloop_msg_queue_push(\n"),
+    ("runloop.c", "      enum message_queue_icon icon,\n      enum message_queue_category category)\n{\n", "      enum message_queue_icon icon,\n      enum message_queue_category category)\n{\n   SIMU_NOTE(msg);\n"),
+    ("runloop.c", "void runloop_task_msg_queue_push(retro_task_t *task, const char *msg,\n      unsigned prio, unsigned duration, bool flush)\n{\n",
+                  "void runloop_task_msg_queue_push(retro_task_t *task, const char *msg,\n      unsigned prio, unsigned duration, bool flush)\n{\n   SIMU_NOTE(msg);\n"),
+    ("pkg/android/phoenix-common/jni/Android.mk", "$(RARCH_DIR)/griffin/griffin_cpp.cpp\n", "$(RARCH_DIR)/griffin/griffin_cpp.cpp \\\n\t\t\t\t\t\t\t$(RARCH_DIR)/simu.c\n"),
+    ("pkg/android/phoenix-common/jni/Android.mk", "LOCAL_C_INCLUDES := \\\n", "LOCAL_C_INCLUDES := $(LOCAL_PATH)/$(RARCH_DIR) \\\n"),
+    # 16 KB pages: newer devices load nothing else.
+    ("pkg/android/phoenix-common/jni/Android.mk", "LOCAL_LDLIBS += -lOpenSLES -lz\n", "LOCAL_LDLIBS += -lOpenSLES -lz\nLOCAL_LDFLAGS += -Wl,-z,max-page-size=16384\n"),
+]
+# What RetroArch needs from its download server before it can start: names of cores, gamepads, touch controls. The rest it gets by itself.
+PACKS = {"info": None, "autoconfig": ("android/",), "overlays": ("gamepads/neo-retropad/", "gamepads/neo-retropad.cfg", "gamepads/flat/", "gamepads/flat.cfg")}
+
+
+def run(*cmd, cwd=None, log=None):
+    done = subprocess.run([str(c) for c in cmd], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+    if log: log.write_text(done.stdout, encoding="utf-8")
+    if done.returncode:
+        bad = [i for i, l in enumerate(done.stdout.splitlines()) if "error" in l.lower()]
+        lines = done.stdout.splitlines()
+        sys.exit("\n".join(sum((lines[i:i + 4] for i in bad[:12]), []) or lines[-30:]) + f"\nFailed: {' '.join(map(str, cmd))[:200]}")
+    return done.stdout
+
+
+def stamp(*parts):
+    h = hashlib.sha256()
+    for p in parts: h.update(p.read_bytes() if isinstance(p, pathlib.Path) else repr(p).encode())
+    return h.hexdigest()
+
+
+def retroarch(abis):
+    src, own = SRC / "retroarch", ROOT / "native/retroarch/simu.c"
+    want = stamp(RETROARCH, EDITS, own)
+    todo = [a for a in abis if not (f := LIBS / a / "retroarch.stamp").exists() or f.read_text() != want or not (LIBS / a / "libretroarch-activity.so").exists()]
+    if not todo: return print("RetroArch: up to date")
+    if not (src / ".git").exists():
+        print("RetroArch: getting the source", flush=True)
+        SRC.mkdir(parents=True, exist_ok=True)
+        run("git", "-c", "core.autocrlf=false", "-c", "core.longpaths=true", "clone", "-q", "--depth", "1", "-b", RETROARCH, "https://github.com/libretro/RetroArch.git", src)
+        run("git", "config", "core.autocrlf", "false", cwd=src)
+    # Only files whose text changes are written, so what didn't change isn't compiled again.
+    texts = {}
+    for name, old, new in EDITS:
+        t = texts.get(name) or run("git", "show", f"HEAD:{name}", cwd=src).replace("\r\n", "\n")
+        if t.count(old) != 1: sys.exit(f"{name}: expected once, found {t.count(old)} times:\n{old}")
+        texts[name] = t.replace(old, new)
+    texts["runloop.c"] = "extern void simu_note(const char *text);\n#define SIMU_NOTE(msg) simu_note(msg)\n" + texts["runloop.c"]
+    texts["simu.c"] = own.read_text(encoding="utf-8")
+    for name, t in texts.items():
+        f = src / name
+        if not f.exists() or f.read_bytes() != t.encode(): f.write_bytes(t.encode())
+    jni = src / "pkg/android/phoenix-common"
+    for a in todo:
+        print(f"RetroArch: building for {a}", flush=True)
+        run(NDK / "ndk-build.cmd", f"-j{os.environ.get('JOBS', 3)}", "NDK_PROJECT_PATH=.", "APP_BUILD_SCRIPT=jni/Android.mk", "NDK_APPLICATION_MK=jni/Application.mk",
+            f"APP_ABI={a}", "APP_PLATFORM=android-26", cwd=jni, log=SRC / f"retroarch-{a}.log")
+        (LIBS / a).mkdir(parents=True, exist_ok=True)
+        shutil.copy(jni / f"libs/{a}/libretroarch-activity.so", LIBS / a)
+        (LIBS / a / "retroarch.stamp").write_text(want)
+
+
+def packs():
+    def get(name):
+        to = ASSETS / f"{name}.zip"
+        if to.exists(): return
+        raw = SRC / f"{name}.zip"
+        raw.parent.mkdir(parents=True, exist_ok=True)
+        if not raw.exists():
+            q = urllib.request.Request(f"https://buildbot.libretro.com/assets/frontend/{name}.zip", headers={"User-Agent": "simu-build"})
+            with urllib.request.urlopen(q, timeout=60) as r: data = r.read()
+            raw.write_bytes(data)
+        ASSETS.mkdir(parents=True, exist_ok=True)
+        keep = PACKS[name]
+        with zipfile.ZipFile(raw) as z, zipfile.ZipFile(to, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as out:
+            names = [n for n in z.namelist() if not n.endswith("/") and (keep is None or n.startswith(keep))]
+            if not names: sys.exit(f"{name}.zip has nothing of {keep}")
+            for n in names: out.writestr(zipfile.ZipInfo(n, (2020, 1, 1, 0, 0, 0)), z.read(n), zipfile.ZIP_DEFLATED)
+        print(f"{name}: {len(names)} files, {to.stat().st_size // 1024} KB")
+    with concurrent.futures.ThreadPoolExecutor(3) as ex: list(ex.map(get, PACKS))
+
+
+if __name__ == "__main__":
+    extra = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "--abi"]
+    packs()
+    retroarch(["arm64-v8a", *extra])

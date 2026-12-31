@@ -11,3 +11,7 @@ __pycache__/
 hs_err_pid*.log
 
 firebase-export-*/
+
+native/src/
+app/src/main/jniLibs/
+app/src/main/assets/retroarch/

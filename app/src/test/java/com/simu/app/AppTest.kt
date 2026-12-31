@@ -49,6 +49,7 @@ abstract class UiTest {
 
     @Before fun files() {
         a.files.value = true
+        org.robolectric.util.ReflectionHelpers.setStaticField(android.os.Build::class.java, "SUPPORTED_ABIS", arrayOf("arm64-v8a", "armeabi-v7a"))
         for (n in listOf("snes/Super Metroid (USA).sfc", "snes/Chrono Trigger (USA).sfc", "snes/Legend of Zelda, The - A Link to the Past (USA).sfc", "snes/EarthBound (USA).sfc", "snes/Donkey Kong Country (USA).sfc", "snes/F-Zero (USA).sfc",
             "psx/Final Fantasy VII (USA) (Disc 1).chd", "psx/Final Fantasy VII (USA) (Disc 2).chd", "psx/Crash Bandicoot (USA).chd", "psp/Lumines (USA).iso", "gba/Metroid Fusion (USA).gba", "arcade/mslug.zip", "genesis/Sonic The Hedgehog (USA).md", "n64/Super Mario 64 (USA).z64"))
             File(root, n).run { parentFile!!.mkdirs(); writeText(n) }
@@ -80,6 +81,8 @@ abstract class UiTest {
         ui.waitUntil(10_000) { !store.library.value.scanning && store.library.value.games.isNotEmpty() }
     }
     protected fun install(vararg p: String) = p.forEach { shadowOf(a.packageManager).installPackage(android.content.pm.PackageInfo().apply { packageName = it; applicationInfo = android.content.pm.ApplicationInfo().apply { packageName = it; enabled = true } }) }
+    /** Cores that are on the device already. */
+    protected fun cores(vararg names: String) { names.forEach { a.app.emulators.retro.core(it).run { parentFile!!.mkdirs(); writeText(it) } }; a.app.emulators.refresh() }
     protected fun started(): Intent = shadowOf(a).nextStartedActivity
     /** Scrolls the open popup to a line. */
     protected fun see(t: String) { ui.waitForIdle(); if (ui.onAllNodesWithText(t).fetchSemanticsNodes().isEmpty()) ui.onAllNodes(hasScrollAction()).onLast().performScrollToNode(hasText(t)); ui.waitForIdle() }
@@ -97,7 +100,7 @@ class GamesUiTest : UiTest() {
     }
 
     @Test fun aGamepadReachesAGameAndStartsRetroArch() {
-        install("com.retroarch.aarch64"); load()
+        cores("snes9x"); load()
         press(down); assertEquals(1, a.nav.tab); shot("03-games")
         ui.onAllNodesWithText("Super Nintendo").onFirst().assertIsDisplayed()
         press(A); assertEquals(SystemPage("snes"), a.nav.pages.last()); shot("04-system")
@@ -105,9 +108,10 @@ class GamesUiTest : UiTest() {
         press(Y); assertTrue(store.stats.value.fav("snes/Donkey Kong Country (USA).sfc"))
         press(A)
         val i = started()
-        assertEquals("com.retroarch.aarch64", i.component!!.packageName); assertEquals("com.retroarch.browser.retroactivity.RetroActivityFuture", i.component!!.className)
+        assertEquals("inside Simu", a.packageName, i.component!!.packageName); assertEquals("com.simu.app.RetroActivity", i.component!!.className); assertEquals(0, i.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK)
         assertEquals(File(root, "snes/Donkey Kong Country (USA).sfc").path, i.getStringExtra("ROM"))
-        assertEquals("/data/data/com.retroarch.aarch64/cores/snes9x_libretro_android.so", i.getStringExtra("LIBRETRO"))
+        assertTrue(File(i.getStringExtra("LIBRETRO")!!).run { exists() && name == "snes9x_libretro_android.so" })
+        assertTrue(File(i.getStringExtra("CONFIGFILE")!!).readLines().containsAll(listOf("menu_driver = \"simu\"", "quit_on_close_content = \"1\"", "menu_swap_ok_cancel_buttons = \"true\"")))
         // Half an hour later the person is back.
         assertTrue(a.app.emulators.ended(System.currentTimeMillis() + 1800_000))
         assertEquals(1, store.stats.value.games["snes/Donkey Kong Country (USA).sfc"]!!.times)
@@ -133,20 +137,65 @@ class GamesUiTest : UiTest() {
     }
 
     @Test fun installedCoresDecide() {
-        install("com.retroarch"); load()
-        a.sendBroadcast(Intent("com.retroarch.INSTALLED_CORES_RESULT").putExtra("CORES", arrayOf("bsnes_libretro_android.so", "evil_libretro_android.so")))
-        shadowOf(android.os.Looper.getMainLooper()).idle()
+        load(); assertEquals("snes9x", a.app.emulators.chosen(Systems["snes"]!!))
+        cores("bsnes")
         assertEquals(setOf("bsnes"), a.app.emulators.cores.value)
         assertEquals("bsnes", a.app.emulators.chosen(Systems["snes"]!!))
-        val e = a.app.emulators.launch(a, store.library.value.bySystem["gba"]!!.first())
-        assertTrue(e!!, "mgba" in e); assertNull(shadowOf(a).nextStartedActivity)
+        val snes = store.library.value.bySystem["snes"]!!.first(); assertNull(a.app.emulators.missing(snes))
+        store.settings["core:snes"] = "snes9x"; assertEquals("the person's choice comes first", "snes9x", a.app.emulators.missing(snes))
+        ui.runOnUiThread { a.nav.open(ListPage("core:snes")) }; ui.waitForIdle(); shot("89-cores")
+        ui.runOnUiThread { a.nav.back(); a.nav.open(ListPage("retroarch")) }; ui.waitForIdle(); shot("90-retroarch")
+        ui.onNodeWithText("Controllers").performClick(); assertEquals("settings/input_settings", started().getStringExtra(RetroLink.WAY)); assertEquals("no game", "", store.settings["session"])
+    }
+
+    @Test fun aMissingCoreIsDownloadedAndThenTheGameStarts() {
+        load(); val g = store.library.value.bySystem["gba"]!!.single()
+        ui.runOnUiThread { a.play(g) }; waitText("couldn't be downloaded"); shot("91-no-core"); assertNull(shadowOf(a).nextStartedActivity); press(A)
+        val asked = java.util.Collections.synchronizedList(ArrayList<String>()); val go = java.util.concurrent.CountDownLatch(1)
+        TestApp.web = { url ->
+            asked += url; go.await(10, java.util.concurrent.TimeUnit.SECONDS)
+            ByteArrayInputStream(java.io.ByteArrayOutputStream().also { o -> java.util.zip.ZipOutputStream(o).use { z -> z.putNextEntry(java.util.zip.ZipEntry("mgba_libretro_android.so")); z.write(ByteArray(300_000) { 7 }) } }.toByteArray())
+        }
+        ui.runOnUiThread { a.play(g) }; waitText("Getting the core"); shot("92-core-progress"); go.countDown()
+        ui.waitUntil(10_000) { shadowOf(a).peekNextStartedActivity() != null }
+        assertEquals(listOf("https://buildbot.libretro.com/nightly/android/latest/arm64-v8a/mgba_libretro_android.so.zip"), asked)
+        assertEquals(300_000L, File(started().getStringExtra("LIBRETRO")!!).length()); assertNull(a.nav.ask)
+        // The next time nothing is downloaded.
+        ui.runOnUiThread { a.play(g) }; assertEquals(g.path, started().getStringExtra("ROM")); assertEquals(1, asked.size)
+    }
+
+    @Test fun aGameThatStillRunsIsOfferedAgain() {
+        val mark = RetroLink.running(a); mark.writeText("Chrono Trigger")
+        assertNull("its process is gone: a core crashed", a.app.emulators.running()); assertFalse(mark.exists())
+        mark.writeText("Chrono Trigger"); cores("snes9x"); load()
+        shadowOf(a.getSystemService(android.app.ActivityManager::class.java)).setProcesses(listOf(android.app.ActivityManager.RunningAppProcessInfo("com.simu.app:retroarch", 5, null)))
+        store.settings["session"] = "1 snes/Chrono Trigger (USA).sfc"; ui.runOnUiThread { a.app.resumed() }; assertTrue("it isn't over", store.settings["session"].isNotEmpty())
+        ui.runOnUiThread { a.play(store.library.value.bySystem["snes"]!!.first()) }; waitText("Chrono Trigger is still open"); shot("93-still-open"); assertNull(shadowOf(a).nextStartedActivity)
+        press(A); started().let { assertEquals("com.simu.app.RetroActivity", it.component!!.className); assertNull(it.action); assertNull(it.getStringExtra("ROM")) }
+        ui.runOnUiThread { a.play(store.library.value.bySystem["snes"]!!.first()) }; ui.waitForIdle(); press(down, A); assertEquals(RetroLink.CLOSE, started().action)
+    }
+
+    @Test fun retroArchsMenuLooksLikeSimu() {
+        val sent = ArrayList<Triple<Int, Int, String?>>()
+        fun page(vararg extra: Pair<String, Any>) = RetroPage.of(org.json.JSONObject(mapOf("alive" to 1, "game" to 1, "title" to "Quick Menu", "label" to "content_settings", "quick" to 1, "depth" to 2, "bottom" to 1, "size" to 9, "sel" to 0, "from" to 0,
+            "rows" to org.json.JSONArray(listOf("Resume" to "", "Restart" to "", "Close Content" to "", "Take Screenshot" to "", "State Slot" to "0", "Save State" to "", "Load State" to "", "Core Options" to "", "Controls" to "").map { (t, v) -> org.json.JSONObject(mapOf("t" to t, "s" to "What “$t” does", "v" to v, "l" to t.lowercase())) })) + extra).toString())
+        val now = androidx.compose.runtime.mutableStateOf(page())
+        ui.runOnUiThread { a.setContentView(androidx.compose.ui.platform.ComposeView(a).apply { setBackgroundColor(0xFF2255AA.toInt()); setContent { RetroMenu(now.value, store.settings) { w, n, t -> sent += Triple(w, n, t) } } }) }
+        ui.waitForIdle(); shot("94-quick-menu"); ui.onNodeWithText("Save State").assertIsDisplayed()
+        ui.onNodeWithText("Save State").performClick(); assertEquals(listOf(Triple(Retro.SELECT, 5, null), Triple(Retro.ACTION, Retro.OK, null)), sent); sent.clear()
+        now.value = page("sel" to 8); ui.waitForIdle(); ui.onNodeWithText("Controls").assertIsDisplayed()
+        ui.onNodeWithText("Resume").performClick(); assertEquals("the hint, the row is scrolled away", Triple(Retro.ACTION, Retro.CANCEL, null), sent.single()); sent.clear()
+        now.value = page("message" to "[3 seconds remaining]\n\nPress a button for\nB Button (down)"); ui.waitForIdle(); shot("95-bind"); now.value = page()
+        now.value = page("ask" to "Username", "typed" to "me"); ui.waitForIdle(); shot("96-type"); ui.onNodeWithTag("text").performTextInput("and"); ui.onNodeWithTag("text").performImeAction(); ui.waitForIdle()
+        assertEquals(listOf(Triple(Retro.TEXT, 0, "meand")), sent); sent.clear()
+        now.value = page("game" to 0, "quick" to 0, "title" to "Video", "note" to "Downloading: mgba 42%"); ui.waitForIdle(); shot("97-settings")
     }
 
     @Test fun pspOpensInPpssppAndPlaylistsStandForTheirDiscs() {
         load()
         assertEquals(listOf("Crash Bandicoot", "Final Fantasy VII"), store.library.value.bySystem["psx"]!!.map { it.title })
         val g = store.library.value.bySystem["psp"]!!.single()
-        assertTrue("PPSSPP isn't installed" in a.app.emulators.launch(a, g)!!)
+        assertEquals("without PPSSPP", "ppsspp", a.app.emulators.missing(g))
         install("org.ppsspp.ppsspp")
         assertNull(a.app.emulators.launch(a, g))
         val i = started()
@@ -467,7 +516,7 @@ class ToolsUiTest : UiTest() {
         ui.runOnUiThread { a.nav.ask = Progress("Convert to CHD", Icons.Default.Compress, w) { stopped++ } }; waitText("42%"); press(down, A); assertEquals(1, stopped)
         ui.runOnUiThread { a.nav.ask = Progress("Convert to CHD", Icons.Default.Compress, w) {} }; waitText("42%"); w.value = null; ui.waitUntil(5000) { a.nav.ask == null }
         // A game that can't start says why, until it is read.
-        ui.runOnUiThread { a.play(psx.first()) }; waitText("RetroArch isn't installed"); shot("28-problem"); press(A); assertNull(a.nav.ask)
+        ui.runOnUiThread { a.play(psx.first()) }; waitText("couldn't be downloaded"); shot("28-problem"); press(A); assertNull(a.nav.ask)
     }
 
     @Test fun everyWayToOpenTheMenu() {
@@ -657,7 +706,7 @@ class ArtUiTest : UiTest() {
         assertNull(Emulators.netherIntent("x", "/data/ps2/a.iso", "/data/ps2"))
         File(root, "ps2").mkdirs(); File(root, "ps2/Ico (USA).iso").writeText("ico"); load()
         val g = store.library.value.bySystem["ps2"]!!.single(); val sys = Systems["ps2"]!!
-        assertEquals("without RetroArch", "nethersx2-app", a.app.emulators.chosen(sys)); install("com.retroarch"); assertEquals("armsx2", a.app.emulators.chosen(sys))
+        assertEquals("without NetherSX2", "armsx2", a.app.emulators.chosen(sys))
         install("xyz.aethersx2.android"); assertEquals("nethersx2-app", a.app.emulators.chosen(sys)); assertEquals("NetherSX2 (standalone)", coreName("nethersx2-app"))
         ui.runOnUiThread { a.play(g) }; waitText("Once, before the first game"); shot("59-nethersx2"); assertNull(shadowOf(a).nextStartedActivity)
         choose("Done, play Ico"); assertEquals("1", store.settings["nether.told"]); waitText("SD card"); press(A)
