@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -403,6 +404,8 @@ sealed interface Ask
 class Choose(val title: String, val text: String = "", val icon: ImageVector = Icons.Default.Tune, val items: List<Item>) : Ask
 class Type(val title: String, val text: String = "", val start: String = "", val secret: Boolean = false, val done: (String) -> Unit) : Ask
 /** Something that is running; closes by itself when work becomes null. B hides it, and the work goes on. */
+/** Waits for a button of the gamepad: MainActivity hands it over before anything else hears it. Buttons are RetroArch's (RetroPad). */
+class Press(val title: String, val text: String = "", val skip: (() -> Unit)? = null, val heard: (Int) -> Unit) : Ask
 class Progress(val title: String, val icon: ImageVector, val work: StateFlow<Work?>, val stop: () -> Unit) : Ask
 
 /** The round green badge of popups and messages. */
@@ -443,6 +446,16 @@ private val BAND = listOf(Color(0xFF5D665C), Color(0xFF363D36), Color(0xFF232823
             if (ask.text.isNotEmpty()) T(ask.text, 13.sp, look.dim, lines = 9)
             val sel = remember(ask) { mutableIntStateOf(0) }
             Menu(ask.items.map { x -> Item(x.title, x.detail, x.value, x.image, x.head, x.onClick?.let { { close(); it() } }) }, sel, Modifier.weight(1f, false), true) { if (it == Pad.B || it == Pad.START) close(); true }
+        }
+        is Press -> Popup(ask.title, Icons.Default.SportsEsports, close, emptyList()) {
+            // The gamepad can't close it, so it closes by itself.
+            var left by remember(ask) { mutableIntStateOf(10) }
+            LaunchedEffect(ask) { while (left > 0) { kotlinx.coroutines.delay(1000); left-- }; close() }
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Spinner(26.dp)
+                T(listOf(ask.text, "Closes in $left s").filter { it.isNotEmpty() }.joinToString("\n"), 14.sp, look.dim, lines = 4, modifier = Modifier.weight(1f))
+            }
+            Menu(listOfNotNull(ask.skip?.let { Item("Skip", "Touch here to leave this one as it is") { close(); it() } }, Item("Cancel", if (ask.skip == null) "Touch here" else "", onClick = close)), remember(ask) { mutableIntStateOf(0) }, Modifier.weight(1f, false), true) { true }
         }
         is Progress -> {
             val w by ask.work.collectAsState()

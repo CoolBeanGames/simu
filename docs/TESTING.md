@@ -14,6 +14,16 @@ Friends, search, feeds and "listening to" work without this. "Now playing" and S
 ## 1. RetroArch inside Simu
 - Start a SNES or GBA game. It opens inside Simu. Open the menu with the button you set (or Back): it has Simu's look.
 - Save a state, load it, change the core's options, close the game: you are back in Simu, and the time played went up.
+- Save State in that menu, then stay on Load State or open State Slot: a picture of the scene, with its date. States made before 0.19.0 have none.
+- Hold the phone upright: Simu and the game stay in landscape.
+
+## Controls
+- Options (Start) on a system, "Controls": change one button by pressing another. Start a game of it and try. "Set all buttons" goes through all of them.
+- The same in the options of one game: only that game changes. "Use the controls of ..." undoes it.
+- Try the triggers and a stick as an answer, and "Stick as D-pad" in a SNES game.
+- Change something under Controls in RetroArch's menu during that game, close the game: Simu's page shows it too.
+
+## RetroArch's settings
 - Settings, RetroArch: every setting of RetroArch is there.
 
 ## 2. PSP

@@ -170,6 +170,7 @@ open class App : Application() {
     lateinit var store: Store
     lateinit var ra: RetroAchievements
     lateinit var art: ArtStore
+    lateinit var buttons: ButtonSetups
     lateinit var emulators: Emulators
     lateinit var drive: DriveSync
     lateinit var account: AccountStore
@@ -203,7 +204,8 @@ open class App : Application() {
         store = Store(this)
         ra = RetroAchievements(this, store, http)
         art = ArtStore(this, store, ra, http) { emulators.apps.value }
-        emulators = Emulators(this, store, RetroFiles(this, store, ::download))
+        buttons = ButtonSetups(this)
+        emulators = Emulators(this, store, RetroFiles(this, store, ::download), buttons)
         psp = PspSaves(this, store, emulators.retro)
         drive = DriveSync(this, store, http)
         val (a, o) = projects()
@@ -241,6 +243,7 @@ open class App : Application() {
         store.settings["core:${from.id}"].let { if (it.isNotEmpty()) store.settings["core:${to.id}"] = it }
         art.copy(from, to)
         songs.copy(from, to)
+        buttons.copy(from.id, to.id)
     }
 
     /** Games that were converted to CHD somewhere else, such as on a PC: what belonged to the old file goes along, once. */
@@ -250,7 +253,7 @@ open class App : Application() {
         val new = games.filter { it.file.extension.equals("chd", true) && it.id !in known }
         for (g in new) if (Kind.entries.none { art.art(g, it) != null }) {
             val from = Chd.SOURCES.map { x -> Game(g.system, g.path.dropLast(3) + x, g.rel.dropLast(3) + x) }
-            from.firstOrNull { o -> store.stats.value.fav(o.id) || store.settings["core:${o.id}"].isNotEmpty() || songs.of(o) != null || Kind.entries.any { art.art(o, it) != null } }?.let { inherit(it, g) }
+            from.firstOrNull { o -> store.stats.value.fav(o.id) || store.settings["core:${o.id}"].isNotEmpty() || songs.of(o) != null || buttons.has(o.id) || Kind.entries.any { art.art(o, it) != null } }?.let { inherit(it, g) }
         }
         if (new.isNotEmpty()) seen.appendText(new.joinToString("") { it.id + "\n" })
     }

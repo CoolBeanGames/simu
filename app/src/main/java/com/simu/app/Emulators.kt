@@ -28,7 +28,7 @@ data class AndroidApp(val pkg: String, val activity: String, val label: String, 
 class Standalone(val id: String, val title: String, val system: String, val site: String, val about: String, val pkgs: List<String>, val first: Boolean)
 
 /** What launching came to: null worked, otherwise what to tell the person. */
-class Emulators(private val ctx: Context, private val store: Store, val retro: RetroFiles) {
+class Emulators(private val ctx: Context, private val store: Store, val retro: RetroFiles, private val buttons: ButtonSetups) {
     private val pm = ctx.packageManager
     /** The cores RetroArch has here. Others are downloaded when a game first needs them. */
     val cores: StateFlow<Set<String>> get() = retro.cores
@@ -73,7 +73,7 @@ class Emulators(private val ctx: Context, private val store: Store, val retro: R
         } else {
             if (retro.abi == null) error("RetroArch needs a 64-bit device.")
             if (g.system == "gc" && isWii(g.file)) error("This is a Wii disc. Simu plays GameCube games only.")
-            retro.intent(g.path, with, g.title)
+            retro.intent(g.path, with, g.title).putExtra(RetroLink.BUTTONS, arrayOf(buttons.file(g.id).path, buttons.file(buttons.console(g.system)).path, buttons.namesFile(with, g.system).path))
         }
     }.map { if (inside(it)) it else it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK) }
 

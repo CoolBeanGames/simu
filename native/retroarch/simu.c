@@ -20,6 +20,7 @@
 #include "menu/menu_entries.h"
 #include "menu/menu_input.h"
 #include "input/input_driver.h"
+#include "input/input_remapping.h"
 #include "configuration.h"
 #include "command.h"
 #include "content.h"
@@ -78,9 +79,9 @@ static void num(buf_t *b, const char *key, long v)
    snprintf(t, sizeof(t), "\"%s\":%ld,", key, v);
    lit(b, t);
 }
-static void str(buf_t *b, const char *key, const char *s)
+static void item(buf_t *b, const char *s)
 {
-   lit(b, "\""); lit(b, key); lit(b, "\":\"");
+   lit(b, "\"");
    for (; s && *s; s++)
    {
       unsigned char c = (unsigned char)*s;
@@ -90,6 +91,11 @@ static void str(buf_t *b, const char *key, const char *s)
       else put(b, s, 1);
    }
    lit(b, "\",");
+}
+static void str(buf_t *b, const char *key, const char *s)
+{
+   lit(b, "\""); lit(b, key); lit(b, "\":");
+   item(b, s);
 }
 static void close_with(buf_t *b, char c)
 {
@@ -109,12 +115,36 @@ static bool alive(void)         { return (menu_state_get_ptr()->flags & MENU_ST_
 static bool playing(void)       { return (runloop_state_get_ptr()->flags & RUNLOOP_FLAG_CORE_RUNNING) && !string_is_empty(path_get(RARCH_PATH_CONTENT)); }
 static bool quick(void)         { return playing() && string_is_equal(top(), msg_hash_to_str(MENU_ENUM_LABEL_CONTENT_SETTINGS)); }
 
+/* The save state a row is about: its slot, -1 for the automatic one, -2 for none. In the list of slots every row is one. */
+static int slot_of(const char *label, size_t i, bool *list)
+{
+   *list = label && string_to_unsigned(label) == MENU_ENUM_LABEL_STATE_SLOT;
+   if (*list)
+      return (int)i - 1;
+   if (label && (  string_is_equal(label, msg_hash_to_str(MENU_ENUM_LABEL_STATE_SLOT))
+                || string_is_equal(label, msg_hash_to_str(MENU_ENUM_LABEL_SAVE_STATE))
+                || string_is_equal(label, msg_hash_to_str(MENU_ENUM_LABEL_LOAD_STATE))))
+      return config_get_ptr()->ints.state_slot;
+   return -2;
+}
+
 static void build(buf_t *b, retro_time_t now)
 {
    struct menu_state *st = menu_state_get_ptr();
    lit(b, "{");
    num(b, "alive", alive());
    num(b, "game", playing());
+   if (playing())
+   {
+      /* What the core calls the buttons of its console, in RetroArch's order. Empty for those it doesn't use. */
+      rarch_system_info_t *sys = &runloop_state_get_ptr()->system;
+      size_t i;
+      lit(b, "\"pad\":[");
+      for (i = 0; i < RARCH_FIRST_CUSTOM_BIND + 8; i++)
+         item(b, sys->input_desc_btn[0][i]);
+      close_with(b, ']');
+      lit(b, ",");
+   }
    if (alive() && !*way)
    {
       char title[512];
@@ -131,6 +161,18 @@ static void build(buf_t *b, retro_time_t now)
       num(b, "bottom", bottom);
       num(b, "size", (long)n);
       num(b, "sel", (long)sel);
+      if (playing() && sel < n)
+      {
+         bool list;
+         int slot = slot_of(l->list[sel].label, sel, &list);
+         if (slot > -2)
+         {
+            /* The app looks for the files itself: they are written a moment after the menu asked for them. */
+            str(b, "states", runloop_state_get_ptr()->name.savestate);
+            num(b, "slot", slot);
+            num(b, "slots", list);
+         }
+      }
       from = sel > ROWS ? sel - ROWS : 0;
       to   = sel + ROWS < n ? sel + ROWS : n;
       num(b, "from", (long)from);
@@ -246,6 +288,19 @@ static void typed(const char *text, bool cancel)
    }
    else
       input_keyboard_event(true, RETROK_RETURN, '\n', 0, RETRO_DEVICE_KEYBOARD);
+}
+
+/* The app's button setups: for this game, and for all games of its console. RetroArch saves what is changed in its menu to the one in use. */
+static char remaps[2][PATH_MAX_LENGTH];
+bool simu_remap(int which)
+{
+   bool ok;
+   config_file_t *c = *remaps[which] ? config_file_new_from_path_to_string(remaps[which]) : NULL;
+   if (!c)
+      return false;
+   ok = input_remapping_load_file(c, remaps[which]);
+   config_file_free(c);
+   return ok;
 }
 
 /* Once per frame, before anything else. */
@@ -442,6 +497,16 @@ JNIEXPORT void JNICALL Java_com_simu_app_Retro_agent(JNIEnv *env, jobject self, 
       n = sizeof(agent) - 1;
    (*env)->GetByteArrayRegion(env, text, 0, n, (jbyte*)agent);
    agent[n] = '\0';
+}
+
+/* Before RetroArch starts: where the setup for the game (0) or the console (1) is, whether there is one or not. */
+JNIEXPORT void JNICALL Java_com_simu_app_Retro_remap(JNIEnv *env, jobject self, jint which, jbyteArray path)
+{
+   jsize n = (*env)->GetArrayLength(env, path);
+   if (which < 0 || which > 1 || n >= PATH_MAX_LENGTH)
+      return;
+   (*env)->GetByteArrayRegion(env, path, 0, n, (jbyte*)remaps[which]);
+   remaps[which][n] = '\0';
 }
 
 JNIEXPORT void JNICALL Java_com_simu_app_Retro_hold(JNIEnv *env, jobject self, jboolean on)

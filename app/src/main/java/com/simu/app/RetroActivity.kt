@@ -2,6 +2,7 @@ package com.simu.app
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.graphics.Color.TRANSPARENT
 import android.graphics.drawable.ColorDrawable
 import android.net.ConnectivityManager
@@ -12,18 +13,22 @@ import android.view.KeyEvent
 import android.view.WindowManager.LayoutParams
 import androidx.activity.ComponentDialog
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -34,7 +39,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.DateFormat
+import java.util.Date
 import kotlin.system.exitProcess
 
 /**
@@ -51,6 +59,7 @@ class RetroActivity : RetroActivityCamera() {
     override fun onCreate(saved: Bundle?) {
         RetroLink.running(this).writeText(intent.getStringExtra(RetroLink.TITLE).orEmpty())
         achievements()
+        intent.getStringArrayExtra(RetroLink.BUTTONS)?.let { f -> runCatching { for (i in 0..1) Retro.remap(i, f[i].encodeToByteArray()) } }
         super.onCreate(saved)
         window.addFlags(LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
@@ -68,6 +77,9 @@ class RetroActivity : RetroActivityCamera() {
         }.onFailure { Log.w("RetroActivity", it) }.getOrDefault("")
         runCatching { val t = File(f.path + ".ra"); t.writeText(RetroFiles.merge(f.readLines(), mapOf("cheevos_custom_host" to host)).joinToString("\n", postfix = "\n")); t.replace(f) }.onFailure { Log.w("RetroActivity", it) }
     }
+
+    /** Always landscape, also when a setting of RetroArch says otherwise. */
+    override fun setRequestedOrientation(o: Int) = super.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
 
     /** Simu wants it to stop, or the same game was chosen again. */
     override fun onNewIntent(i: Intent) {
@@ -101,8 +113,15 @@ class RetroActivity : RetroActivityCamera() {
         }
     }
 
+    /** The controls page in Simu calls the buttons what the core calls them. */
+    private fun names(pad: List<String>) {
+        val f = File(intent.getStringArrayExtra(RetroLink.BUTTONS)?.getOrNull(2) ?: return)
+        if (pad.any(String::isNotBlank)) runCatching { val t = pad.joinToString("\n") { it.replace('\n', ' ') }; if (!f.exists() || f.readText() != t) { f.parentFile!!.mkdirs(); f.writeText(t) } }
+    }
+
     private fun show(p: RetroPage) {
         val old = page.value
+        if (p.pad != old.pad) names(p.pad)
         page.value = p
         // Without a game there is always something of Simu to see, also while RetroArch starts.
         val on = p.alive || (!p.game && intent.getStringExtra("ROM") == null)
@@ -199,6 +218,7 @@ class RetroActivity : RetroActivityCamera() {
                     Hints(Pad.A to "Select", Pad.B to if (p.quick) "Resume" else "Back", Pad.Y to if (p.quick) "All of RetroArch" else "Search", Pad.START to "Default")
                 }
             }
+            if (p.alive && !p.opening && p.game && p.slot != null && p.ask == null && p.message.isEmpty()) StateView(p.states, p.slot, Modifier.align(Alignment.CenterEnd).fillMaxWidth(.38f))
             // Help, or a question such as "press a button".
             if (p.message.isNotEmpty()) {
                 fun done() = act(Retro.OK)
@@ -220,14 +240,37 @@ class RetroActivity : RetroActivityCamera() {
     } }
 }
 
+private fun moment(t: Long): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(t))
+private fun slotName(slot: Int) = if (slot < 0) "Automatic state" else "Slot $slot"
+
+/** What is in the slot the selection is about: the game at that moment, and when that was. */
+@Composable private fun StateView(states: String, slot: Int, modifier: Modifier) {
+    // Looked for again and again: a new state is written while the menu is open.
+    val found by produceState<Pair<Int, SaveState?>?>(null, states, slot) {
+        while (true) { value = withContext(Dispatchers.IO) { slot to SaveState.of(states, slot) }; delay(500) }
+    }
+    val s = found?.takeIf { it.first == slot } ?: return
+    Column(modifier.safeDrawingPadding().padding(end = 20.dp).clickable(remember { MutableInteractionSource() }, null) {}, horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.fillMaxWidth().aspectRatio(4 / 3f).clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = .75f)).border(2.dp, Color.White.copy(alpha = .85f), RoundedCornerShape(6.dp)), Alignment.Center) {
+            val x = s.second
+            if (x?.picture != null) Picture(x.picture, Modifier.fillMaxSize().padding(2.dp).testTag("state"), fit = true)
+            else T(if (x == null) "Empty" else "No picture", 14.sp, Color.White.copy(alpha = .7f))
+        }
+        T(slotName(slot), 16.sp, Color.White, FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+        s.second?.let { T(moment(it.at), 13.sp, Color.White.copy(alpha = .85f)) }
+    }
+}
+
 /** RetroArch keeps the selection; the list follows it. Only the rows near it are known, so scrolling by hand takes the selection along. */
 @Composable private fun RetroList(p: RetroPage, modifier: Modifier, send: (Int, Int, String?) -> Unit) {
     val sel = remember(p.label, p.depth) { mutableIntStateOf(p.sel) }
     LaunchedEffect(p.sel, p.size) { sel.intValue = p.sel }
-    val items = remember(p.rows, p.from, p.size, p.depth) {
+    // The list of all slots tells what is in them.
+    val saved by produceState<Map<Int, Long>?>(null, p.slots, p.states) { value = if (p.slots) withContext(Dispatchers.IO) { SaveState.all(p.states) } else null }
+    val items = remember(p.rows, p.from, p.size, p.depth, saved) {
         List(p.size) { i ->
             val r = p.rows.getOrNull(i - p.from)
-            Item(r?.title.orEmpty(), r?.detail.orEmpty(), r?.let { if (it.checked && it.value.isEmpty()) "✓" else it.value }.orEmpty()) { send(Retro.SELECT, i, null); send(Retro.ACTION, Retro.OK, null) }
+            Item(r?.title.orEmpty(), saved?.let { m -> m[i - 1]?.let(::moment) ?: "Empty" } ?: r?.detail.orEmpty(), r?.let { if (it.checked && it.value.isEmpty()) "✓" else it.value }.orEmpty()) { send(Retro.SELECT, i, null); send(Retro.ACTION, Retro.OK, null) }
         }
     }
     Menu(items, sel, modifier, seen = { first, last -> if (first < p.from || last >= p.from + p.rows.size) send(Retro.SELECT, (first + last) / 2, null) }, hold = { send(Retro.SELECT, it, null); send(Retro.ACTION, Retro.INFO, null) }, pad = false)

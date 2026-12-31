@@ -4,6 +4,8 @@ Your games on Android, styled after the Xbox 360's NXE dashboard. It lists the g
 
 - **Games:** choose one folder with a folder per system inside (`snes`, `psx`, `psp`...). An `.m3u` playlist stands for its discs; `.cue` and `.gdi` hide their tracks. Android apps have a section of their own.
 - **RetroArch inside:** its quick menu, settings, core options, controls, cheats and shaders, all in Simu's look. Start and Select together open the menu during a game. Cores are downloaded when a game first needs them. Saves lie in `RetroArch/`, where the separate app has them too.
+- **Save states with pictures:** the game's menu shows what each slot holds and from when.
+- **Controls** per console and per game: press the button you want for each one, on your own gamepad.
 - **Achievements:** sign in to RetroAchievements and earn them while playing, also without internet: a game you started once online, or whose list you downloaded, works offline, and what you earn is sent later with its real time. Unlocks count as casual, not hardcore.
 - **Account:** the shared Sink account. Play history, favorites and level follow you.
 - **Artwork:** covers, screenshots, logos and square pictures, also for Android games, from pictures on the device, Libretro Thumbnails, RetroAchievements and Google Play; with your own keys also ScreenScraper, SteamGridDB, TheGamesDB and IGDB.
@@ -14,7 +16,7 @@ Your games on Android, styled after the Xbox 360's NXE dashboard. It lists the g
 - **Your own touch:** a song per game that plays while it is in front, and a picture per system.
 - **Optional:** save sync with Google Drive, an FTP server for copying games, use as home screen.
 - A start video plays when Simu is opened fresh; any button or a tap skips it.
-- Everything works with a gamepad or by touch. Landscape by default.
+- Everything works with a gamepad or by touch. Always in landscape.
 
 ## Working on it
 

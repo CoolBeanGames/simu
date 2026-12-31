@@ -46,6 +46,7 @@ import java.util.Date
         GamesPage(a, p, p.rule.title, remember(lib, p) { lib.games.filter { p.rule.covers(it) && p.rule.matches(Tags.of(it.stem)) } })
     }
     is GamePage -> GameView(a, p)
+    is ButtonsPage -> { LaunchedEffect(Unit) { while (true) { a.lookAtPad(); kotlinx.coroutines.delay(1000) } }; ButtonsView(a, p) }
     is RaPage -> RaView(a, p)
     is PersonPage -> PersonView(a, p)
     is PeoplePage -> PeopleView(a, p)
@@ -188,6 +189,7 @@ private val icons = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
     val lists by app.ra.work.collectAsStateWithLifecycle()
     val offline = remember(ra?.id, lists == null) { ra != null && app.ra.offline.has(ra.id) }
     val play = s.games[g.id]
+    val buttons by app.buttons.version.collectAsStateWithLifecycle()
     Over(a.nav, g)
     val songs by app.songs.version.collectAsStateWithLifecycle()
     val items = listOfNotNull(
@@ -196,6 +198,7 @@ private val icons = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
         ra?.let { Item("Achievements", it.title, "${it.have} of ${it.total}") { a.nav.open(RaPage(it.id)) } },
         ra?.let { Item("Download achievements", "The list and its pictures, so they work without internet", if (offline) "✓" else "") { getLists(a, listOf(g)) } },
         Item("Play with", if (settings["core:${g.id}"] == null) "Same as the other ${sys.name} games" else "Only for this game", coreName(app.emulators.chosen(g))) { a.nav.open(ListPage("core:${g.id}")) },
+        remember(settings, buttons) { buttonsItem(a, sys, g) },
         Item("Artwork", "Cover, screenshot, logo and square picture") { changeArt(a, g) },
         remember(g.id, songs) { app.songs.of(g) != null }.let { has -> Item("Song", "Plays while this game is in front", if (has) "✓" else "None") { a.pickSong(g) } },
         Item("File", g.path),
@@ -388,6 +391,12 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
             })
         }
 
+        p.id == "controls" -> {
+            val v by app.buttons.version.collectAsStateWithLifecycle()
+            val list = Systems.all.filter { it.id in lib.bySystem }
+            Listing(a, p, "Controls in games", "", remember(v, settings, lib) { list.map { x -> buttonsItem(a, x, null).let { Item(x.name, value = it.value.ifEmpty { "Its own app" }, onClick = it.onClick) } } }.ifEmpty { listOf(Item("No games yet")) })
+        }
+
         p.id == "emulators" -> Listing(a, p, "Emulators", "", buildList {
             val cores by app.emulators.cores.collectAsStateWithLifecycle()
             add(Item("RetroArch", if (cores.isEmpty()) "Its cores are downloaded when a game first needs them" else plural(cores.size, "core"), "Part of Simu") { a.nav.open(ListPage("retroarch")) })
@@ -534,11 +543,9 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
 
         p.id == "display" -> Listing(a, p, "Display and controls", "", listOfNotNull(
             Item("Theme", value = (LOOKS.firstOrNull { it.id == settings["look"] } ?: LOOKS[0]).title) { a.nav.ask = Choose("Theme", items = LOOKS.map { l -> Item(l.title) { store.settings["look"] = l.id } }) },
-            Item("Rotation", value = when (settings["turn"]) { "auto" -> "Follow the device"; "portrait" -> "Portrait"; else -> "Landscape" }) {
-                a.nav.ask = Choose("Rotation", items = listOf("" to "Landscape", "auto" to "Follow the device", "portrait" to "Portrait").map { (k, t) -> Item(t) { store.settings["turn"] = k; a.turn() } })
-            },
             flip("File names", "Below the titles of games, with their region and version", "filenames", true),
-            flip("Swap A and B", "Also X and Y. For controllers with the Nintendo layout", "swap", false),
+            flip("Swap A and B", "In Simu's menus. Also X and Y. For controllers with the Nintendo layout", "swap", false),
+            Item("Controls in games", "Which button does what, for each console. Single games have their own in their options") { a.nav.open(ListPage("controls")) },
             flip("Music", "Plays while Simu is open, and stops for games and other music", "music", true).let { x -> Item(x.title, x.detail, x.value) { x.onClick!!(); app.music.update(asked = true) } },
             Item("Music volume", value = (Music.LEVELS[settings["music.level"].orEmpty()] ?: Music.LEVELS.getValue("")).first) {
                 a.nav.ask = Choose("Music volume", items = Music.LEVELS.map { (k, v) -> Item(v.first) { store.settings["music.level"] = k; app.music.update() } })

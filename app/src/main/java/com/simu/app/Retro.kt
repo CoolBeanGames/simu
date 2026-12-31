@@ -29,6 +29,8 @@ object Retro {
     external fun hold(on: Boolean)
     /** Its name at RetroAchievements; before it starts. */
     external fun agent(name: ByteArray)
+    /** Simu's button setup for the game (0) or its console (1); before it starts. */
+    external fun remap(which: Int, path: ByteArray)
 
     const val ACTION = 0; const val SELECT = 1; const val TEXT = 2; const val CANCEL_TEXT = 3; const val TOGGLE = 4; const val OPEN = 5; const val QUIT = 6
 
@@ -40,6 +42,8 @@ object Retro {
 object RetroLink {
     const val TITLE = "simu.title"
     const val WAY = "simu.way"
+    /** Files: the button setup of the game and that of its console, there or not, and where the core's names of the buttons go. */
+    const val BUTTONS = "simu.buttons"
     const val CLOSE = "com.simu.app.CLOSE"
 
     /** There while RetroArch is open, with the name of the game in it; blank for its settings. */
@@ -54,6 +58,10 @@ data class RetroPage(
     val alive: Boolean = false, val game: Boolean = false, val opening: Boolean = false, val title: String = "", val label: String = "", val quick: Boolean = false,
     val depth: Int = 0, val bottom: Int = 1, val size: Int = 0, val sel: Int = 0, val from: Int = 0, val rows: List<RetroRow> = emptyList(),
     val message: String = "", val ask: String? = null, val typed: String = "", val secret: Boolean = false, val note: String = "",
+    /** The game's save states without the end of their names; the slot the selection is about, -1 for the automatic one; whether the page is the list of all slots. */
+    val states: String = "", val slot: Int? = null, val slots: Boolean = false,
+    /** What the core calls the buttons of its console, in the order of RetroPad. */
+    val pad: List<String> = emptyList(),
 ) {
     companion object {
         fun of(json: String): RetroPage {
@@ -64,7 +72,31 @@ data class RetroPage(
                 on("alive"), on("game"), on("opening"), o.optString("title"), o.optString("label"), on("quick"), o.optInt("depth"), o.optInt("bottom", 1), o.optInt("size"), o.optInt("sel"), o.optInt("from"),
                 List(rows?.length() ?: 0) { i -> rows!!.getJSONObject(i).let { RetroRow(it.optString("t"), it.optString("s"), it.optString("v"), it.optString("l"), it.optInt("c") == 1) } },
                 o.optString("message"), if (o.has("ask")) o.optString("ask") else null, o.optString("typed"), on("secret"), o.optString("note"),
+                o.optString("states"), if (o.has("slot")) o.getInt("slot") else null, on("slots"),
+                o.optJSONArray("pad")?.let { p -> List(p.length()) { p.getString(it) } }.orEmpty(),
             )
+        }
+    }
+}
+
+/** One of RetroArch's save states and the picture of the game at that moment, which RetroArch writes right after it. */
+data class SaveState(val at: Long, val picture: File?) {
+    companion object {
+        fun file(states: String, slot: Int) = File(states + when { slot < 0 -> ".auto"; slot == 0 -> ""; else -> "$slot" })
+        /** Null when the slot is empty. A picture older than its state is of an earlier one, from when pictures were still on. */
+        fun of(states: String, slot: Int): SaveState? {
+            val f = file(states, slot)
+            if (!f.isFile) return null
+            val p = File(f.path + ".png")
+            return SaveState(f.lastModified(), p.takeIf { it.length() > 0 && it.lastModified() >= f.lastModified() - 60_000 })
+        }
+        /** When each slot was saved. One look at the folder, not one for each slot. */
+        fun all(states: String): Map<Int, Long> {
+            val f = File(states)
+            return f.parentFile?.listFiles { x -> x.name.startsWith(f.name) }.orEmpty().mapNotNull { x ->
+                val end = x.name.removePrefix(f.name)
+                when { end.isEmpty() -> 0; end == ".auto" -> -1; end.length < 4 && end.all(Char::isDigit) -> end.toInt(); else -> null }?.let { it to x.lastModified() }
+            }.toMap()
         }
     }
 }
@@ -185,6 +217,9 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
         store.secrets["ra.given"] = now.first
     }
 
+    /** RetroArch's files about gamepads: which key of which one is which button. */
+    fun gamepads(): List<List<String>> { runCatching { unpack() }; return File(home, "autoconfig/android").listFiles().orEmpty().filter { it.extension == "cfg" }.mapNotNull { runCatching { it.readLines() }.getOrNull() } }
+
     /** RetroArch's settings are the person's. Simu sets the first values, and always only what holds the two together. */
     @Synchronized fun configure() {
         adopt()
@@ -216,6 +251,9 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
             audio.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()?.let { set["audio_out_rate"] = "$it" }
             audio.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)?.toIntOrNull()?.let { set["audio_block_frames"] = "$it" }
         }
+        // Once, also for those who had RetroArch in Simu before: a picture with every save state. After that the switch in RetroArch's settings counts.
+        val pictures = store.settings[SHOTS].isEmpty()
+        if (pictures) set["savestate_thumbnail_enable"] = "true"
         val old = if (first) emptyList() else f.readLines()
         val text = merge(old, set)
         if (text != old) {
@@ -224,6 +262,7 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
             tmp.writeText(text.joinToString("\n", postfix = "\n"))
             tmp.replace(f)
         }
+        if (pictures) store.settings[SHOTS] = "1"
         store.secrets["ra.given"] = token
     }
 
@@ -249,6 +288,7 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
         const val SERVER = "https://buildbot.libretro.com/nightly/android/latest"
         const val END = "_libretro_android.so"
         const val PSP = "ppsspp"
+        private const val SHOTS = "states.pictures"
         const val DOLPHIN = "dolphin"
         /** Files some cores want in RetroArch's system folder: fonts, and what they know about single games. last is unpacked at the end, so it tells that all are there. */
         class CoreFiles(val zip: String, val last: String)

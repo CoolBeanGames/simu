@@ -33,6 +33,7 @@ fun gameMenu(a: MainActivity, g: Game) {
         Item("Play") { a.play(g) },
         Item("Details", "Achievements, emulator and file") { a.nav.open(GamePage(g)) },
         favorite(a, g),
+        buttonsItem(a, Systems[g.system]!!, g),
         several(a, g),
         discs?.let { d -> if (d.size > 1) Item("Generate playlist", "Puts ${d.size} discs behind one entry and hides them") { makePlaylists(a, listOf(d)) } else Item("Generate playlist", "No other disc of this game was found") },
         if (g.file.extension.equals("m3u", true)) Item("Remove playlist", "Shows the discs one by one again") { removePlaylist(a, g) } else null,
@@ -64,6 +65,7 @@ fun systemMenu(a: MainActivity, id: String, title: String, all: List<Entry>) {
     a.nav.ask = Choose("$title · ${plural(all.size, "game")}", "", Icons.Default.Folder, items = listOfNotNull(
         if (all.isNotEmpty()) Item("Select several", "Then delete, scrape, convert or make playlists in one go") { SystemPage(id).let { a.nav.open(it); a.nav.pick(it, emptySet()) } } else null,
         system?.let { Item("Play with", value = coreName(app.emulators.chosen(it))) { a.nav.open(ListPage("core:${it.id}")) } },
+        system?.let { buttonsItem(a, it, null) },
         if (sets.isNotEmpty() || id in DISCS) allPlaylists(a, sets) else null,
         if (system != null && "chd" in system.exts) Item("Convert all to CHD", "Every .cue, .iso and .bin in this folder") { convert(a, games, title) } else null,
         if (games.isNotEmpty()) listsItem(a, games) else null,

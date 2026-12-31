@@ -1,6 +1,8 @@
 package com.simu.app
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Environment
 import android.util.Log
 import com.github.luben.zstd.ZstdInputStream
@@ -140,7 +142,7 @@ class PspSaves(private val ctx: Context, private val store: Store, private val r
             for ((n, f) in list.withIndex()) {
                 val (disc, number) = STATE.find(f.name)!!.destructured
                 val key = "${f.path} ${f.length()} ${f.lastModified()}"
-                if (done.has(key) && File(done.getString(key)).exists()) continue
+                if (done.has(key) && File(done.getString(key)).exists()) { picture(f, File(done.getString(key))); continue }
                 val title = Psp.stateTitle(f)
                 val g = byDisc[disc] ?: games.firstOrNull { title.isNotEmpty() && matchKey(it.title) == matchKey(title) }
                 if (g == null) { problems += "The game of the save state “${title.ifEmpty { disc }}” isn't in your psp folder."; continue }
@@ -155,7 +157,10 @@ class PspSaves(private val ctx: Context, private val store: Store, private val r
                     Psp.state(f, part) { step("Save state ${n + 1} of ${list.size} · ${g.title}", (n + it) / list.size) }
                     part.setLastModified(f.lastModified())
                     put(part, target, "states/${target.name}")
+                    val shot = File(target.path + ".png")
+                    if (shot.exists()) move(shot, File(to.backup, "states/${shot.name}"))
                     record.writeText(done.put(key, target.path).toString())
+                    picture(f, target)
                     out += g to slot
                 } catch (e: IOException) {
                     Log.w("PspSaves", e)
@@ -163,6 +168,18 @@ class PspSaves(private val ctx: Context, private val store: Store, private val r
                 } finally { part.delete() }
             }
             return out
+        }
+
+        /** PPSSPP keeps a picture beside each state too. Only for a state that is still the one that came over. */
+        private fun picture(from: File, state: File) {
+            val own = File(from.path.removeSuffix("ppst") + "jpg"); val shot = File(state.path + ".png")
+            if (shot.exists() || !own.exists() || kotlin.math.abs(state.lastModified() - from.lastModified()) > SLACK) return
+            runCatching {
+                val b = BitmapFactory.decodeFile(own.path) ?: return
+                val part = File(shot.path + ".part")
+                if (!part.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } || !part.renameTo(shot)) part.delete()
+                shot.setLastModified(state.lastModified())
+            }.onFailure { Log.w("PspSaves", it) }
         }
 
         private fun newest(d: File) = d.walkTopDown().filter { it.isFile }.maxOfOrNull { it.lastModified() } ?: 0L

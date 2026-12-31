@@ -193,6 +193,48 @@ class GamesUiTest : UiTest() {
         now.value = page("game" to 0, "quick" to 0, "title" to "Video", "note" to "Downloading: mgba 42%"); ui.waitForIdle(); shot("97-settings")
     }
 
+    @Test fun saveStatesShowTheirPictures() {
+        val dir = File(a.cacheDir, "states").apply { deleteRecursively(); mkdirs() }; val base = File(dir, "Chrono Trigger (USA).state").path; val t = System.currentTimeMillis()
+        fun state(slot: Int, at: Long, shot: Long?) { SaveState.file(base, slot).run { writeText("s"); setLastModified(at) }; if (shot != null) File(SaveState.file(base, slot).path + ".png").run { outputStream().use { o -> android.graphics.Bitmap.createBitmap(256, 224, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF8844CC.toInt()) }.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, o) }; setLastModified(shot) } }
+        state(0, t - 90_000_000, t - 90_000_000); state(3, t, t + 1000); state(5, t, t - 3_600_000); state(-1, t, null); File(dir, "Chrono Trigger (USA).state.bak").writeText("x")
+        assertEquals("$base.auto", SaveState.file(base, -1).path); assertEquals(base, SaveState.file(base, 0).path); assertNull(SaveState.of(base, 1)); assertNotNull(SaveState.of(base, 3)!!.picture); assertNull("of an earlier state", SaveState.of(base, 5)!!.picture); assertNull(SaveState.of(base, -1)!!.picture)
+        assertEquals(setOf(-1, 0, 3, 5), SaveState.all(base).keys)
+        fun page(slot: Int, slots: Boolean, sel: Int, rows: List<Pair<String, String>>, size: Int = rows.size) = RetroPage.of(org.json.JSONObject(mapOf("alive" to 1, "game" to 1, "title" to if (slots) "State Slot" else "Quick Menu", "quick" to if (slots) 0 else 1, "depth" to if (slots) 3 else 2, "size" to size, "sel" to sel, "from" to 0, "states" to base, "slot" to slot, "slots" to if (slots) 1 else 0,
+            "rows" to org.json.JSONArray(rows.map { (x, v) -> org.json.JSONObject(mapOf("t" to x, "v" to v)) }))).toString())
+        val quick = listOf("Resume" to "", "State Slot" to "3", "Save State" to "", "Load State" to ""); val now = androidx.compose.runtime.mutableStateOf(page(3, false, 3, quick))
+        ui.runOnUiThread { a.setContentView(androidx.compose.ui.platform.ComposeView(a).apply { setBackgroundColor(0xFF2255AA.toInt()); setContent { RetroMenu(now.value, store.settings) { _, _, _ -> } } }) }
+        ui.waitUntil(10_000) { ui.onAllNodesWithTag("state", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }; ui.onNodeWithText("Slot 3").assertIsDisplayed(); Thread.sleep(300); ui.waitForIdle(); shot("129-state-picture")
+        now.value = page(7, false, 2, quick); waitText("Empty"); ui.onNodeWithTag("state", useUnmergedTree = true).assertDoesNotExist()
+        state(7, t, t); ui.waitUntil(10_000) { ui.onAllNodesWithTag("state", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        now.value = page(3, true, 4, (-1..12).map { "$it" to "" }, 14); ui.waitUntil(10_000) { ui.onAllNodesWithText("Empty").fetchSemanticsNodes().isNotEmpty() }; waitText("Slot 3"); Thread.sleep(300); ui.waitForIdle(); shot("130-state-slots")
+        now.value = page(-1, true, 0, (-1..12).map { "$it" to "" }, 14); waitText("Automatic state"); waitText("No picture")
+    }
+
+    @Test fun controlsForAConsoleAndForOneGame() {
+        load(); val snes = store.library.value.bySystem["snes"]!!; val g = snes.first(); val all = a.app.buttons; val con = all.console("snes")
+        PadMap.connected = { true }
+        try {
+            ui.runOnUiThread { a.nav.open(ButtonsPage("snes", null)) }; waitText("Set all buttons"); shot("131-controls"); assertFalse(all.has(con))
+            // B of the console is pressed by A of the gamepad. Now by Y of the gamepad, which did X.
+            press(down, down); press(A); assertTrue(a.nav.ask is Press); shot("132-listen"); press(KeyEvent.KEYCODE_BUTTON_Y); assertNull(a.nav.ask)
+            all.read(con)!!.let { assertEquals(listOf(9), it.of(0)); assertEquals(listOf(0), it.of(9)) }; assertTrue("input_player1_btn_x = \"0\"" in all.file(con).readLines()); assertTrue("input_player4_btn_b = \"9\"" in all.file(con).readLines())
+            // The button that opens the question isn't its answer, and B can be one.
+            press(A); assertTrue(a.nav.ask is Press); press(B); assertNull(a.nav.ask); assertEquals(listOf(8), all.read(con)!!.of(0)); assertTrue("still on the page", a.nav.pages.isNotEmpty())
+            press(A); ui.runOnUiThread { a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)); a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK)) }; assertNull("Android's Back cancels", a.nav.ask); assertEquals(1, a.nav.pages.size)
+            // A game begins with the console's and then has its own.
+            ui.runOnUiThread { a.nav.open(ButtonsPage("snes", g)) }; waitText("ONLY FOR THIS GAME"); assertEquals(all.read(con)!!.map, all.now("snes", g).map)
+            press(down, down); press(KeyEvent.KEYCODE_BUTTON_START); waitText("No button"); press(down, down, A); assertEquals(emptyList<Int>(), all.read(g.id)!!.of(0)); assertEquals(listOf(8), all.read(con)!!.of(0)); shot("133-controls-game")
+            // A game that starts brings both along.
+            cores("snes9x"); ui.runOnUiThread { a.play(g) }; assertEquals(listOf(all.file(g.id).path, all.file(con).path, all.namesFile("snes9x", "snes").path), started().getStringArrayExtra(RetroLink.BUTTONS)!!.toList())
+            RetroLink.running(a).delete(); store.settings["session"] = ""
+            // All in a row; the names are the core's own once a game ran.
+            all.namesFile("snes9x", "snes").writeText((listOf("Bee", "Why") + List(22) { "" }).joinToString("\n")); ui.runOnUiThread { a.nav.back(); all.remove(con) }; waitText("Bee")
+            ui.runOnUiThread { a.nav.spot("buttons/snes/").intValue = 0 }; ui.waitForIdle(); press(A); waitText("Press the button for Bee"); press(KeyEvent.KEYCODE_BUTTON_X); waitText("Press the button for Why"); press(A); assertNull(a.nav.ask)
+            assertEquals(listOf(1), all.read(con)!!.of(0)); assertEquals(listOf(0), all.read(con)!!.of(1))
+            all.copy(g.id, "snes/other.sfc"); assertTrue(all.has("snes/other.sfc")); ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(ListPage("controls")) }; waitText("Changed"); shot("134-controls-list")
+        } finally { PadMap.connected = { PadMap.gamepad() != null } }
+    }
+
     @Test fun pspOpensInPpssppAndPlaylistsStandForTheirDiscs() {
         load()
         assertEquals(listOf("Crash Bandicoot", "Final Fantasy VII"), store.library.value.bySystem["psx"]!!.map { it.title })
@@ -328,7 +370,7 @@ class SettingsUiTest : UiTest() {
         press(A); waitText("Rescan"); shot("13-games-settings"); press(B)
         ui.runOnUiThread { a.nav.open(ListPage("display")) }; ui.waitForIdle()
         press(A); assertTrue(a.nav.ask is Choose); press(down, down, down, A); assertEquals("night", store.settings["look"]); assertNull(a.nav.ask); shot("14-night")
-        press(down, A, down, down, A); assertEquals(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT, a.requestedOrientation)
+        ui.onNodeWithText("Rotation").assertDoesNotExist(); assertEquals("always", ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, a.requestedOrientation)
         press(down, down, A); assertEquals("1", store.settings["swap"]); press(A); assertTrue("A is now back", a.nav.pages.isEmpty())
         for (id in listOf("emulators", "art", "art:ss", "ra", "drive", "ftp", "account", "about", "level", "played", "ragames", "recent", "core:psp")) {
             ui.runOnUiThread { a.nav.open(ListPage(id)) }; ui.waitForIdle(); shot("15-${id.replace(':', '-')}"); ui.runOnUiThread { a.nav.back() }

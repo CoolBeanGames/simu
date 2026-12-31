@@ -2,15 +2,17 @@ package com.simu.app
 
 import android.content.ComponentName
 import android.content.Intent
-import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings.ACTION_HOME_SETTINGS
 import android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION
 import android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -43,6 +45,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.android.gms.auth.api.identity.Identity
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -129,8 +132,8 @@ class MainActivity : ComponentActivity() {
         boot.value = saved == null && app.boots && intent?.action != Intent.ACTION_SEND
         if (saved == null) shared(intent)
         app.music.waits = boot.value
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         enableEdgeToEdge()
-        turn()
         pads.heard = { if (it == Pad.A || it == Pad.START) app.sounds.play(Sound.SELECT) else if (it == Pad.B) app.sounds.play(Sound.BACK) }
         pads.moved = { app.sounds.play(Sound.CHANGE) }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -210,7 +213,37 @@ class MainActivity : ComponentActivity() {
         if (intent.hasCategory(Intent.CATEGORY_HOME)) { nav.ask = null; nav.pages.clear(); nav.tab = 0 }
     }
 
+    /** The gamepad that was used last, for the pages about controls. */
+    val pad = MutableStateFlow(PadMap.of(emptyList(), emptyList()))
+    private var padSeen: String? = null
+    private val ear = PadEar()
+    fun lookAtPad(d: InputDevice? = PadMap.gamepad()) {
+        val which = "${d?.vendorId} ${d?.productId} ${d?.name}"
+        if (which == padSeen) return
+        padSeen = which
+        app.store.scope.launch { pad.value = PadMap.load(app.emulators.retro, d) }
+    }
+    private fun hear(l: Press, id: Int) { nav.ask = null; app.sounds.play(Sound.SELECT); l.heard(id) }
+
+    private fun listen(l: Press, e: KeyEvent): Boolean {
+        val fromPad = e.isFromSource(InputDevice.SOURCE_GAMEPAD) || e.isFromSource(InputDevice.SOURCE_JOYSTICK)
+        if ((e.keyCode == KeyEvent.KEYCODE_BACK && !fromPad) || e.keyCode == KeyEvent.KEYCODE_ESCAPE) { if (e.action == KeyEvent.ACTION_UP) nav.ask = null; return true }
+        val id = pad.value.key(e.keyCode) ?: return if (fromPad || KeyEvent.isGamepadButton(e.keyCode)) true else super.dispatchKeyEvent(e)
+        if (e.action == KeyEvent.ACTION_DOWN) { if (e.repeatCount == 0 && ear.down(id)) hear(l, id) } else ear.up(id)
+        return true
+    }
+
+    override fun dispatchGenericMotionEvent(e: MotionEvent): Boolean {
+        if (!e.isFromSource(InputDevice.SOURCE_JOYSTICK) || e.action != MotionEvent.ACTION_MOVE) return super.dispatchGenericMotionEvent(e)
+        val new = ear.moved(pad.value.held(e::getAxisValue))
+        val l = nav.ask as? Press ?: return super.dispatchGenericMotionEvent(e)
+        if (new != null) hear(l, new)
+        return true      // or Android makes arrow keys of it
+    }
+
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        (nav.ask as? Press)?.let { return listen(it, e) }
+        pad.value.key(e.keyCode)?.let { if (e.action == KeyEvent.ACTION_DOWN) ear.down(it) else ear.up(it) }
         val p = padOf(e.keyCode, app.store.settings.on("swap")) ?: return super.dispatchKeyEvent(e)
         val moves = p in setOf(Pad.UP, Pad.DOWN, Pad.LEFT, Pad.RIGHT, Pad.L, Pad.R)
         if (boot.value) {
@@ -226,15 +259,6 @@ class MainActivity : ComponentActivity() {
         }
         // The matching key-up must not click anything either, unless someone is typing.
         return if (nav.ask is Type) super.dispatchKeyEvent(e) else true
-    }
-
-    /** Landscape unless the person chose something else. */
-    fun turn() {
-        requestedOrientation = when (app.store.settings["turn"]) {
-            "auto" -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
-            "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        }
     }
 
     fun askFiles() {

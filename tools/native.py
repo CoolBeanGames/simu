@@ -40,6 +40,12 @@ EDITS = [
     ("cheevos/cheevos_client.c", '"RetroArch/%s (%s %d.%d)", PACKAGE_VERSION, tmp', '"%s (%s %d.%d)", simu_agent(), tmp'),
     ("cheevos/cheevos_client.c", '"RetroArch/%s", PACKAGE_VERSION', '"%s", simu_agent()'),
     ("menu/menu_displaylist.c", "               {MENU_ENUM_LABEL_CHEEVOS_HARDCORE_MODE_ENABLE,                          PARSE_ONLY_BOOL,   false  },\n", ""),
+    # Simu's button setups: the one for a game goes before everything, the one for a console before RetroArch's own for a folder or core.
+    ("configuration.c", "\nbool config_load_remap(const char *directory_input_remapping,", "\nextern bool simu_remap(int which);\nbool config_load_remap(const char *directory_input_remapping,"),
+    ("configuration.c", "      /* If a game remap file exists, load it. */\n", "      if (simu_remap(0))\n         return true;\n      /* If a game remap file exists, load it. */\n"),
+    ("configuration.c", "      /* If a content-dir remap file exists, load it. */\n", "      if (simu_remap(1))\n         return true;\n      /* If a content-dir remap file exists, load it. */\n"),
+    # Simu stays in landscape, so nothing offers to turn the screen (RetroActivity refuses it too). Turning the picture of a game still works.
+    ("menu/menu_displaylist.c", "            if (video_display_server_can_set_screen_orientation())\n", "            if (false)\n"),
     # 16 KB pages: newer devices load nothing else.
     ("pkg/android/phoenix-common/jni/Android.mk", "LOCAL_LDLIBS += -lOpenSLES -lz\n", "LOCAL_LDLIBS += -lOpenSLES -lz\nLOCAL_LDFLAGS += -Wl,-z,max-page-size=16384\n"),
 ]

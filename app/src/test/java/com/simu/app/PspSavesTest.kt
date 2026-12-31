@@ -79,6 +79,8 @@ class PspSavesTest {
         FakePsp.state(File(psp, "PPSSPP_STATE/ULES99999_1.01_4.ppst"), "LUMINES", new); FakePsp.state(File(psp, "PPSSPP_STATE/ULES00001_1.00_0.ppst"), "Not here", new)
         val slot = { n: String -> File(retro, "states/PPSSPP/$n") }
         slot("3rd Birthday, The (USA).state").run { parentFile!!.mkdirs(); writeText("from december"); setLastModified(old) }
+        fun shot(f: File, color: Int, kind: android.graphics.Bitmap.CompressFormat, at: Long) { f.outputStream().use { o -> android.graphics.Bitmap.createBitmap(48, 27, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(color) }.compress(kind, 90, o) }; f.setLastModified(at) }
+        shot(File(psp, "PPSSPP_STATE/ULUS10567_1.00_0.jpg"), -1, android.graphics.Bitmap.CompressFormat.JPEG, new); shot(slot("3rd Birthday, The (USA).state.png"), 0xFF000000.toInt(), android.graphics.Bitmap.CompressFormat.PNG, old); shot(slot("Lumines (USA).state4.png"), 0xFF000000.toInt(), android.graphics.Bitmap.CompressFormat.PNG, old)
         val before = psp.walk().filter { it.isFile }.associate { it.path to it.readBytes().toList() }
 
         val m = run()
@@ -89,8 +91,11 @@ class PspSavesTest {
         assertEquals("DATA.BIN level 4", File(backup, "SAVEDATA/ULUS10567DATA00/DATA.BIN").readText()); assertEquals("from december", File(backup, "states/3rd Birthday, The (USA).state").readText())
         assertEquals("the app's files are only read", before, psp.walk().filter { it.isFile }.associate { it.path to it.readBytes().toList() }); assertFalse(File(stick, "simu.part").exists())
 
-        // Again: nothing to do. A state made in RetroArch since is never replaced.
-        run().let { assertEquals(0, it.saves); assertEquals(0, it.states.size); assertEquals(1, it.kept) }
+        assertArrayEquals("PPSSPP's picture, as RetroArch wants it", byteArrayOf(0x89.toByte(), 80, 78, 71), slot("3rd Birthday, The (USA).state.png").readBytes().copyOf(4)); assertNotNull(SaveState.of(slot("3rd Birthday, The (USA).state").path, 0)!!.picture)
+        assertTrue(File(backup, "states/3rd Birthday, The (USA).state.png").exists()); assertFalse("the picture of another state", slot("Lumines (USA).state4.png").exists())
+
+        // Again: nothing to do, but a missing picture comes. A state made in RetroArch since is never replaced.
+        slot("3rd Birthday, The (USA).state.png").delete(); run().let { assertEquals(0, it.saves); assertEquals(0, it.states.size); assertEquals(1, it.kept) }; assertTrue(slot("3rd Birthday, The (USA).state.png").exists())
         slot("3rd Birthday, The (USA).state").run { writeText("made in Simu"); setLastModified(new + 60_000) }
         FakePsp.state(File(psp, "PPSSPP_STATE/ULUS10567_1.00_0.ppst"), "The 3rd Birthday", new + 30_000)
         assertEquals(listOf(birthday to 2), run().states); assertEquals("made in Simu", slot("3rd Birthday, The (USA).state").readText())
