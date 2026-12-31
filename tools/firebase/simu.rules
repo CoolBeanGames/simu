@@ -1,8 +1,11 @@
 rules_version = '2';
 
-// Simu's own project. Only the person's play history and favorites live here; everything about who they are is in Sink Accounts.
+// Simu's own project: the person's play history and favorites, and what they post. Everything about who they are is in Sink Accounts.
 //  keys/{handle}              { key, uids }  the sign-ins allowed to act as that user (never readable). Joined with the key.
 //  private/{handle}/files/... the person's own files: stats = { gz, ts }
+//  posts/{handle-id}          { user, text, at, ts, kind, title, detail }  games played, achievements and trophies. Everyone can read. Shaped like
+//                             Sink's posts, so Sink can show them; a post grows while the same game is played on the same day.
+//  users/{handle}             { user, name, level, deletedPosts, ts }  who has posts here, and the ids of those they deleted. Everyone can read.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -30,6 +33,32 @@ service cloud.firestore {
         && request.auth.uid in request.resource.data.uids
         && request.resource.data.uids.size() <= 20;
       allow delete: if false;
+    }
+
+    match /posts/{postId} {
+      allow read: if true;
+      allow create, update: if owns(request.resource.data.user)
+        && postId.matches('^' + request.resource.data.user + '-[a-z0-9-]{1,80}$')
+        && request.resource.data.keys().hasOnly(['user', 'text', 'at', 'ts', 'kind', 'title', 'detail'])
+        && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 1000
+        && request.resource.data.at is int
+        && request.resource.data.kind in ['play', 'achievements', 'trophy']
+        && request.resource.data.title is string && request.resource.data.title.size() <= 200
+        && request.resource.data.detail is string && request.resource.data.detail.size() <= 100
+        && request.resource.data.ts == request.time;
+      allow delete: if request.auth != null && (resource == null || owns(resource.data.user));
+    }
+
+    match /users/{handle} {
+      allow read: if true;
+      allow create, update: if owns(handle)
+        && request.resource.data.keys().hasOnly(['user', 'name', 'level', 'deletedPosts', 'ts'])
+        && request.resource.data.user == handle
+        && request.resource.data.name is string && request.resource.data.name.size() <= 60
+        && request.resource.data.level is int
+        && request.resource.data.deletedPosts is list && request.resource.data.deletedPosts.size() <= 300
+        && request.resource.data.ts == request.time;
+      allow delete: if owns(handle);
     }
 
     match /private/{handle}/files/{file} {

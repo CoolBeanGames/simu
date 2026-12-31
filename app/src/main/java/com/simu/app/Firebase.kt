@@ -68,9 +68,12 @@ class Firebase(val project: String, private val apiKey: String, emulator: Boolea
     fun startsWith(s: Session?, collection: String, field: String, value: String, limit: Int, fields: List<String>) =
         query(s, collection, JSONObject().put("compositeFilter", JSONObject().put("op", "AND").put("filters", JSONArray().put(test(field, "GREATER_THAN_OR_EQUAL", value)).put(test(field, "LESS_THAN", value + "\uf8ff")))), fields, limit)
     private fun test(field: String, op: String, value: String) = JSONObject().put("fieldFilter", JSONObject().put("field", JSONObject().put("fieldPath", field)).put("op", op).put("value", typed(value)))
-    private fun query(s: Session?, collection: String, where: JSONObject, fields: List<String>, limit: Int): List<Doc> {
-        val q = JSONObject().put("from", JSONArray().put(JSONObject().put("collectionId", collection))).put("where", where).put("limit", limit)
+    /** The documents with the highest value of a field, highest first. */
+    fun newest(s: Session?, collection: String, field: String, limit: Int, fields: List<String>) = query(s, collection, null, fields, limit, field)
+    private fun query(s: Session?, collection: String, where: JSONObject?, fields: List<String>, limit: Int, newest: String? = null): List<Doc> {
+        val q = JSONObject().put("from", JSONArray().put(JSONObject().put("collectionId", collection))).putOpt("where", where).put("limit", limit)
             .put("select", JSONObject().put("fields", JSONArray(fields.map { JSONObject().put("fieldPath", it) })))
+        if (newest != null) q.put("orderBy", JSONArray().put(JSONObject().put("field", JSONObject().put("fieldPath", newest)).put("direction", "DESCENDING")))
         return JSONArray(http("$store$root:runQuery", s?.token, JSONObject().put("structuredQuery", q).toString())).objects().mapNotNull { it.optJSONObject("document")?.let(::doc) }
     }
 

@@ -87,6 +87,8 @@ class Store(private val ctx: Context) {
     var onScan: (List<Game>) -> Unit = {}
     /** A game began or ended. */
     var onSession: () -> Unit = {}
+    /** What was played, and for how many seconds. */
+    var onPlayed: (String, Long) -> Unit = { _, _ -> }
 
     @Synchronized fun change(quiet: Boolean = false, op: (Stats) -> Stats) {
         val before = _stats.value
@@ -173,6 +175,7 @@ open class App : Application() {
     lateinit var account: AccountStore
     lateinit var social: Social
     lateinit var playing: NowPlaying
+    lateinit var posts: Posts
     lateinit var updater: Updater
     lateinit var music: Music
     lateinit var sounds: Sounds
@@ -205,8 +208,11 @@ open class App : Application() {
         drive = DriveSync(this, store, http)
         val (a, o) = projects()
         account = AccountStore(this, store, a, o)
-        social = Social(this, account, a, sinkApps())
-        playing = NowPlaying(store, account, a) { id -> store.library.value.byId[id] ?: emulators.apps.value.firstOrNull { it.id == id } }
+        social = Social(this, account, a, sinkApps() + SinkApp("simu", "Simu", o))
+        fun entry(id: String): Entry? = store.library.value.byId[id] ?: emulators.apps.value.firstOrNull { it.id == id }
+        playing = NowPlaying(store, account, a, ::entry)
+        posts = Posts(this, store, account, o)
+        store.onPlayed = { id, seconds -> entry(id)?.let { posts.played(it, seconds) }; posts.sync() }
         store.onSession = { playing.sync() }
         updater = Updater(this, ::download)
         music = Music(this, store)
@@ -215,13 +221,15 @@ open class App : Application() {
         converter = Converter(this)
         sounds = Sounds(this, store.settings)
         store.onAwards = { got ->
+            posts.won(got)
+            posts.sync()
             sounds.play(Sound.TROPHY)
             store.notice.value = Notice(got.joinToString { it.title } + " · ${got.sumOf { it.xp }} XP", if (got.size == 1) "Trophy unlocked" else "Trophies unlocked")
         }
         store.onScan = ::converted
         runCatching {
             getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) { updater.check(); playing.sync(); store.scope.launch { ra.sendLate() } }
+                override fun onAvailable(network: Network) { updater.check(); playing.sync(); posts.sync(); store.scope.launch { ra.sendLate() } }
             })
         }
     }
@@ -268,7 +276,9 @@ open class App : Application() {
         store.scope.launch {
             ra.sendLate()
             ra.refresh()
+            posts.earned(ra.state.value.recent)
             account.sync()
+            posts.sync()
             drive.sync()
         }
     }

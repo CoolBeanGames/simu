@@ -137,6 +137,7 @@ class Emulators(private val ctx: Context, private val store: Store, val retro: R
         store.onSession()
         val seconds = ((now - (s.substringBefore(' ').toLongOrNull() ?: now)) / 1000).coerceIn(0, 4 * 3600)
         if (seconds >= 30) store.change { it.played(store.device, s.substringAfter(' '), seconds, now, started = false) }
+        store.onPlayed(s.substringAfter(' '), seconds)
         return true
     }
 

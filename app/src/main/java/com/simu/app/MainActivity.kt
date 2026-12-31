@@ -54,6 +54,8 @@ data class TagPage(val rule: TagRule) : Page { override val key get() = "tags" }
 data class SearchPage(val text: String) : Page { override val key get() = "search/$text" }
 data class GamePage(val game: Game) : Page { override val key get() = "game/${game.id}" }
 data class PersonPage(val handle: String) : Page { override val key get() = "person/$handle" }
+/** What all friends posted lately. */
+data object FeedPage : Page { override val key get() = "feed" }
 /** People found by the start of their name. */
 data class PeoplePage(val text: String) : Page { override val key get() = "people/$text" }
 data class RaPage(val id: Int) : Page { override val key get() = "ra/$id" }

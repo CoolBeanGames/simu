@@ -35,7 +35,26 @@ expect('a stranger can not write', await put(b, file, { gz: str('z') }), false);
 expect('no extra fields', await put(a, file, { gz: str('x'), more: str('x') }), false);
 expect('text only', await put(a, file, { gz: { integerValue: '1' } }), false);
 expect('the time is the server\'s', await commit(a, file, { gz: str('x'), ts: { timestampValue: '2020-01-01T00:00:00Z' } }), false);
-expect('nothing else can be written', await put(a, `users/${h}`, { gz: str('x') }), false);
+expect('nothing else can be written', await put(a, `other/${h}`, { gz: str('x') }), false);
+const post = { user: str(h), text: str('Played Chrono Trigger (Super Nintendo) for 42 min'), at: { integerValue: '1' }, kind: str('play'), title: str('Chrono Trigger'), detail: str('Super Nintendo') };
+expect('a post is made', await put(a, `posts/${h}-play-1`, post), true);
+expect('it grows', await put(a2, `posts/${h}-play-1`, { ...post, text: str('longer') }), true);
+expect('everyone reads it', await get(null, `posts/${h}-play-1`), true);
+expect('a stranger can not post as someone', await put(b, `posts/${h}-play-2`, post), false);
+expect('nor signed out', await put(null, `posts/${h}-play-2`, post), false);
+expect('nor under an id of someone else', await put(a, `posts/other-play-2`, post), false);
+expect('no extra fields', await put(a, `posts/${h}-play-2`, { ...post, more: str('x') }), false);
+expect('no empty post', await put(a, `posts/${h}-play-2`, { ...post, text: str('') }), false);
+expect('no endless post', await put(a, `posts/${h}-play-2`, { ...post, text: str('x'.repeat(1001)) }), false);
+expect('only known kinds', await put(a, `posts/${h}-play-2`, { ...post, kind: str('ad') }), false);
+const drop = async (who, path) => (await fetch(`${HOST}/v1/${root}:commit`, { method: 'POST', headers: hdr(who), body: JSON.stringify({ writes: [{ delete: `${root}/${path}` }] }) })).status;
+expect('a stranger can not delete it', await drop(b, `posts/${h}-play-1`), false);
+expect('the owner deletes it', await drop(a2, `posts/${h}-play-1`), true);
+expect('deleting it again does no harm', await drop(a, `posts/${h}-play-1`), true);
+const user = { user: str(h), name: str('Cal'), level: { integerValue: '3' }, deletedPosts: { arrayValue: { values: [str('play-1')] } } };
+expect('who has posts', await put(a, `users/${h}`, user), true);
+expect('not as someone else', await put(b, `users/${h}`, user), false);
+expect('no extra fields there', await put(a, `users/${h}`, { ...user, email: str('x') }), false);
 
 // Sink Accounts: the emulator starts with accounts.rules for every project that got none of its own.
 root = 'projects/demo-accounts/databases/(default)/documents';

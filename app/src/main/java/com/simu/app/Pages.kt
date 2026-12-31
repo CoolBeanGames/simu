@@ -49,6 +49,7 @@ import java.util.Date
     is RaPage -> RaView(a, p)
     is PersonPage -> PersonView(a, p)
     is PeoplePage -> PeopleView(a, p)
+    is FeedPage -> FeedView(a, p)
     is ArtPage -> ArtView(a, p)
     is FolderPage -> FolderView(a, p)
     is ListPage -> ListView(a, p)
@@ -521,6 +522,10 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
                         val no by app.playing.refused.collectAsStateWithLifecycle()
                         val shows = settings[NowPlaying.KEY] == "1"
                         add(toggle("Show what I play", if (shows && no) "Sink Accounts doesn't take it yet: its new rules have to be published first" else "Everyone sees the name of your game while it runs, in Simu and other Sink apps", shows) { app.playing.share(it) })
+                        val noPosts by app.posts.refused.collectAsStateWithLifecycle()
+                        val posts = settings[Posts.KEY] == "1"
+                        add(toggle("Post what I play and earn", if (posts && noPosts) "Simu's database doesn't take posts yet: its new rules have to be published first" else "Games, achievements and Simu's trophies go to your feed, for everyone to see", posts) { app.posts.share(it) })
+                        add(Item("Your feed", "What others see. You can delete Simu's posts there") { a.nav.open(PersonPage(me.handle)) })
                         add(Item("Sign out") { confirm("Sign out?", "Your games and history stay on this device.", "Sign out") { app.account.signOut() } })
                     }
                 }

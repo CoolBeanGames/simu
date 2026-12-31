@@ -46,7 +46,7 @@ fun listened(o: JSONObject?, app: String, user: String): List<Post> {
 }
 
 /** The projects of the other Sink apps. What people show of themselves there is open to everyone, so Simu reads it without signing in. It never writes there. */
-class SinkApp(val id: String, val title: String, val project: Firebase)
+class SinkApp(val id: String, val title: String, val project: Firebase) { val listens get() = id != "simu" }
 
 /** null while it wasn't loaded yet. */
 data class SocialState(val friends: List<Person>? = null, val playing: Map<String, Now> = emptyMap(), val listening: Map<String, Listen> = emptyMap(), val busy: Boolean = false, val error: String? = null)
@@ -107,7 +107,7 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
     }
     private fun order(people: List<Person>, s: SocialState) = people.sortedWith(compareBy({ if (it.handle in s.playing) 0 else if (it.handle in s.listening) 1 else 2 }, { it.title.lowercase() }))
     /** In Sink or Pod-Sink; the newer one when both say so. */
-    private fun listening(handles: List<String>): Map<String, Listen> = apps.flatMap { x ->
+    private fun listening(handles: List<String>): Map<String, Listen> = apps.filter { it.listens }.flatMap { x ->
         runCatching { handles.chunked(100).flatMap { some -> x.project.getAll(null, some.map { "users/$it" }, listOf("listening")).values }.mapNotNull { d -> listensNow(d.fields.optJSONObject("listening"), x.id, now())?.let { d.id to it } } }
             .onFailure { Log.w("Social", it) }.getOrDefault(emptyList())
     }.sortedBy { it.second.at }.toMap()
@@ -175,13 +175,30 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
         })
     }
 
+    /** The latest posts of the friends and the person themselves, in every app. Everyone's newest are read and the others left out: the database can't pick by person and date at once. */
+    fun latest(): List<Post> {
+        val who = _state.value.friends.orEmpty().map { it.handle }.toSet() + listOfNotNull(me?.handle)
+        val all = apps.map { x ->
+            runCatching {
+                val posts = x.project.newest(null, "posts", "at", 150, listOf("user", "text", "at")).map { post(it, it.fields.optString("user"), x.id) }.filter { it.user in who }
+                val gone = posts.map { it.user }.distinct().chunked(100).flatMap { some -> x.project.getAll(null, some.map { "users/$it" }, listOf("deletedPosts")).values.flatMap { deleted(it.fields, it.id) } }.toSet()
+                posts.filter { it.id !in gone }
+            }
+        }
+        if (all.all { it.isFailure }) throw all.first().exceptionOrNull()!!
+        return all.flatMap { it.getOrDefault(emptyList()) }.filter { it.text.isNotBlank() }.sortedByDescending { it.at }
+    }
+    /** The apps announce there what is deleted, for whoever has read it before. */
+    private fun deleted(user: JSONObject?, handle: String): Set<String> = user?.optJSONArray("deletedPosts").let { a -> (0 until (a?.length() ?: 0)).map { "$handle-${a!!.optString(it)}" }.toSet() }
+    private fun post(d: Doc, user: String, app: String) = Post(d.id, user, if (app == "simu") d.fields.optString("text") else plainPost(d.fields.optString("text")), d.fields.optLong("at"), app)
+
     /** What someone posted and listened to, in every app, newest first. An app that can't be reached is left out, unless none can. */
     fun feed(handle: String): List<Post> {
         val all = apps.map { x ->
             runCatching {
                 val user = x.project.get(null, "users/$handle", listOf("deletedPosts", "listening"))?.fields
-                val gone = user?.optJSONArray("deletedPosts").let { a -> (0 until (a?.length() ?: 0)).map { "$handle-${a!!.optString(it)}" }.toSet() }
-                x.project.where(null, "posts", "user", handle, listOf("text", "at")).filter { it.id !in gone }.map { Post(it.id, handle, plainPost(it.fields.optString("text")), it.fields.optLong("at"), x.id) } + listened(user?.optJSONObject("listening"), x.id, handle)
+                val gone = deleted(user, handle)
+                x.project.where(null, "posts", "user", handle, listOf("text", "at")).filter { it.id !in gone }.map { post(it, handle, x.id) } + listened(user?.optJSONObject("listening"), x.id, handle)
             }
         }
         if (all.isNotEmpty() && all.all { it.isFailure }) throw all.first().exceptionOrNull()!!

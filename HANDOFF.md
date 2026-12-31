@@ -2,7 +2,7 @@
 
 ## Decisions by the owner
 - RetroArch is built into Simu since 0.11.0 and works as it does by itself, but in Simu's look; nobody leaves Simu for it. PSP games use RetroArch's PPSSPP core, also where the PPSSPP app is installed (the owner's choice; the app can still be picked under "Play with"). An installed NetherSX2 is the default for PS2. GameCube games use its Dolphin core; Simu has no Wii, on the owner's wish, and refuses Wii discs (`Emulators.isWii`).
-- The plan, one build per step: 1. RetroArch (done), 2. achievements that work fully offline, one layer for all emulators (done), 3. PSP with RetroArch's core (done), 4. Dolphin (done), 5. a "Friends" tab with the people one follows in Sink, their feeds and a search (done), 6. "now playing" in Sink Accounts (done), 7. "listening to" from Sink's music and podcast apps (done), 8. games played and achievements in the feeds of Sink and Simu.
+- The plan, one build per step: 1. RetroArch (done), 2. achievements that work fully offline, one layer for all emulators (done), 3. PSP with RetroArch's core (done), 4. Dolphin (done), 5. a "Friends" tab with the people one follows in Sink, their feeds and a search (done), 6. "now playing" in Sink Accounts (done), 7. "listening to" from Sink's music and podcast apps (done), 8. games played and achievements in the feeds of Sink and Simu (done in Simu; Sink has to read them, see `docs/SINK-PROMPT.md`).
 - Simu is GPLv3, and its code repo public, because the emulators in it are GPL. Never put a secret or anything personal in the repo.
 - Four tabs: home, games, profile, settings. Xbox 360 NXE look. Landscape by default.
 - Sink account for who someone is; Simu's own data in its own Firebase project, `simu-sink`.
@@ -35,6 +35,8 @@ From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, S
 | `Account.kt`, `SinkAccount.kt`, `Firebase.kt` | Sign-in and sync over REST, from Game Tracker |
 | `Social.kt`, `Friends.kt` | The people one follows, search and feeds; the friends tab and its pages |
 | `NowPlaying.kt` | Tells Sink Accounts what is played |
+| `Posts.kt` | Games played, achievements and trophies for the feed |
+| `docs/SINK-PROMPT.md`, `docs/TESTING.md` | What Sink has to do to show Simu's things; how the owner tests |
 | `Drive.kt`, `Ftp.kt`, `Updater.kt`, `Music.kt`, `Sounds.kt` | Save sync, FTP server, updates, background music and the songs of games, menu sounds |
 | `Boot.kt` | The start video |
 | `Tags.kt` | Regions and versions in file names, for deleting by tag. When unsure what a tag means it isn't one: the result gets deleted |
@@ -82,6 +84,8 @@ From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, S
 - Friends: the list is `profiles/{handle}.friends` in Sink Accounts, the same for every Sink app. It is only ever changed on top of the newest version (`Social.follow`), with a newer `friendsAt`. Posts are read from Sink's and Pod-Sink's own projects, which are open to everyone for reading: no key and no sign-in, and Simu never writes there. Someone in Sink's `removed` is shown nowhere.
 - Now playing: `playing/{handle}` in Sink Accounts, written by `NowPlaying` only after the person said yes (setting `share.play`). It remembers what it sent (`playing.sent`) and puts it right whenever a game begins or ends or the internet comes back. Counts as live for 4 hours. **The owner has to publish `tools/firebase/accounts.rules`** (only adds that block); until then writing and reading it are refused, which the app says in Settings, Sink account, and nowhere else.
 - Listening to: `users/{handle}.listening` in Sink's and Pod-Sink's projects, as those apps already publish it (`listensNow`, `listened`). Live for 45 minutes, as in Sink. Their last plays are part of a person's feed.
+- Feed posts: `Posts` writes them to `posts-<user>.json` first and then to `posts/{handle-id}` in `simu-sink`, only after the person said yes (setting `share.posts`) and only for what happens from then on. One post for each game and day, which grows; one for the achievements of a game and day (from RetroAchievements' list of recent ones, so it needs the web key). What the person deletes never comes back, and `users/{handle}.deletedPosts` tells the other apps. The shape is Sink's own, so Sink can read it like Pod-Sink's. Never write posts into Sink's project. **The owner has to publish `tools/firebase/simu.rules`.**
+- "Latest" reads the newest 150 posts of everyone in each app and keeps the friends': a query by person and date would need an index in Sink's projects.
 - Profile pictures from Sink are bare base64, not the data URL the accounts guide describes. Accept both.
 - Personal build with a song: `gradlew assembleRelease "-Psong=C:/path/song.mp3"`. The first start copies the song to private storage, so it survives public updates. Menu sounds work the same with `"-Psounds=C:/folder"`: change, select, back, trophy and update, each a `.wav`. `release.py` refuses an APK with either.
 - Start video: a fresh start is an `onCreate` with nothing saved, so also after Simu was swiped away while FTP kept the process alive. A tap or any button but a direction skips it, leaving Simu ends it. Music and popups wait for it (`MainActivity.boot`, `Music.waits`). Silent with the sounds off or while other music plays. Its first color is also the window color in both `themes.xml`.
