@@ -1,5 +1,41 @@
 # Handoff
 
+Start here. This section says where things stand; the rest says what was decided and how it works. Everything is committed and pushed; nothing is half done.
+
+## Where things stand (2027-01-01)
+Released: 0.23.0 (versionCode 27), commit `c0a93a6`: a screenshot button, the Screenshots panel, posts with pictures, one post for what was earned in a sitting, posts that wait for the internet, and pictures in the feed. All tests passed.
+
+**Never tried on a real device** (an Android emulator doesn't run on this PC): all of 0.21.0, 0.22.0 and 0.23.0. What to watch, in this order:
+1. The screenshot button in a game, and "Screenshot saved" at the bottom right.
+2. The pictures taken at the moment of an achievement, and the one post with the grid after leaving the game.
+3. A real upload to sinkme.app. Tests only ever used the fake server.
+4. `Later`, the job that sends when Simu is closed.
+5. From before: the diamond animation over a running game, and GameCube games at all.
+
+`docs/TESTING.md` is the owner's list for trying all of it. If something crashes, ask the owner to connect the phone by USB and read `adb logcat` and `RetroArch/logs` on the phone.
+
+**Waiting for the owner's word. Don't do these by yourself:**
+- Stop writing posts to `simu-sink` (only after Sink has released its own move), and stop reading posts from the old places.
+- Delete the old PlayStation `.bin` and `.cue` files on the phone's card (about 96 GB), once some of the CHD games were tried.
+- Replace the outdated copy of `accounts.rules` in the Game Tracker project. `PROMPT-GAME-TRACKER.md` in the Drive folder is meant for that.
+
+**Open questions and reminders for the owner:**
+- The request for the new menus (0.21.0) also spoke of "a few other new features". Which ones was never answered.
+- Back up the signing key and `keystore.properties`: without them no update can ever be installed again. Both are only on this PC.
+- Save sync needs the Drive API switched on in `sink-accounts`.
+- Sink has to show Simu's posts and "now playing": `docs/SINK-PROMPT.md` is the prompt for the Claude that works on Sink.
+
+The move of the posts (0.22.0) is done for the owner's account: both posts of `simu-sink` are in Sink Accounts with the same text and time, and both are still in the old place. To look again, reading only: `https://firestore.googleapis.com/v1/projects/<simu-sink or sink-accounts>/databases/(default)/documents/posts?pageSize=300`.
+
+## Working on this PC
+- Order of a change: code, tests, `HANDOFF.md` and `docs/TESTING.md`, `versionCode` and `versionName`, `python tools/test.py`, look at `app/build/screens`, commit, `python tools/release.py "What is new"`. A change of documents alone is committed and pushed without a release.
+- All tests take 3 to 6 minutes, a release about 10. Only some: `python tools/test.py --tests "*PictureTest"`. `python tools/failures.py` shows the results, also those of earlier runs, so look at whether the run itself worked.
+- Memory is short (often 1 to 2 GB free). One heavy thing at a time; for native builds `JOBS=1`; for Gradle the environment variable `ORG_GRADLE_PROJECT_kotlin.compiler.execution.strategy=in-process`.
+- Other projects of the owner are built here at the same time. Don't use `gradlew --stop`: it ends their Gradle too. When ports 9099 or 8080 are taken, another project is running its Firebase emulator: wait, don't stop it.
+- Before a commit look for private text in the change (`git diff --cached`): mail addresses, serial numbers of devices, keys. The repo is public.
+- Never start a game through the owner's own Simu on the phone: it counts as played and may be posted. Use a copy with another application id and remove it afterwards.
+- Tests draw screens without a real GPU, and pictures load a moment later, so an empty panel in `app/build/screens` isn't always a fault.
+
 ## Decisions by the owner
 - RetroArch is built into Simu since 0.11.0 and works as it does by itself, but in Simu's look; nobody leaves Simu for it. PSP games use RetroArch's PPSSPP core, also where the PPSSPP app is installed (the owner's choice; the app can still be picked under "Play with"). An installed NetherSX2 is the default for PS2. GameCube games use its Dolphin core; Simu has no Wii, on the owner's wish, and refuses Wii discs (`Emulators.isWii`).
 - The plan, one build per step: 1. RetroArch (done), 2. achievements that work fully offline, one layer for all emulators (done), 3. PSP with RetroArch's core (done), 4. Dolphin (done), 5. a "Friends" tab with the people one follows in Sink, their feeds and a search (done), 6. "now playing" in Sink Accounts (done), 7. "listening to" from Sink's music and podcast apps (done), 8. games played and achievements in the feeds of Sink and Simu (done in Simu; Sink has to read them, see `docs/SINK-PROMPT.md`).
@@ -11,7 +47,7 @@
 - The emulator of a console is chosen in the console's own options (page `core:<system>`, with what belongs to its apps), not in Settings. Settings have "Emulation" (all of RetroArch's pages) and "Connections" (Sink account, save sync, RetroAchievements, artwork). The profile has one Achievements panel.
 - During a game a short press of Select is the game's; held for 0.7 s it opens the save states. RetroArch's menu always opens at the top of the quick menu.
 - Diamond trophies: one for each game with every RetroAchievements achievement, with a big animation.
-- Four tabs: home, games, profile, settings. Xbox 360 NXE look. Always landscape: the owner wants it forced.
+- Five tabs: home, games, friends, profile, settings. Xbox 360 NXE look. Always landscape: the owner wants it forced.
 - Sink account for who someone is; Simu's own data in its own Firebase project, `simu-sink`.
 - RetroAchievements count toward the level, but for far less XP than anything else (1 each).
 - Google Drive sync and being the home screen are optional.
