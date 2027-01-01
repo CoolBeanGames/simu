@@ -80,7 +80,7 @@ class SinkAccount(private val accounts: Firebase, private val own: Firebase, pri
     }
 
     private fun join(p: Firebase, s: Session, handle: String, key: String) =
-        p.merge(s, "keys/$handle", JSONObject().put("key", key), listOf("key"), union = "uids" to s.uid)
+        p.merge(s, "keys/$handle", JSONObject().put("key", key), listOf("key"), union = "uids" to listOf(s.uid))
 
     /** Joins the name in both projects. Safe to repeat. */
     private fun enter(me: Identity): Identity {

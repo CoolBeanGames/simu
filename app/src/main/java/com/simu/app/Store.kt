@@ -217,7 +217,7 @@ open class App : Application() {
         social = Social(this, account, a, sinkApps() + SinkApp("simu", "Simu", o))
         fun entry(id: String): Entry? = store.library.value.byId[id] ?: emulators.apps.value.firstOrNull { it.id == id }
         playing = NowPlaying(store, account, a, ::entry)
-        posts = Posts(this, store, account, o)
+        posts = Posts(this, store, account, o, a)
         diamonds.onNew = posts::diamond
         store.onPlayed = { id, seconds -> entry(id)?.let { posts.played(it, seconds) }; posts.sync() }
         store.onSession = { playing.sync() }

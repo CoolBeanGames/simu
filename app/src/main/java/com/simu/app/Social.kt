@@ -23,7 +23,7 @@ data class Person(val handle: String, val name: String = "", val photo: String =
     companion object { fun of(handle: String, o: JSONObject?) = Person(handle, o?.optString("name").orEmpty(), o?.optString("photo").orEmpty(), o?.optString("bio").orEmpty(), o?.optInt("level") ?: 0) }
 }
 
-/** One entry of someone's feed. from: the app it was made in. */
+/** One entry of someone's feed. from: the app it was made in; what comes from the website counts as Sink's. */
 data class Post(val id: String, val user: String, val text: String, val at: Long, val from: String)
 
 /** A song or an episode, as Sink and Pod-Sink show it to everyone in users/{user name}.listening. artist is the show of an episode. */
@@ -45,7 +45,10 @@ fun listened(o: JSONObject?, app: String, user: String): List<Post> {
     return groups.map { g -> g.first().let { l -> Post("$user-listen-${l.at}", user, "Listened to " + (if (g.size == 1) l.title + l.from else "${g.size} songs of ${l.album}${l.from}"), l.at, app) } }
 }
 
-/** The projects of the other Sink apps. What people show of themselves there is open to everyone, so Simu reads it without signing in. It never writes there. */
+/**
+ * The projects of the Sink apps. What people show of themselves there is open to everyone, so Simu reads it without signing in. It never writes to another app's.
+ * Posts are moving from there to Sink Accounts. Only the person's own sign-in can move them, so both places are read until the owner says otherwise.
+ */
 class SinkApp(val id: String, val title: String, val project: Firebase) { val listens get() = id != "simu" }
 
 /** null while it wasn't loaded yet. */
@@ -132,13 +135,15 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
     /** Without those whose account was deleted. */
     private fun people(handles: List<String>): List<Person> = handles.chunked(100).flatMap { some ->
         val profiles = accounts.getAll(null, some.map { "profiles/$it" }, listOf("name", "photo", "bio"))
-        val gone = sink.getAll(null, some.map { "removed/$it" })
+        val gone = removed(some)
         val levels = runCatching { sink.getAll(null, some.map { "users/$it" }, listOf("level", "name")) }.getOrDefault(emptyMap())
-        some.filter { "removed/$it" !in gone && ("profiles/$it" in profiles || "users/$it" in levels) }.map { h ->
+        some.filter { it !in gone && ("profiles/$it" in profiles || "users/$it" in levels) }.map { h ->
             val u = levels["users/$h"]?.fields
             Person.of(h, profiles["profiles/$h"]?.fields ?: u).copy(level = u?.optInt("level") ?: 0)
         }
     }
+
+    private fun removed(handles: List<String>): Set<String> = listOf(sink, accounts).flatMap { p -> handles.map { "removed/$it" }.chunked(100).flatMap { p.getAll(null, it).values } }.map { it.id }.toSet()
 
     fun person(handle: String): Person? = _state.value.friends?.firstOrNull { it.handle == handle } ?: people(listOf(handle)).firstOrNull()
 
@@ -175,35 +180,63 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
         })
     }
 
+    /** A post as it was read. The same id in both places is one post: the one in Sink Accounts, unless the other was played longer since. */
+    private class Found(val id: String, val user: String, val o: JSONObject, val app: String) {
+        fun post() = Post(id, user, if (app == "simu") o.optString("text") else plainPost(o.optString("text")), o.optLong("at"), if (app == "web") "sink" else app)
+    }
+    private fun found(d: Doc, app: String) = Found(d.id, d.fields.optString("user"), d.fields, app)
+    private fun both(new: List<Found>, old: List<Found>): Collection<Found> {
+        val all = new.associateByTo(LinkedHashMap()) { it.id }
+        for (o in old) all[o.id].let { n -> if (n == null || outgrew(o.o, n.o)) all[o.id] = o }
+        return all.values
+    }
+    private val inAccounts = Posts.FIELDS + "app"
+    private fun inAccounts(d: Doc) = found(d, d.fields.optString("app"))
+    /** The apps announce there what is deleted, for whoever has read it before. What the person deleted in one app is still in the old place of another. */
+    private fun deleted(d: Doc?, field: String): List<String> = d?.fields?.optJSONArray(field).strings().map { "${d!!.id}-$it" }
+    private fun sorted(all: List<Post>) = all.filter { it.text.isNotBlank() }.sortedByDescending { it.at }
+
     /** The latest posts of the friends and the person themselves, in every app. Everyone's newest are read and the others left out: the database can't pick by person and date at once. */
     fun latest(): List<Post> {
         val who = _state.value.friends.orEmpty().map { it.handle }.toSet() + listOfNotNull(me?.handle)
-        val all = apps.map { x ->
+        val newest = accounts.newest(null, "posts", "at", NEWEST, inAccounts)
+        val new = newest.map(::inAccounts).filter { it.user in who }
+        val gone = HashSet<String>()
+        val old = apps.flatMap { x ->
             runCatching {
-                val posts = x.project.newest(null, "posts", "at", 150, listOf("user", "text", "at")).map { post(it, it.fields.optString("user"), x.id) }.filter { it.user in who }
-                val gone = posts.map { it.user }.distinct().chunked(100).flatMap { some -> x.project.getAll(null, some.map { "users/$it" }, listOf("deletedPosts")).values.flatMap { deleted(it.fields, it.id) } }.toSet()
-                posts.filter { it.id !in gone }
-            }
+                val posts = x.project.newest(null, "posts", "at", NEWEST, Posts.FIELDS).map { found(it, x.id) }.filter { it.user in who }
+                posts.map { it.user }.distinct().chunked(100).forEach { some -> x.project.getAll(null, some.map { "users/$it" }, listOf("deletedPosts")).values.forEach { gone += deleted(it, "deletedPosts") } }
+                posts
+            }.onFailure { Log.w("Social", it) }.getOrDefault(emptyList())
         }
-        if (all.all { it.isFailure }) throw all.first().exceptionOrNull()!!
-        return all.flatMap { it.getOrDefault(emptyList()) }.filter { it.text.isNotBlank() }.sortedByDescending { it.at }
+        // Older than what was read from Sink Accounts: it may be there too, and changed.
+        val known = new.map { it.id }.toSet()
+        val more = if (newest.size < NEWEST) emptyList() else old.map { it.id }.filter { it !in known }.chunked(100).flatMap { some -> accounts.getAll(null, some.map { "posts/$it" }, inAccounts).values.map(::inAccounts) }
+        val all = both(new + more, old)
+        val people = all.map { it.user }.distinct()
+        people.chunked(100).forEach { some -> accounts.getAll(null, some.map { "deleted/$it" }, listOf("posts")).values.forEach { gone += deleted(it, "posts") } }
+        val out = removed(people)
+        return sorted(all.filter { it.id !in gone && it.user !in out }.map { it.post() })
     }
-    /** The apps announce there what is deleted, for whoever has read it before. */
-    private fun deleted(user: JSONObject?, handle: String): Set<String> = user?.optJSONArray("deletedPosts").let { a -> (0 until (a?.length() ?: 0)).map { "$handle-${a!!.optString(it)}" }.toSet() }
-    private fun post(d: Doc, user: String, app: String) = Post(d.id, user, if (app == "simu") d.fields.optString("text") else plainPost(d.fields.optString("text")), d.fields.optLong("at"), app)
 
-    /** What someone posted and listened to, in every app, newest first. An app that can't be reached is left out, unless none can. */
+    /** What someone posted and listened to, in every app, newest first. An old place that can't be reached is left out. */
     fun feed(handle: String): List<Post> {
-        val all = apps.map { x ->
+        if (handle in removed(listOf(handle))) return emptyList()
+        val new = accounts.where(null, "posts", "user", handle, inAccounts, 2000).map(::inAccounts)
+        val gone = deleted(accounts.get(null, "deleted/$handle", listOf("posts")), "posts").toHashSet()
+        val heard = ArrayList<Post>()
+        val old = apps.flatMap { x ->
             runCatching {
-                val user = x.project.get(null, "users/$handle", listOf("deletedPosts", "listening"))?.fields
-                val gone = deleted(user, handle)
-                x.project.where(null, "posts", "user", handle, listOf("text", "at")).filter { it.id !in gone }.map { post(it, handle, x.id) } + listened(user?.optJSONObject("listening"), x.id, handle)
-            }
+                val user = x.project.get(null, "users/$handle", listOf("deletedPosts", "listening"))
+                gone += deleted(user, "deletedPosts")
+                heard += listened(user?.fields?.optJSONObject("listening"), x.id, handle)
+                x.project.where(null, "posts", "user", handle, Posts.FIELDS, 2000).map { found(it, x.id) }
+            }.onFailure { Log.w("Social", it) }.getOrDefault(emptyList())
         }
-        if (all.isNotEmpty() && all.all { it.isFailure }) throw all.first().exceptionOrNull()!!
-        return all.flatMap { it.getOrDefault(emptyList()) }.filter { it.text.isNotBlank() }.sortedByDescending { it.at }
+        return sorted(both(new, old).filter { it.id !in gone }.map { it.post() } + heard)
     }
+
+    private companion object { const val NEWEST = 150 }
 }
 
 private val TAGGED = Regex("""!?\[([^\]\n]{1,300})\](?:\([^)\s]*\))?""")

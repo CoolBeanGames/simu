@@ -809,7 +809,7 @@ class ArtUiTest : UiTest() {
     @Test fun scrapingSaysWhichGameItIsAt() {
         val hold = java.util.concurrent.CountDownLatch(1); TestApp.web = { hold.await(); throw IOException("offline") }
         load(); val all = store.library.value.games; a.app.art.fetchMissing(); ui.waitUntil(5000) { a.app.art.progress.value?.now?.size == minOf(4, all.size) }; val now = a.app.art.progress.value!!.now
-        assertTrue(all.map { it.title }.containsAll(now)); waitText("Finding artwork: 0 of ${all.size} · ${now.last()}"); shot("86-scraping")
+        assertTrue(all.map(a.app.art::nameOf).containsAll(now)); waitText("Finding artwork: 0 of ${all.size} · ${now.last()}"); shot("86-scraping")
         hold.countDown(); settle(); assertNull(a.app.art.progress.value)
     }
 

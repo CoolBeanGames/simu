@@ -1,5 +1,8 @@
 # Prompt for the Claude that works on Sink (sink_m)
 
+**Out of date since 2027-01-01 where it is about posts and rules:** posts, comments and likes of every app are in Sink Accounts now. The owner's
+`PROMPT-SINK-MOVE-POSTS.md` and `accounts.rules.txt` are right. Until Sink has released its move, Simu writes each post to both places.
+
 Paste everything below the line.
 
 ---

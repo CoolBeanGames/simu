@@ -1,15 +1,8 @@
-# Testing 0.11.0 to 0.21.0
+# Testing 0.11.0 to 0.22.0
 
-Simu updates itself: Settings, About and updates, Check for updates. It should say 0.21.0.
+Simu updates itself: Settings, About and updates, Check for updates. It should say 0.22.0.
 
-## Before you start: publish two rules files
-
-Friends, search, feeds and "listening to" work without this. "Now playing" and Simu's own posts don't.
-
-1. Open https://console.firebase.google.com and the project **Sink Accounts**, then Firestore Database, Rules.
-2. First compare: the new file is yours plus one block, `match /playing/{handle}`. If what is online has anything the new file doesn't have, stop and tell Claude.
-3. Replace everything with `tools/firebase/accounts.rules` from Simu, and publish.
-4. The same in the project **simu-sink** with `tools/firebase/simu.rules` (new: `posts` and `users`).
+The database rules are published already. Don't publish `accounts.rules` from an older Simu: it would switch off posting for every Sink app.
 
 ## 1. RetroArch inside Simu
 - Start a SNES or GBA game. It opens inside Simu. Open the menu with the button you set (or Back): it has Simu's look.
@@ -60,7 +53,7 @@ Friends, search, feeds and "listening to" work without this. "Now playing" and S
 - The new tab shows who you follow in Sink. Open someone: their posts from Sink and Pod-Sink, newest first.
 - Select finds people. Follow someone and look in Sink: they are in your list there too. Unfollow is under Options.
 
-## 6. Now playing (after the rules)
+## 6. Now playing
 - The friends tab asks once whether to show what you play. Say yes and start a game.
 - Look at your page with a second account, or in the Firebase console: Sink Accounts, `playing`, your name. `on` is true, and false after you leave the game.
 - Settings, Connections, Sink account: turn "Show what I play" off, and the entry is gone.
@@ -68,11 +61,12 @@ Friends, search, feeds and "listening to" work without this. "Now playing" and S
 ## 7. Listening to
 - Play a song in Sink, wait half a minute, and open your page (Settings, Connections, Sink account, Your feed): "Listening to …". The same with an episode in Pod-Sink.
 
-## 8. Posts (after the rules)
+## 8. Posts
 - Say yes to the second question. Play a game for 5 minutes or more and leave it. Your feed has "Played … for … min". Play it again: the same post grows.
 - Earn an achievement: it comes within moments of leaving the game, if RetroAchievements is connected with its web key.
 - Delete a post in your feed. It stays away.
-- Sink shows these posts once its own update is done (`docs/SINK-PROMPT.md`).
+- Since 0.22.0 they are in Sink Accounts, with everyone's. Open Simu once while online: after a minute the posts from before are there too, and sinkme.app shows each of them once.
+- Delete one on the website: it is gone in Simu, also after you play that game again the same day.
 
 ## PlayStation on the card
 - Open PlayStation. Each game is there once: the CHD hides the old files. Try a few, also one with several discs.

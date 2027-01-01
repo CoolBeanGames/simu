@@ -124,6 +124,80 @@ class SocialTest : UiTest() {
         ui.runOnUiThread { a.nav.ask = null; a.nav.pages.clear(); a.nav.open(ListPage("account")) }; waitText("Post what I play and earn"); shot("128-account")
     }
 
+    private val own = Firebase("demo-own", "fake", emulator = true)
+    private fun put(project: String, h: String, n: String, kind: String, title: String, detail: String, text: String, at: Long, vararg more: Pair<String, Any>) =
+        has(project, "posts/$h-$n", JSONObject().put("user", h).put("text", text).put("at", at).put("kind", kind).put("title", title).put("detail", detail).also { o -> more.forEach { o.put(it.first, it.second) } })
+    private fun all(p: Firebase, h: String) = p.where(null, "posts", "user", h, Posts.FIELDS + "app").associate { it.id.removePrefix("$h-") to it }
+    private fun words(h: String, p: Firebase = accounts) = all(p, h).mapValues { it.value.fields.getString("text") }
+    private fun sync() = runBlocking { a.app.posts.sync(look = true).join() }
+    private fun kept(h: String) = JSONObject(File(a.app.filesDir, "posts-$h.json").readText())
+    private fun posted(text: String) = JSONObject().put("kind", "play").put("title", "X").put("detail", "PSP").put("text", text)
+
+    @Test fun postsFromBeforeMoveToSinkAccounts() {
+        val h = "mov$id"; store.settings[NowPlaying.KEY] = "0"; store.settings[Posts.KEY] = "0"; signIn(h)
+        put("demo-own", h, "play-20261231-aa-bb", "play", "The 3rd Birthday", "PlayStation Portable", "Played The 3rd Birthday (PlayStation Portable) for 3 h 14 min", 1767168900123)
+        put("demo-own", h, "trophy-hours-10", "trophy", "Settled in", "Simu", "Unlocked the trophy “Settled in” in Simu", 1767168900456)
+        put("demo-own", h, "trophy-cut", "trophy", "Cut off", "Simu", "Unlocked the trophy “Cut off” in Simu", 5)
+        put("demo-own", h, "trophy-edited", "trophy", "Edited", "Simu", "Unlocked the trophy “Edited” in Simu", 6)
+        put("demo-own", h, "trophy-gone", "trophy", "Gone", "Simu", "Unlocked the trophy “Gone” in Simu", 7); put("demo-own", h, "trophy-web", "trophy", "Web", "Simu", "Unlocked the trophy “Web” in Simu", 8)
+        put("demo-own", "bob$id", "trophy-x", "trophy", "Not mine", "Simu", "Unlocked the trophy “Not mine” in Simu", 9)
+        has("demo-own", "users/$h", JSONObject().put("user", h).put("name", "M").put("level", 2).put("deletedPosts", JSONArray().put("trophy-gone").put("trophy-web")))
+        // One arrived before an earlier move was cut off, one was changed on the website, one was deleted there, and one was written there.
+        put("demo-accounts", h, "trophy-cut", "trophy", "Cut off", "Simu", "Unlocked the trophy “Cut off” in Simu", 5, "app" to "simu")
+        put("demo-accounts", h, "trophy-edited", "trophy", "Edited", "Simu", "so proud of this one", 6, "app" to "simu"); val edited = all(accounts, h)["trophy-edited"]!!.updated
+        has("demo-accounts", "deleted/$h", JSONObject().put("user", h).put("posts", JSONArray().put("trophy-web").put("web-1"))); has("demo-accounts", "posts/$h-web-2", JSONObject().put("user", h).put("text", "from the website").put("at", 10L).put("app", "web"))
+        val before = all(own, h).mapValues { it.value.updated to it.value.fields.toString() }; val user = own.get(null, "users/$h")!!.updated
+        // Before the move the feed shows each of them once, from both places.
+        assertEquals(listOf("Unlocked the trophy “Settled in” in Simu", "Played The 3rd Birthday (PlayStation Portable) for 3 h 14 min", "from the website", "so proud of this one", "Unlocked the trophy “Cut off” in Simu"), social.feed(h).map { it.text }); assertEquals(listOf("simu", "simu", "sink", "simu", "simu"), social.feed(h).map { it.from })
+        sync()
+        val now = all(accounts, h); assertEquals(setOf("play-20261231-aa-bb", "trophy-hours-10", "trophy-cut", "trophy-edited", "web-2"), now.keys)
+        for (n in listOf("play-20261231-aa-bb", "trophy-hours-10", "trophy-cut")) { val o = all(own, h)[n]!!.fields; for (f in Posts.FIELDS) assertEquals("$n $f", o.get(f), now[n]!!.fields.get(f)); assertEquals("simu", now[n]!!.fields.getString("app")) }
+        assertEquals("so proud of this one", now["trophy-edited"]!!.fields.getString("text")); assertEquals(edited, now["trophy-edited"]!!.updated)
+        assertEquals(setOf("trophy-gone", "trophy-web", "web-1"), accounts.get(null, "deleted/$h")!!.fields.getJSONArray("posts").strings().toSet())
+        assertEquals("the old place is as it was", before, all(own, h).mapValues { it.value.updated to it.value.fields.toString() }); assertEquals(user, own.get(null, "users/$h")!!.updated)
+        assertTrue("nobody else's", words("bob$id").isEmpty()); assertEquals(5, social.feed(h).size); assertEquals("until they move them, others' are read from the old place", listOf("not hers", "Unlocked the trophy “Not mine” in Simu"), social.feed("bob$id").map { it.text })
+        // Again: nothing changes. An older Simu on another device goes on playing: the longer time is right.
+        val first = now.mapValues { it.value.updated }; sync(); assertEquals(first, all(accounts, h).mapValues { it.value.updated }); assertFalse(a.app.posts.refused.value); assertFalse(a.app.posts.late.value)
+        put("demo-own", h, "play-20261231-aa-bb", "play", "The 3rd Birthday", "PlayStation Portable", "Played The 3rd Birthday (PlayStation Portable) for 4 h", 1767168999000); assertTrue("Played The 3rd Birthday (PlayStation Portable) for 4 h" in social.feed(h).map { it.text }); sync(); assertEquals("Played The 3rd Birthday (PlayStation Portable) for 4 h", words(h)["play-20261231-aa-bb"])
+        put("demo-own", h, "play-20261231-aa-bb", "play", "The 3rd Birthday", "PlayStation Portable", "Played The 3rd Birthday (PlayStation Portable) for 20 min", 1); sync(); assertEquals("Played The 3rd Birthday (PlayStation Portable) for 4 h", words(h)["play-20261231-aa-bb"])
+        // Deleted here: it is gone in both places, and stays away.
+        runBlocking { a.app.posts.delete("$h-trophy-cut").join() }; sync(); assertFalse("trophy-cut" in words(h)); assertFalse("trophy-cut" in words(h, own)); assertTrue("trophy-cut" in accounts.get(null, "deleted/$h")!!.fields.getJSONArray("posts").strings())
+        assertEquals("what another device deleted stays in the list", listOf("trophy-gone", "trophy-web", "trophy-cut"), own.get(null, "users/$h")!!.fields.getJSONArray("deletedPosts").strings())
+        // Deleted in any app: also away where the old copy still is.
+        has("demo-accounts", "deleted/ann$id", JSONObject().put("user", "ann$id").put("posts", JSONArray().put("p2"))); assertEquals(listOf("p1"), social.feed("ann$id").map { it.id.substringAfter('-') })
+        has("demo-accounts", "removed/ann$id", JSONObject().put("by", "haptic")); assertTrue(social.feed("ann$id").isEmpty()); assertNull(social.person("ann$id"))
+    }
+
+    @Test fun postsWaitingOnTheDeviceArrive() {
+        val h = "wai$id"; load(); store.settings[NowPlaying.KEY] = "0"; signIn(h); store.settings[Posts.KEY] = "1"; val g = store.library.value.byId["snes/Chrono Trigger (USA).sfc"]!!
+        // As the Simu before this one left it: one sent, one not sent, one deleted without internet.
+        fun old(kind: String, title: String, sent: Boolean) = JSONObject().put("kind", kind).put("title", title).put("detail", "Simu").put("at", System.currentTimeMillis()).put("seconds", 0).put("items", JSONObject()).put("sent", sent)
+        File(a.app.filesDir, "posts-$h.json").writeText(JSONObject().put("posts", JSONObject().put("trophy-sent", old("trophy", "Sent", true)).put("trophy-waits", old("trophy", "Waits", false))).put("gone", JSONObject().put("trophy-away", false)).toString())
+        put("demo-own", h, "trophy-away", "trophy", "Away", "Simu", "Unlocked the trophy “Away” in Simu", 7)
+        // Can't get there: everything stays on the device, and nothing counts as moved.
+        val nowhere = Posts(a.app, store, a.app.account, own, Firebase("demo-nowhere", "fake", emulator = true)); runBlocking { nowhere.sync(look = true).join() }
+        assertTrue(nowhere.refused.value); assertEquals(2, kept(h).getJSONObject("posts").length()); assertFalse(kept(h).getJSONObject("posts").getJSONObject("trophy-sent").optBoolean("there")); assertNull(kept(h).optJSONObject("moved")); assertTrue(words(h).isEmpty())
+        sync(); val both = mapOf("trophy-sent" to "Unlocked the trophy “Sent” in Simu", "trophy-waits" to "Unlocked the trophy “Waits” in Simu"); assertEquals(both, words(h)); assertEquals("trophy-waits only: the sent one was never in this old place", setOf("trophy-waits"), words(h, own).keys)
+        assertTrue(kept(h).getJSONObject("posts").getJSONObject("trophy-waits").run { getBoolean("sent") && getBoolean("there") }); assertEquals(listOf("trophy-away"), accounts.get(null, "deleted/$h")!!.fields.getJSONArray("posts").strings())
+        // A new one goes to both places and grows in both, until it is changed on the website.
+        fun played(min: Int) { store.onPlayed(g.id, min * 60L); runBlocking { a.app.posts.sync().join() } }
+        played(20); played(25); val n = words(h).keys.single { it.startsWith("play-") }; for (p in listOf(own, accounts)) assertEquals("Played Chrono Trigger (Super Nintendo) for 45 min", words(h, p)[n])
+        has("demo-accounts", "posts/$h-$n", JSONObject().put("text", "best game ever")); played(30); assertEquals("best game ever", words(h)[n]); assertEquals("Played Chrono Trigger (Super Nintendo) for 1 h 15 min", words(h, own)[n]); assertTrue("best game ever" in social.feed(h).map { it.text })
+        // Deleted on the website while this device still has it: it doesn't come back.
+        accounts.merge(Session("", "", "owner"), "deleted/$h", JSONObject().put("user", h), listOf("user"), listOf("ts"), "posts" to listOf(n), without = listOf("posts/$h-$n")); played(40); assertFalse(n in words(h)); sync(); assertFalse(n in words(h)); assertTrue(n in own.get(null, "users/$h")!!.fields.getJSONArray("deletedPosts").strings()); assertTrue(social.feed(h).none { it.id.endsWith(n) })
+        // Sharing off: what was public is still moved, nothing new is sent.
+        a.app.posts.won(listOf(Award("later", "Later", "", 1, 1, 1))); store.settings[Posts.KEY] = "0"; put("demo-own", h, "trophy-tablet", "trophy", "Tablet", "Simu", "Unlocked the trophy “Tablet” in Simu", 9); sync(); assertTrue("trophy-tablet" in words(h)); assertFalse("trophy-later" in words(h)); assertFalse("trophy-later" in words(h, own))
+        store.settings[Posts.KEY] = "1"; runBlocking { a.app.posts.sync().join() }; assertTrue("trophy-later" in words(h) && "trophy-later" in words(h, own))
+    }
+
+    @Test fun whichPostIsTheLaterOne() {
+        fun play(t: String) = posted("Played X (PSP) for $t")
+        fun won(t: String) = JSONObject().put("kind", "achievements").put("title", "X").put("text", t)
+        assertTrue(outgrew(play("1 h"), play("59 min"))); assertTrue(outgrew(play("3 h 14 min"), play("3 h"))); assertFalse(outgrew(play("59 min"), play("1 h"))); assertFalse(outgrew(play("5 min"), play("5 min")))
+        assertFalse("changed by the person", outgrew(play("2 h"), posted("Played X (PSP) for 1 h. Loved it"))); assertFalse(outgrew(play("2 h"), posted("wow")))
+        assertTrue(outgrew(won("Earned 2 achievements in X: A, B"), won("Earned “A” in X"))); assertTrue(outgrew(won("Earned 7 achievements in X: A, B, C, D, E and 2 more"), won("Earned 6 achievements in X: A, B, C, D, E and 1 more"))); assertFalse(outgrew(won("Earned 3 achievements in X: A, B, C"), won("Earned 2 achievements in X: A, B!"))); assertFalse(outgrew(won("Earned “A” in X"), won("Earned 2 achievements in X: A, B")))
+    }
+
     @Test fun aPostSaysWhatHappened() {
         val many = (1..7).associate { "$it" to "A$it" }
         assertEquals("Earned 7 achievements in X: A1, A2, A3, A4, A5 and 2 more", Own("", Own.EARNED, "X", "", 0, items = many).text); assertEquals("Played X (PSP) for 2 h", Own("", Own.PLAY, "X", "PSP", 0, 7200).text)

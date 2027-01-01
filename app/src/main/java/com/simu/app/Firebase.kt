@@ -79,19 +79,19 @@ class Firebase(val project: String, private val apiKey: String, emulator: Boolea
 
     /**
      * Writes only the named fields (dotted for one inside a map); others in the document stay.
-     * times: fields the server fills with its own time. union: list field to (values to add).
+     * times: fields the server fills with its own time. union: list field to (values to add). without: documents that go in the same step.
      * expect: refuse unless the document was last changed then; "" = unless it doesn't exist yet.
      */
-    fun merge(s: Session, path: String, fields: JSONObject, mask: List<String>, times: List<String> = emptyList(), union: Pair<String, String>? = null, expect: String? = null) {
+    fun merge(s: Session, path: String, fields: JSONObject, mask: List<String>, times: List<String> = emptyList(), union: Pair<String, List<String>>? = null, expect: String? = null, without: List<String> = emptyList()) {
         val transforms = JSONArray()
         times.forEach { transforms.put(JSONObject().put("fieldPath", it).put("setToServerValue", "REQUEST_TIME")) }
-        union?.let { (f, v) -> transforms.put(JSONObject().put("fieldPath", f).put("appendMissingElements", JSONObject().put("values", JSONArray().put(typed(v))))) }
+        union?.let { (f, v) -> transforms.put(JSONObject().put("fieldPath", f).put("appendMissingElements", JSONObject().put("values", JSONArray(v.map(::typed))))) }
         val write = JSONObject()
             .put("update", JSONObject().put("name", "$root/$path").put("fields", typed(fields).getJSONObject("mapValue").getJSONObject("fields")))
             .put("updateMask", JSONObject().put("fieldPaths", JSONArray(mask)))
         if (transforms.length() > 0) write.put("updateTransforms", transforms)
         if (expect != null) write.put("currentDocument", if (expect.isEmpty()) JSONObject().put("exists", false) else JSONObject().put("updateTime", expect))
-        http("$store$root:commit", s.token, JSONObject().put("writes", JSONArray().put(write)).toString())
+        http("$store$root:commit", s.token, JSONObject().put("writes", JSONArray().put(write).also { w -> without.forEach { w.put(JSONObject().put("delete", "$root/$it")) } }).toString())
     }
 
     fun delete(s: Session, path: String) { http("$store$root:commit", s.token, JSONObject().put("writes", JSONArray().put(JSONObject().put("delete", "$root/$path"))).toString()) }

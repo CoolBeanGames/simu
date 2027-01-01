@@ -80,5 +80,81 @@ service cloud.firestore {
         && request.resource.data.apps.size() <= 10;
       allow delete: if owns(handle);
     }
+
+    // ---- Posts, comments and likes of every Sink app (from sinkme.app, 2027-01). Before, each app's own project had them. ----
+    //  posts/{handle-id}     { user, text, at, ts, app, kind, title, detail }  app = where it was written ("sink", "pod", "simu", "web");
+    //                        kind, title and detail as in Simu's posts. Written again under the same id = an edited post.
+    //  comments/{handle-id}  { user, on, text, at, ts, app }  on = what it's about, the same keys as in Sink
+    //  likes/{handle}        { user, items, ts }  one list for all apps: add and take out single items, never send a whole list
+    //  deleted/{handle}      { user, posts, comments, ts }  ids deleted by their owner, so no app shows or moves them again
+    //  removed/{handle}      { by, ts }  an account the founder deleted
+    function removed(h) {
+      return exists(/databases/$(database)/documents/removed/$(h));
+    }
+    // "{handle}-{id}": nobody can take an id under someone else's name.
+    function ownId(id, user) {
+      return id.matches('^' + user + '-[A-Za-z0-9_-]{1,100}$');
+    }
+    function appId(d) {
+      return d.app is string && d.app.matches('^[a-z0-9_]{1,20}$');
+    }
+
+    match /posts/{postId} {
+      allow read: if true;
+      allow create, update: if owns(request.resource.data.user) && !removed(request.resource.data.user)
+        && ownId(postId, request.resource.data.user)
+        && request.resource.data.keys().hasOnly(['user', 'text', 'at', 'ts', 'app', 'kind', 'title', 'detail'])
+        && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 1000
+        && request.resource.data.at is int
+        && appId(request.resource.data)
+        && (!('kind' in request.resource.data) || request.resource.data.kind in ['play', 'achievements', 'trophy'])
+        && (!('title' in request.resource.data) || (request.resource.data.title is string && request.resource.data.title.size() <= 200))
+        && (!('detail' in request.resource.data) || (request.resource.data.detail is string && request.resource.data.detail.size() <= 100))
+        && request.resource.data.ts == request.time;
+      allow delete: if request.auth != null && (resource == null || owns(resource.data.user) || (removed(resource.data.user) && owns('haptic')));
+    }
+
+    match /comments/{commentId} {
+      allow read: if true;
+      allow create, update: if owns(request.resource.data.user) && !removed(request.resource.data.user)
+        && ownId(commentId, request.resource.data.user)
+        && request.resource.data.keys().hasOnly(['user', 'on', 'text', 'at', 'ts', 'app'])
+        && request.resource.data.on is string && request.resource.data.on.size() > 0 && request.resource.data.on.size() <= 400
+        && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 1000
+        && request.resource.data.at is int
+        && appId(request.resource.data)
+        && request.resource.data.ts == request.time;
+      allow delete: if request.auth != null && (resource == null || owns(resource.data.user) || (removed(resource.data.user) && owns('haptic')));
+    }
+
+    match /likes/{handle} {
+      allow read: if true;
+      allow create, update: if owns(handle) && !removed(handle)
+        && request.resource.data.keys().hasOnly(['user', 'items', 'ts'])
+        && request.resource.data.user == handle
+        && request.resource.data.items is list && request.resource.data.items.size() <= 5000
+        && request.resource.data.ts == request.time;
+      allow delete: if owns(handle) || (removed(handle) && owns('haptic'));
+    }
+
+    match /deleted/{handle} {
+      allow read: if true;
+      allow create, update: if owns(handle)
+        && request.resource.data.keys().hasOnly(['user', 'posts', 'comments', 'ts'])
+        && request.resource.data.user == handle
+        && (!('posts' in request.resource.data) || (request.resource.data.posts is list && request.resource.data.posts.size() <= 5000))
+        && (!('comments' in request.resource.data) || (request.resource.data.comments is list && request.resource.data.comments.size() <= 5000))
+        && request.resource.data.ts == request.time;
+      allow delete: if false;
+    }
+
+    match /removed/{handle} {
+      allow read: if true;
+      allow create: if owns('haptic') && handle != 'haptic'
+        && request.resource.data.keys().hasOnly(['by', 'ts'])
+        && request.resource.data.by == 'haptic'
+        && request.resource.data.ts == request.time;
+      allow update, delete: if false;
+    }
   }
 }

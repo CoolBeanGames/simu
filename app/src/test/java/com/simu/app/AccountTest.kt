@@ -79,7 +79,7 @@ class AccountTest {
 
         // Someone else got the name in this app's project first.
         val squatter = own.signInAnonymously()
-        own.merge(squatter, "keys/eve$id", JSONObject().put("key", "s".repeat(24)), listOf("key"), union = "uids" to squatter.uid)
+        own.merge(squatter, "keys/eve$id", JSONObject().put("key", "s".repeat(24)), listOf("key"), union = "uids" to listOf(squatter.uid))
         val c = device()
         assertThrows(NameRefused::class.java) { c.create(c.signIn(google("eve")), "eve$id") }
         assertThrows("never offers a second name", NameRefused::class.java) { c.create(saved!!, "eve2$id") }
@@ -89,7 +89,7 @@ class AccountTest {
         val a = device()
         val me = a.signIn(google("fay"))
         val half = me.copy(key = "k".repeat(32))      // claimed the name, then the app died
-        accounts.merge(me.google, "keys/fay$id", JSONObject().put("key", half.key), listOf("key"), union = "uids" to me.google.uid)
+        accounts.merge(me.google, "keys/fay$id", JSONObject().put("key", half.key), listOf("key"), union = "uids" to listOf(me.google.uid))
         assertTrue(a.create(half, "fay$id").complete)
     }
 
