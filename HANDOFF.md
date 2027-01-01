@@ -27,6 +27,16 @@ Released: 0.23.0 (versionCode 27), commit `c0a93a6`: a screenshot button, the Sc
 
 The move of the posts (0.22.0) is done for the owner's account: both posts of `simu-sink` are in Sink Accounts with the same text and time, and both are still in the old place. To look again, reading only: `https://firestore.googleapis.com/v1/projects/<simu-sink or sink-accounts>/databases/(default)/documents/posts?pageSize=300`.
 
+**What the owner was told last (2027-01-01), and has to do:**
+- Simu 0.23.0 is online and comes to the phone by itself, or with Settings, About and updates, Check for updates. Everything is pushed, nothing was left running.
+- Try it on the phone: hold Select and press RB in a game; home tab, Screenshots, X posts one; earn an achievement or two, leave the game and answer the question about pictures: one post with the grid. Not answered yet.
+- The older posts have moved: both are in Sink Accounts, and the originals are still in the old place.
+- Back up the signing key and `keystore.properties`. Not confirmed yet.
+- Say which "few other new features" were meant. Not answered yet.
+- The screenshot button and the pictures of achievements only work in games that run inside Simu, not in NetherSX2, the PPSSPP app or Android games. Achievements from those still get one post, without pictures, if RetroAchievements is connected.
+
+**To pick up:** open Claude in this folder. `CLAUDE.md` sends it here. Ask the owner how the phone test went, then go on with what they want next. Take a line out of these lists when it is done.
+
 ## Working on this PC
 - Order of a change: code, tests, `HANDOFF.md` and `docs/TESTING.md`, `versionCode` and `versionName`, `python tools/test.py`, look at `app/build/screens`, commit, `python tools/release.py "What is new"`. A change of documents alone is committed and pushed without a release.
 - All tests take 3 to 6 minutes, a release about 10. Only some: `python tools/test.py --tests "*PictureTest"`. `python tools/failures.py` shows the results, also those of earlier runs, so look at whether the run itself worked.
