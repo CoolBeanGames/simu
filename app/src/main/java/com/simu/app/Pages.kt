@@ -49,6 +49,8 @@ import java.util.Date
     is PersonPage -> PersonView(a, p)
     is PeoplePage -> PeopleView(a, p)
     is FeedPage -> FeedView(a, p)
+    is PostPage -> PostView(a, p)
+    is ShotsPage, is ShotPage -> ShotsView(a, p)
     is ArtPage -> ArtView(a, p)
     is FolderPage -> FolderView(a, p)
     is ListPage -> ListView(a, p)
@@ -563,6 +565,7 @@ private fun apps(a: MainActivity, sys: GameSystem): List<Item> = a.app.run {
                         val late by app.posts.late.collectAsStateWithLifecycle()
                         val posts = settings[Posts.KEY] == "1"
                         add(toggle("Post what I play and earn", if (posts && noPosts) "Sink Accounts doesn't take your posts right now. They wait on this device" else if (late) "Some of your posts couldn't move to Sink Accounts for days. Nothing is lost, and Simu keeps trying" else "Games, achievements and Simu's trophies go to your feed, for everyone to see", posts) { app.posts.share(it) })
+                        if (posts) add(toggle("Pictures of achievements", "A screenshot of each moment, all in one picture, in the post about them", settings[Wins.PICTURES] == "1") { app.wins.choose(it); app.share() })
                         add(Item("Your feed", "What others see. You can delete Simu's posts there") { a.nav.open(PersonPage(me.handle)) })
                         add(Item("Sign out") { confirm("Sign out?", "Your games and history stay on this device.", "Sign out") { app.account.signOut() } })
                     }
@@ -570,12 +573,13 @@ private fun apps(a: MainActivity, sys: GameSystem): List<Item> = a.app.run {
             })
         }
 
-        p.id == "display" -> Listing(a, p, "Display and controls", "", listOfNotNull(
+        p.id == "display" -> { LaunchedEffect(Unit) { a.lookAtPad() }; Listing(a, p, "Display and controls", "", listOfNotNull(
             Item("Theme", value = (LOOKS.firstOrNull { it.id == settings["look"] } ?: LOOKS[0]).title) { a.nav.ask = Choose("Theme", items = LOOKS.map { l -> Item(l.title) { store.settings["look"] = l.id } }) },
             flip("File names", "Below the titles of games, with their region and version", "filenames", true),
             flip("Moving background", "The green ribbons flow", "flow", true),
             flip("Swap A and B", "In Simu's menus. Also X and Y. For controllers with the Nintendo layout", "swap", false),
             Item("Controls in games", "Which button does what, for each console. Single games have their own in their options") { a.nav.open(ListPage("controls")) },
+            shotItem(a, settings[ShotButtons.KEY].orEmpty()),
             flip("Music", "Plays while Simu is open, and stops for games and other music", "music", true).let { x -> Item(x.title, x.detail, x.value) { x.onClick!!(); app.music.update(asked = true) } },
             Item("Music volume", value = (Music.LEVELS[settings["music.level"].orEmpty()] ?: Music.LEVELS.getValue("")).first) {
                 a.nav.ask = Choose("Music volume", items = Music.LEVELS.map { (k, v) -> Item(v.first) { store.settings["music.level"] = k; app.music.update() } })
@@ -586,7 +590,7 @@ private fun apps(a: MainActivity, sys: GameSystem): List<Item> = a.app.run {
             if (app.sounds.others) flip("Simu's own sounds", "Play instead of the sounds from your personal build, which are kept", "sounds.theme", false).let { x -> Item(x.title, x.detail, x.value) { x.onClick!!(); app.sounds.load() } } else null,
             if (!Batteries.allowed(a)) Item("Battery of headphones", "Allow access to nearby devices to see it in the corner", "Off") { a.askBluetooth() } else null,
             settings["home.offered"].let { toggle("Use as home screen", "Optional. Android then asks which home screen to use", a.offersHome()) { on -> a.offerHome(on); store.settings["home.offered"] = if (on) "1" else "" } },
-        ))
+        )) }
 
         p.id == "about" -> {
             val u by app.updater.state.collectAsStateWithLifecycle()

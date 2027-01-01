@@ -91,6 +91,8 @@
         </activity>
         <service android:name=".FtpService" android:exported="false" android:foregroundServiceType="dataSync" />
         <service android:name=".WorkService" android:exported="false" android:foregroundServiceType="dataSync" />
+        <!-- Sends posts that waited for the internet, also when Simu is closed. -->
+        <service android:name=".Later" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver android:name=".InstallReceiver" android:exported="false" />
         <!-- Checksums of games, by RetroArch's code: a broken file can only end this process. -->
         <provider

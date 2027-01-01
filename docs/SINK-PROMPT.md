@@ -64,6 +64,8 @@ users/{handle}       { user, name, level, deletedPosts, ts }
 - `text` is complete and ready to show, such as "Played Chrono Trigger (Super Nintendo) for 1 h 20 min", "Earned 2 achievements in Super Metroid:
   Morph, Bombs" or "Unlocked the trophy “Press start” in Simu". `kind` is `play`, `achievements` or `trophy`, in case you want an icon.
   `title` is the game (or the trophy), `detail` the system.
+- Since 0.23.0 a post can have a picture: its address on sinkme.app stands on a line of its own in `text`, as your image guide says. Screenshots have ids that
+  begin with `shot-` and no `kind` in Sink Accounts; in `simu-sink`, whose rules demand one, it is `play`.
 - **A post can change**: a game played again on the same day keeps its id and gets a new `text`, `at` and `ts`. Replace it, don't add a second one.
 - Deleted posts are listed in `users/{handle}.deletedPosts`, by id without the user name, exactly like yours.
 - `loadProject(context, FirebaseFirestore.getInstance(simu), "social_simu.json", fullReload, own = false)` reads this as it is. `tags` and `removed`

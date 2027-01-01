@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include <file/file_path.h>
 #include <lists/file_list.h>
@@ -30,6 +31,8 @@
 #include "paths.h"
 #include "retroarch.h"
 #include "runloop.h"
+#include "gfx/video_driver.h"
+#include "tasks/tasks_internal.h"
 
 /* What the app can ask for. The same numbers are in Retro.kt. */
 enum { DO_ACTION, DO_SELECT, DO_TEXT, DO_CANCEL_TEXT, DO_TOGGLE, DO_OPEN, DO_QUIT };
@@ -37,6 +40,10 @@ enum { DO_ACTION, DO_SELECT, DO_TEXT, DO_CANCEL_TEXT, DO_TOGGLE, DO_OPEN, DO_QUI
 #define ROWS 60
 /* How long Select has to be held. */
 #define HOLD_US 700000
+/* RetroAchievements has its own warnings above this number: no achievements of a game. */
+#define NOT_OF_A_GAME 101000000
+/* Achievements of one sitting that get a picture. */
+#define WON_PICTURES 16
 
 typedef struct { int what, arg; char *text; } job_t;
 
@@ -47,6 +54,8 @@ static char *page;             /* the newest page, as JSON */
 static size_t page_len;
 static int page_no;
 static int holding;            /* a window of the app has the focus: not a reason to stop */
+static int shots;              /* screenshots since the start; the file of the newest, empty when it failed */
+static char shot_file[PATH_MAX_LENGTH];
 
 /* Only on RetroArch's thread. */
 static char message[8192], note[512];
@@ -61,6 +70,12 @@ static bool select_done;             /* this press is over for Simu: another but
 static int diamonds;                 /* games completed since the start; the newest one: */
 static unsigned diamond_id;
 static char diamond_title[256];
+typedef struct { unsigned id; char title[256], game[256], file[512]; } won_t;
+static won_t *wins;                  /* achievements earned since the start */
+static int win_count;
+static uint32_t shot_mask;           /* the buttons that take a screenshot together, by RetroPad's numbers; 0: none */
+static bool shot_done;               /* this press has taken one already */
+static char won_dir[PATH_MAX_LENGTH];/* where pictures of achievements go; empty: none are taken */
 
 /* ---- Writing JSON ---- */
 
@@ -224,6 +239,36 @@ static void build(buf_t *b, retro_time_t now)
       num(b, "diamondId", (long)diamond_id);
       str(b, "diamondTitle", diamond_title);
    }
+   if (win_count)
+   {
+      int i;
+      lit(b, "\"won\":[");
+      for (i = 0; i < win_count; i++)
+      {
+         lit(b, "{");
+         num(b, "id", (long)wins[i].id);
+         str(b, "title", wins[i].title);
+         str(b, "game", wins[i].game);
+         str(b, "file", wins[i].file);
+         close_with(b, '}');
+         lit(b, ",");
+      }
+      close_with(b, ']');
+      lit(b, ",");
+   }
+   {
+      int n;
+      char file[PATH_MAX_LENGTH];
+      pthread_mutex_lock(&lock);
+      n = shots;
+      strlcpy(file, shot_file, sizeof(file));
+      pthread_mutex_unlock(&lock);
+      if (n)
+      {
+         num(b, "shots", n);
+         str(b, "shot", file);
+      }
+   }
    close_with(b, '}');
 }
 
@@ -289,11 +334,73 @@ void simu_complete(unsigned id, const char *title)
    dirty = true;
 }
 
+/* A screenshot was written, or couldn't be: then file is empty. On the thread that writes it. */
+void simu_shot(const char *file)
+{
+   if (!config_get_ptr()->bools.notification_show_screenshot || (*won_dir && !strncmp(file, won_dir, strlen(won_dir))))
+      return;
+   pthread_mutex_lock(&lock);
+   shots++;
+   strlcpy(shot_file, file, sizeof(shot_file));
+   pthread_mutex_unlock(&lock);
+}
+
+/* An achievement was just earned: before anything about it is on the screen, the picture of that moment is taken. */
+void simu_won(unsigned id, const char *title, const char *game)
+{
+   static char last[512];
+   static retro_time_t last_at;
+   won_t *more;
+   retro_time_t now = cpu_features_get_time_usec();
+   if (id > NOT_OF_A_GAME || !(more = (won_t*)realloc(wins, (win_count + 1) * sizeof(*wins))))
+      return;
+   wins = more;
+   more = &wins[win_count++];
+   memset(more, 0, sizeof(*more));
+   more->id = id;
+   strlcpy(more->title, title ? title : "", sizeof(more->title));
+   strlcpy(more->game, game ? game : "", sizeof(more->game));
+   if (*won_dir && win_count <= WON_PICTURES)
+   {
+      const void *frame = video_state_get_ptr()->frame_cache_data;
+      snprintf(more->file, sizeof(more->file), "%s/%u-%ld.png", won_dir, id, (long)time(NULL));
+      if (take_screenshot(NULL, more->file, false, frame && frame == RETRO_HW_FRAME_BUFFER_VALID, true, true))
+      {
+         strlcpy(last, more->file, sizeof(last));
+         last_at = now;
+      }
+      /* Only one is written at a time. Two at the same moment show the same. */
+      else
+         strlcpy(more->file, now - last_at < 2000000 ? last : "", sizeof(more->file));
+   }
+   dirty = true;
+}
+
+/* The person's buttons for a screenshot, held together. */
+static void look_for_shot(const input_bits_t *held)
+{
+   unsigned i;
+   if (!shot_mask)
+      return;
+   for (i = 0; i <= RETRO_DEVICE_ID_JOYPAD_R3; i++)
+      if ((shot_mask >> i & 1) && !BIT256_GET_PTR(held, i))
+      {
+         shot_done = false;
+         return;
+      }
+   if (shot_done)
+      return;
+   shot_done = true;
+   if (!alive() && playing() && !command_event(CMD_EVENT_TAKE_SCREENSHOT, NULL))
+      simu_shot("");
+}
+
 /* All buttons, as RetroArch has just read them. Select held down alone during a game leads straight to its save states; a press stays the game's. */
 void simu_buttons(const input_bits_t *held)
 {
    retro_time_t now = cpu_features_get_time_usec();
    unsigned i;
+   look_for_shot(held);
    if (!BIT256_GET_PTR(held, RETRO_DEVICE_ID_JOYPAD_SELECT))
    {
       select_since = 0;
@@ -576,6 +683,17 @@ JNIEXPORT void JNICALL Java_com_simu_app_Retro_remap(JNIEnv *env, jobject self, 
       return;
    (*env)->GetByteArrayRegion(env, path, 0, n, (jbyte*)remaps[which]);
    remaps[which][n] = '\0';
+}
+
+/* Before RetroArch starts: the buttons that take a screenshot, and where pictures of achievements go. */
+JNIEXPORT void JNICALL Java_com_simu_app_Retro_shot(JNIEnv *env, jobject self, jint mask) { shot_mask = (uint32_t)mask; }
+JNIEXPORT void JNICALL Java_com_simu_app_Retro_won(JNIEnv *env, jobject self, jbyteArray path)
+{
+   jsize n = (*env)->GetArrayLength(env, path);
+   if (n > 400)
+      return;
+   (*env)->GetByteArrayRegion(env, path, 0, n, (jbyte*)won_dir);
+   won_dir[n] = '\0';
 }
 
 JNIEXPORT void JNICALL Java_com_simu_app_Retro_hold(JNIEnv *env, jobject self, jboolean on)

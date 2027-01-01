@@ -203,6 +203,7 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
     val update by app.updater.state.collectAsStateWithLifecycle()
     val recent = remember(lib, s) { s.games.entries.sortedByDescending { it.value.last }.mapNotNull { lib.byId[it.key] }.take(8) }
     val last = raGame(app, recent.firstOrNull())
+    val shots = shotsTile(a)
     return buildList {
         if (!a.files.value) add(Tile("Let Simu use your files", "Your games are opened by the emulators, so Simu needs access to all files", Color(0xFFB4541A), Icons.Default.LockOpen) { a.askFiles() })
         else if (settings["root"].isNullOrEmpty()) add(Tile("Choose your games folder", "One folder with a folder per system inside, such as snes, psx and psp", Color(0xFFB4541A), Icons.Default.CreateNewFolder) { pickRoot(a) })
@@ -212,6 +213,7 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
             add(gameTile(a, g, last?.let { if (!it.fits) "This version of the game can't earn achievements" else "${it.have} of ${it.total} achievements" + if (next != null) " · Next: ${next.title}" else "" }.orEmpty(), Hero(Systems[g.system]!!.name, duration(s.games[g.id]?.seconds ?: 0), last)))
         }
         update.ready?.let { add(Tile("Update to Simu $it", "Downloaded and ready. Select to install", Color(0xFF1F72C4), Icons.Default.SystemUpdate) { app.updater.install() }) }
+        if (lib.games.isNotEmpty() || shots.image != null) add(shots)
         recent.drop(1).forEach { add(gameTile(a, it)) }
         ra.recent.firstOrNull()?.let { x -> add(Tile("Latest achievement", "${x.title} · ${x.game}", Color(0xFF8A6A14), image = RetroAchievements.badge(x), more = x.what, zoom = 1.1f) { a.nav.open(ListPage("recent")) }) }
         if (recent.isEmpty() && lib.games.isNotEmpty()) add(Tile("Pick a game", "${plural(lib.games.size, "game")} ready to play", Color(0xFF5B9A10), Icons.Default.SportsEsports) { a.nav.tab = 1 })

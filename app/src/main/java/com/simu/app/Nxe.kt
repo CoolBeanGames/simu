@@ -323,9 +323,9 @@ private fun Modifier.reflected(on: Boolean) = if (!on) this else drawWithContent
 
 // ---- Lists ----
 
-/** One line of a menu. value sits on the right; without onClick it only informs. big: a large button with this icon. trophy: how far its achievements are. */
-class Item(val title: String, val detail: String = "", val value: String = "", val image: Any? = null, val head: Boolean = false, val big: ImageVector? = null, val trophy: RaMark? = null, val onClick: (() -> Unit)? = null) {
-    fun doing(op: (() -> Unit)?) = Item(title, detail, value, image, head, big, trophy, op)
+/** One line of a menu. value sits on the right; without onClick it only informs. big: a large button with this icon. trophy: how far its achievements are. shots: pictures that belong to it, large, below the text. */
+class Item(val title: String, val detail: String = "", val value: String = "", val image: Any? = null, val head: Boolean = false, val big: ImageVector? = null, val trophy: RaMark? = null, val shots: List<Any> = emptyList(), val onClick: (() -> Unit)? = null) {
+    fun doing(op: (() -> Unit)?) = Item(title, detail, value, image, head, big, trophy, shots, op)
 }
 
 fun head(title: String) = Item(title, head = true)
@@ -357,7 +357,8 @@ fun toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) =
         val shown = list.layoutInfo.visibleItemsInfo
         val cue = if (sel.intValue < items.lastIndex) 26 * density else 0f      // the last bit is under the arrow
         val fits = shown.firstOrNull { it.index == sel.intValue }?.let { it.offset >= 0 && it.offset + it.size + cue <= list.layoutInfo.viewportEndOffset } == true
-        if (!fits) list.animateScrollToItem(maxOf(0, sel.intValue - 2))
+        // Rows with pictures are tall: two of them above it would push the selected one out of sight.
+        if (!fits) list.animateScrollToItem(if ((sel.intValue - 2..sel.intValue).any { now.getOrNull(it)?.shots?.isNotEmpty() == true }) sel.intValue else maxOf(0, sel.intValue - 2))
     }
     if (pad) OnPad { p ->
         when (p) {
@@ -395,6 +396,10 @@ fun toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) =
                     Column(Modifier.weight(1f)) {
                         T(x.title, 15.sp, fg, FontWeight.Medium, 2)
                         if (x.detail.isNotEmpty()) T(x.detail, 12.sp, if (on) fg.copy(alpha = .9f) else look.dim, lines = if (on) 5 else 2)
+                        if (x.shots.isNotEmpty()) Row(Modifier.padding(top = 6.dp).fillMaxWidth().height(150.dp).testTag("shots"), Arrangement.spacedBy(6.dp)) {
+                            // One is whole. Several share the width.
+                            x.shots.forEach { s -> Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = .55f))) { if (x.shots.size == 1) LoadingPicture(s, Modifier.fillMaxSize()) else Picture(s, Modifier.fillMaxSize()) } }
+                        }
                     }
                     if (x.value.isNotEmpty()) T(x.value, 13.sp, if (on) fg else look.accent, FontWeight.SemiBold, modifier = Modifier.widthIn(max = 200.dp))
                     Trophies(x.trophy, 15.dp, count = true)

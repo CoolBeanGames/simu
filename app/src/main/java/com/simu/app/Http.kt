@@ -2,6 +2,7 @@ package com.simu.app
 
 import java.io.IOException
 import java.io.InputStream
+import java.net.HttpRetryException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -33,7 +34,8 @@ open class Http(private val connect: Int = 15_000, private val read: Int = 60_00
         c.setRequestProperty("User-Agent", "Simu/${BuildConfig.VERSION_NAME}")
         headers.forEach(c::setRequestProperty)
         if (body != null) { c.doOutput = true; c.setFixedLengthStreamingMode(body.size); c.outputStream.use { it.write(body) } }
-        val status = try { c.responseCode } catch (e: IOException) { c.disconnect(); throw IOException("no connection", null) }
+        // A 401 after a body that was sent without a copy of it comes as this exception.
+        val status = try { c.responseCode } catch (e: HttpRetryException) { c.disconnect(); throw HttpError(e.responseCode(), "") } catch (e: IOException) { c.disconnect(); throw IOException("no connection", null) }
         if (status !in 200..299) {
             val text = c.errorStream?.use { it.readBytes().decodeToString() }.orEmpty()
             c.disconnect()

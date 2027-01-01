@@ -23,8 +23,8 @@ data class Person(val handle: String, val name: String = "", val photo: String =
     companion object { fun of(handle: String, o: JSONObject?) = Person(handle, o?.optString("name").orEmpty(), o?.optString("photo").orEmpty(), o?.optString("bio").orEmpty(), o?.optInt("level") ?: 0) }
 }
 
-/** One entry of someone's feed. from: the app it was made in; what comes from the website counts as Sink's. */
-data class Post(val id: String, val user: String, val text: String, val at: Long, val from: String)
+/** One entry of someone's feed. from: the app it was made in; what comes from the website counts as Sink's. pictures: addresses on sinkme.app. */
+data class Post(val id: String, val user: String, val text: String, val at: Long, val from: String, val pictures: List<String> = emptyList())
 
 /** A song or an episode, as Sink and Pod-Sink show it to everyone in users/{user name}.listening. artist is the show of an episode. */
 data class Listen(val title: String, val artist: String, val album: String, val podcast: Boolean, val at: Long, val app: String) {
@@ -182,7 +182,7 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
 
     /** A post as it was read. The same id in both places is one post: the one in Sink Accounts, unless the other was played longer since. */
     private class Found(val id: String, val user: String, val o: JSONObject, val app: String) {
-        fun post() = Post(id, user, if (app == "simu") o.optString("text") else plainPost(o.optString("text")), o.optLong("at"), if (app == "web") "sink" else app)
+        fun post() = splitPost(o.optString("text")).let { (words, pictures) -> Post(id, user, if (app == "simu") words else plainPost(words), o.optLong("at"), if (app == "web") "sink" else app, pictures) }
     }
     private fun found(d: Doc, app: String) = Found(d.id, d.fields.optString("user"), d.fields, app)
     private fun both(new: List<Found>, old: List<Found>): Collection<Found> {
@@ -194,7 +194,7 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
     private fun inAccounts(d: Doc) = found(d, d.fields.optString("app"))
     /** The apps announce there what is deleted, for whoever has read it before. What the person deleted in one app is still in the old place of another. */
     private fun deleted(d: Doc?, field: String): List<String> = d?.fields?.optJSONArray(field).strings().map { "${d!!.id}-$it" }
-    private fun sorted(all: List<Post>) = all.filter { it.text.isNotBlank() }.sortedByDescending { it.at }
+    private fun sorted(all: List<Post>) = all.filter { it.text.isNotBlank() || it.pictures.isNotEmpty() }.sortedByDescending { it.at }
 
     /** The latest posts of the friends and the person themselves, in every app. Everyone's newest are read and the others left out: the database can't pick by person and date at once. */
     fun latest(): List<Post> {

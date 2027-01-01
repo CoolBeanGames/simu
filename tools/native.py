@@ -43,6 +43,14 @@ EDITS = [
     # Simu celebrates a completed game itself, and can ask for the checksum of a game that isn't running.
     ("cheevos/cheevos.c", "      rcheevos_show_mastery_placard();\n", "      {\n         const rc_client_game_t *game = rc_client_get_game_info(client);\n         if (game)\n            simu_complete(game->id, game->title);\n      }\n"),
     ("cheevos/cheevos.c", "static void rcheevos_client_event_handler(const rc_client_event_t* event, rc_client_t* client)\n", "extern void simu_complete(unsigned id, const char *title);\nstatic void rcheevos_client_event_handler(const rc_client_event_t* event, rc_client_t* client)\n"),
+    # Simu posts what was earned in a sitting, with a picture of each moment.
+    ("cheevos/cheevos.c", "static void rcheevos_award_achievement(const rc_client_achievement_t* cheevo)\n{", "extern void simu_won(unsigned id, const char *title, const char *game);\nstatic void rcheevos_award_achievement(const rc_client_achievement_t* cheevo)\n{"),
+    ("cheevos/cheevos.c", "   if (!cheevo)\n      return;\n\n   /* Show the on screen message. */\n   if (settings->bools.cheevos_visibility_unlock)\n", "   if (!cheevo)\n      return;\n\n   {\n      const rc_client_game_t *game = rc_client_get_game_info(rcheevos_locals.client);\n      simu_won(cheevo->id, cheevo->title, game ? game->title : \"\");\n   }\n   /* Show the on screen message. */\n   if (settings->bools.cheevos_visibility_unlock)\n"),
+    # Simu says itself that a screenshot was taken, in its own look.
+    ("tasks/task_screenshot.c", "static void task_screenshot_handler(retro_task_t *task)\n{", "extern void simu_shot(const char *file);\nstatic void task_screenshot_handler(retro_task_t *task)\n{"),
+    ("tasks/task_screenshot.c", "   /* Push screenshot to image history playlist */\n", "   if (!(state->flags & SS_TASK_FLAG_SILENCE))\n      simu_shot(ret ? state->filename : \"\");\n\n   /* Push screenshot to image history playlist */\n"),
+    ("tasks/task_screenshot.c", "   if (    !(state->flags & SS_TASK_FLAG_SILENCE)\n         && (state->flags & SS_TASK_FLAG_WIDGETS_READY))\n", "   if (false)\n"),
+    ("tasks/task_screenshot.c", "         if (!savestate & settings->bools.notification_show_screenshot)\n", "         if (false)\n"),
     ("cheevos/cheevos.c", "/* end hooks */\n", "void simu_hash_hooks(void) { rc_hash_reset_cdreader_hooks(); }\n\n/* end hooks */\n"),
     ("runloop.c", "   input_driver_collect_system_input(input_st, settings, &current_bits);\n", "   input_driver_collect_system_input(input_st, settings, &current_bits);\n   simu_buttons(&current_bits);\n"),
     ("runloop.c", "extern enum menu_action simu_action(enum menu_action action);\nstatic enum", "extern void simu_buttons(const input_bits_t *held);\nextern enum menu_action simu_action(enum menu_action action);\nstatic enum"),
@@ -96,11 +104,12 @@ def retroarch(abis):
     for name, t in texts.items():
         f = src / name
         if not f.exists() or f.read_bytes() != t.encode(): f.write_bytes(t.encode())
+    # -g0: what goes into the app has no debug information anyway, and the largest file needs gigabytes less memory without it.
     jni = src / "pkg/android/phoenix-common"
     for a in todo:
         print(f"RetroArch: building for {a}", flush=True)
         run(NDK / "ndk-build.cmd", f"-j{os.environ.get('JOBS', 3)}", "NDK_PROJECT_PATH=.", "APP_BUILD_SCRIPT=jni/Android.mk", "NDK_APPLICATION_MK=jni/Application.mk",
-            f"APP_ABI={a}", "APP_PLATFORM=android-26", cwd=jni, log=SRC / f"retroarch-{a}.log")
+            f"APP_ABI={a}", "APP_PLATFORM=android-26", "APP_CFLAGS=-g0", cwd=jni, log=SRC / f"retroarch-{a}.log")
         (LIBS / a).mkdir(parents=True, exist_ok=True)
         shutil.copy(jni / f"libs/{a}/libretroarch-activity.so", LIBS / a)
         (LIBS / a / "retroarch.stamp").write_text(want)

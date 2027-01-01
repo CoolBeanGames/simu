@@ -59,6 +59,8 @@ data class GamePage(val game: Game) : Page { override val key get() = "game/${ga
 data class PersonPage(val handle: String) : Page { override val key get() = "person/$handle" }
 /** What all friends posted lately. */
 data object FeedPage : Page { override val key get() = "feed" }
+/** One post with pictures. who: the name of its author. */
+data class PostPage(val post: Post, val who: String) : Page { override val key get() = "post/${post.id}" }
 /** People found by the start of their name. */
 data class PeoplePage(val text: String) : Page { override val key get() = "people/$text" }
 /** The achievements of a game. id is 0 while it has to be looked up from game. */
@@ -391,6 +393,8 @@ fun netherHelp(folder: String) = "NetherSX2 only opens games from folders you ga
                     a.app.store.settings["update.asked"] = v
                     nav.ask = Choose("Simu $v is ready", "Android asks you to confirm this first update. Later ones go in by themselves when you leave Simu.", items = listOf(Item("Update now") { a.app.updater.install() }, Item("Later") {}))
                 }
+                val asks by a.app.wins.asks.collectAsStateWithLifecycle()
+                LaunchedEffect(asks, nav.ask) { if (asks && nav.ask == null) { a.app.wins.asks.value = false; nav.ask = askForPictures(a) } }
                 val done by a.app.converter.done.collectAsStateWithLifecycle()
                 LaunchedEffect(done, nav.ask) { done?.let { if (nav.ask == null) { a.app.converter.done.value = null; nav.ask = converted(a, it) } } }
                 val notices by a.app.store.notice.collectAsStateWithLifecycle()

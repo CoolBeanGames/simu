@@ -31,14 +31,15 @@ open class TestApp : App() {
     override val boots = false
     override val http = object : Http() {
         override fun open(url: String): InputStream = web(url)
-        override fun bytes(url: String, headers: Map<String, String>, method: String, body: ByteArray?): ByteArray = fake?.takeIf { url == RaOffline.SERVER || url.startsWith(RetroAchievements.MEDIA) }?.bytes(url, headers, method, body) ?: web(url).readBytes()
+        override fun bytes(url: String, headers: Map<String, String>, method: String, body: ByteArray?): ByteArray = if (url.startsWith("http://127.0.0.1")) super.bytes(url, headers, method, body) else fake?.takeIf { url == RaOffline.SERVER || url.startsWith(RetroAchievements.MEDIA) }?.bytes(url, headers, method, body) ?: web(url).readBytes()
     }
     override fun filesAllowed() = true
+    override fun pictureServer() = images.url
     /** What RetroArch's code would say, by title. */
     override fun checksum(g: Game) = sums[g.title]
     override fun projects() = Firebase("demo-accounts", "fake", emulator = true) to Firebase("demo-own", "fake", emulator = true)
     override fun sinkApps() = listOf("sink" to "Sink", "pod" to "Pod-Sink").map { (id, t) -> SinkApp(id, t, Firebase("demo-$id", "", emulator = true)) }
-    companion object { val sums = java.util.concurrent.ConcurrentHashMap<String, String>(); @Volatile var web: (String) -> InputStream = { throw IOException("offline") }; @Volatile var fake: Http? = null }
+    companion object { val images by lazy(::FakeImages); val sums = java.util.concurrent.ConcurrentHashMap<String, String>(); @Volatile var web: (String) -> InputStream = { throw IOException("offline") }; @Volatile var fake: Http? = null }
 }
 
 /** Drives the real app on the JVM with gamepad keys. Screens are saved to app/build/screens. Two classes, so they run side by side. */
@@ -416,7 +417,7 @@ class SettingsUiTest : UiTest() {
             val metroid = store.library.value.games.first { it.title == "Super Metroid" }; ui.waitUntil(5000) { a.app.ra.marks.value[metroid.id] == RaMark(7, true, 1, 3, true, false) }; assertTrue("with pictures", a.app.ra.offline.badge("1").exists())
             ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(SystemPage("snes")); a.nav.spot("system/snes").intValue = store.library.value.bySystem["snes"]!!.indexOf(metroid) }; ui.waitForIdle(); ui.onAllNodesWithContentDescription("Has achievements").assertCountEquals(1); ui.onNodeWithContentDescription("Achievements not downloaded").assertDoesNotExist(); shot("137-trophy")
             val once = ra.asked.count { it["r"] == "achievementsets" }; load(); ui.waitUntil(20_000) { a.app.ra.work.value == null }; assertEquals("not asked for again", once, ra.asked.count { it["r"] == "achievementsets" })
-            val say = store::say; ui.runOnUiThread { a.app.ra.download(store.library.value.games) { say(it) } }; ui.waitUntil(20_000) { a.app.ra.work.value == null }; waitText("1 game ready"); assertEquals(1, a.app.ra.offline.count())
+            val said = java.util.concurrent.CopyOnWriteArrayList<String>(); ui.runOnUiThread { a.app.ra.download(store.library.value.games) { said += it } }; ui.waitUntil(20_000) { a.app.ra.work.value == null && said.isNotEmpty() }; assertTrue("$said", said.single().contains("1 game ready")); assertEquals(1, a.app.ra.offline.count())
             ui.runOnUiThread { a.nav.open(GamePage(metroid)) }; waitText("Play with"); shot("103-game"); ui.onNodeWithText("Download achievements").assertDoesNotExist(); ui.runOnUiThread { a.nav.back() }
             ui.runOnUiThread { gameMenu(a, metroid) }; waitText("1 of 3 unlocked"); shot("104-game-menu"); press(A); assertEquals(RaPage(7, metroid), a.nav.pages.last()); waitText("1 of 3"); press(B)
             // Among the favorites it says how far it is.
@@ -766,8 +767,8 @@ class ArtUiTest : UiTest() {
         // Another game is played: this one moves back, with the same picture.
         assertTrue(a.app.art.use(other, Kind.SQUARE, yellow)); store.change { it.played("d", other.id, 50, 99, true) }; ui.waitForIdle(); settled("66-two-games")
         assertTrue("second game", part("66-two-games", 5..20, 45..58) { r, gr, b -> r > 150 && gr > 150 && b < 90 } > 90)
-        assertTrue("first game behind it", part("66-two-games", 45..54, 48..56) { r, gr, b -> gr > 120 && r < 90 && b < 90 } > 80)
-        assertTrue("background", part("64-last-played-square", 62..82, 45..70) { r, gr, b -> r > 200 && b > 200 && r - gr > 80 } > 80)
+        assertTrue("first game behind it and the screenshots", part("66-two-games", 62..66, 54..60) { r, gr, b -> gr > 120 && r < 90 && b < 90 } > 80)
+        assertTrue("background", part("64-last-played-square", 84..95, 45..70) { r, gr, b -> r > 200 && b > 200 && r - gr > 80 } > 80)
     }
 
     @Test fun oneGameIsScrapedAndThePersonPicksTheScreenshot() {

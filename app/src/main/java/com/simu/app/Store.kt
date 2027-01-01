@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
@@ -176,6 +178,9 @@ open class App : Application() {
     lateinit var social: Social
     lateinit var playing: NowPlaying
     lateinit var posts: Posts
+    lateinit var pictures: Pictures
+    lateinit var shots: Screenshots
+    lateinit var wins: Wins
     lateinit var updater: Updater
     lateinit var music: Music
     lateinit var sounds: Sounds
@@ -193,6 +198,7 @@ open class App : Application() {
     open fun checksum(g: Game): String? = Checksums.ask(this, g.path, Systems[g.system]!!.ra)
     open fun download(url: String): InputStream = http.open(url)
     open fun projects() = Firebase(BuildConfig.ACCOUNTS_PROJECT, BuildConfig.ACCOUNTS_KEY) to Firebase(BuildConfig.OWN_PROJECT, BuildConfig.OWN_KEY)
+    open fun pictureServer() = Pictures.SERVER
     /** Sink first: it also knows whose account was deleted. */
     open fun sinkApps() = listOf(SinkApp("sink", "Sink", Firebase("sink-40cb8", "")), SinkApp("pod", "Pod-Sink", Firebase("pod-sink", "")))
 
@@ -206,7 +212,7 @@ open class App : Application() {
         store = Store(this)
         ra = RetroAchievements(this, store, http, ::checksum)
         diamonds = Diamonds(this, store)
-        ra.onRead = { diamonds.read(it) }
+        ra.onRead = { diamonds.read(it); wins.told(it.recent) }
         art = ArtStore(this, store, ra, http) { emulators.apps.value }
         buttons = ButtonSetups(this)
         emulators = Emulators(this, store, RetroFiles(this, store, ::download), buttons)
@@ -218,6 +224,10 @@ open class App : Application() {
         fun entry(id: String): Entry? = store.library.value.byId[id] ?: emulators.apps.value.firstOrNull { it.id == id }
         playing = NowPlaying(store, account, a, ::entry)
         posts = Posts(this, store, account, o, a)
+        pictures = Pictures(this, store, account, posts, http, pictureServer())
+        shots = Screenshots(store, RetroFiles.screenshots(), art::nameOf)
+        wins = Wins(this, store, posts, pictures)
+        emulators.onOutside = wins::outside
         diamonds.onNew = posts::diamond
         store.onPlayed = { id, seconds -> entry(id)?.let { posts.played(it, seconds) }; posts.sync() }
         store.onSession = { playing.sync() }
@@ -234,7 +244,7 @@ open class App : Application() {
             store.notice.value = Notice(got.joinToString { it.title } + " · ${got.sumOf { it.xp }} XP", if (got.size == 1) "Trophy unlocked" else "Trophies unlocked")
         }
         store.onScan = { converted(it); lists() }
-        net = Online(this) { updater.check(); playing.sync(); posts.sync(); store.scope.launch { ra.sendLate() } }
+        net = Online(this) { updater.check(); playing.sync(); share(online = true); store.scope.launch { ra.sendLate() } }
         store.scope.launch { ra.remark() }
     }
 
@@ -263,6 +273,19 @@ open class App : Application() {
         if (new.isNotEmpty()) seen.appendText(new.joinToString("") { it.id + "\n" })
     }
 
+    /** Sends what waits: first the pictures, then the posts, and last it deletes pictures whose posts are gone. Everything was written down before, with its own time. */
+    fun share(online: Boolean = false): Job = store.scope.launch {
+        // The last achievement's picture is written while RetroArch goes away.
+        withTimeoutOrNull(3000) { while (emulators.leaving()) delay(100) }
+        wins.collect()
+        pictures.send(online)
+        posts.sync().join()
+        pictures.clean()
+        waits()?.let { Later.plan(this@App, it) }
+    }
+    /** When something has to be tried again, or null. */
+    fun waits(): Long? = listOfNotNull(pictures.waits(), posts.due()).minOrNull()
+
     private var refreshed = 0L
 
     /** Simu went off screen: the moment to put in an update without getting in anyone's way. Not while a game runs or files are moving. */
@@ -282,11 +305,11 @@ open class App : Application() {
         // Android games need no folder.
         if (store.root == null) art.fetchMissing() else store.rescan { art.fetchMissing() }
         store.scope.launch {
+            share().join()
             ra.sendLate()
             ra.refresh()
-            posts.earned(ra.state.value.recent)
             account.sync()
-            posts.sync()
+            share().join()
             drive.sync()
         }
     }

@@ -109,8 +109,10 @@ class SocialTest : UiTest() {
         tab(); waitText("Show what you play?"); press(down, A); waitText("Post what you play and earn?"); shot("123-ask-to-post"); press(A); assertTrue(a.app.posts.on); assertFalse(a.app.playing.on); Thread.sleep(1100)
         store.onPlayed(g.id, 60); store.onPlayed(g.id, 42 * 60); until("Played Chrono Trigger (Super Nintendo) for 42 min"); store.onPlayed(g.id, 38 * 60); until("Played Chrono Trigger (Super Nintendo) for 1 h 20 min")
         val date = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(java.util.Date()); fun won(n: Int, t: String, at: String = date) = RaAchievement(n, t, "", 5, "1", at, false, "Super Metroid")
-        a.app.posts.earned(listOf(won(1, "Morph"), won(9, "Long ago", "2020-01-01 10:00:00"))); a.app.posts.sync(); until("Played Chrono Trigger (Super Nintendo) for 1 h 20 min", "Earned “Morph” in Super Metroid")
-        a.app.posts.earned(listOf(won(2, "Bombs"), won(1, "Morph"))); store.onAwards(listOf(Award("games-1", "Press start", "Play your first game", 25, 1, 1)))
+        // Earned in another emulator: only what RetroAchievements tells about the time it was open, once, as one post.
+        fun told(vararg x: RaAchievement) { a.app.wins.told(x.toList()); a.app.posts.sync() }
+        told(won(1, "Morph")); runBlocking { a.app.posts.sync().join() }; assertEquals(1, mine().size)
+        a.app.wins.outside(System.currentTimeMillis() - 3600_000, System.currentTimeMillis()); told(won(1, "Morph"), won(2, "Bombs"), won(9, "Long ago", "2020-01-01 10:00:00")); told(won(1, "Morph")); store.onAwards(listOf(Award("games-1", "Press start", "Play your first game", 25, 1, 1)))
         until("Played Chrono Trigger (Super Nintendo) for 1 h 20 min", "Earned 2 achievements in Super Metroid: Morph, Bombs", "Unlocked the trophy “Press start” in Simu")
         // Everyone's latest, with the friends' posts from Sink.
         has("demo-accounts", "profiles/$h", JSONObject().put("friends", JSONArray().put("ann$id")).put("friendsAt", 5L)); social.open(true); ui.waitUntil(10_000) { social.state.value.run { !busy && friends?.size == 1 } }

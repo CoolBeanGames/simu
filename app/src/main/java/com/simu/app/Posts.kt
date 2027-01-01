@@ -15,19 +15,19 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-/** Something for the person's feed. id without the user name; it never changes, so sending it again changes the same post. items: ids and names of achievements. sent: this version is in Simu's own project. there: it is in Sink Accounts, and was read back from there. */
-data class Own(val id: String, val kind: String, val title: String, val detail: String, val at: Long, val seconds: Long = 0, val items: Map<String, String> = emptyMap(), val sent: Boolean = false, val there: Boolean = false) {
-    val text get() = when (kind) {
+/** Something for the person's feed. id without the user name; it never changes, so sending it again changes the same post. items: ids and names of achievements. sent: this version is in Simu's own project. there: it is in Sink Accounts, and was read back from there. words: the whole text, when it is more than Simu's own sentence, such as the address of a picture. chosen: the person posted it with a press of a button, so it goes out whatever the settings say. */
+data class Own(val id: String, val kind: String, val title: String, val detail: String, val at: Long, val seconds: Long = 0, val items: Map<String, String> = emptyMap(), val sent: Boolean = false, val there: Boolean = false, val words: String = "", val chosen: Boolean = false) {
+    val text get() = if (chosen || words.isNotEmpty()) words else when (kind) {
         PLAY -> "Played $title ($detail) for " + (seconds / 60).let { if (it < 60) "$it min" else "${it / 60} h" + if (it % 60 > 0) " ${it % 60} min" else "" }
         TROPHY -> "Unlocked the trophy “$title” in Simu"
         else -> items.values.toList().let { n -> if (n.size == 1) "Earned “${n[0]}” in $title" else "Earned ${n.size} achievements in $title: ${n.take(5).joinToString(", ")}" + if (n.size > 5) " and ${n.size - 5} more" else "" }
     }.take(1000)
-    fun toJson(): JSONObject = JSONObject().put("kind", kind).put("title", title).put("detail", detail).put("at", at).put("seconds", seconds).put("items", JSONObject(items)).put("sent", sent).put("there", there)
+    fun toJson(): JSONObject = JSONObject().put("kind", kind).put("title", title).put("detail", detail).put("at", at).put("seconds", seconds).put("items", JSONObject(items)).put("sent", sent).put("there", there).put("words", words).put("chosen", chosen)
     /** As the feed has it. */
     fun post(who: String): JSONObject = JSONObject().put("user", who).put("text", text).put("at", at).put("kind", kind).put("title", title.take(200)).put("detail", detail.take(100))
     companion object {
         const val PLAY = "play"; const val EARNED = "achievements"; const val TROPHY = "trophy"
-        fun of(id: String, o: JSONObject) = Own(id, o.getString("kind"), o.getString("title"), o.getString("detail"), o.getLong("at"), o.getLong("seconds"), o.getJSONObject("items").let { x -> x.keys().asSequence().associateWith(x::getString) }, o.getBoolean("sent"), o.optBoolean("there"))
+        fun of(id: String, o: JSONObject) = Own(id, o.getString("kind"), o.getString("title"), o.getString("detail"), o.getLong("at"), o.getLong("seconds"), o.getJSONObject("items").let { x -> x.keys().asSequence().associateWith(x::getString) }, o.getBoolean("sent"), o.optBoolean("there"), o.optString("words"), o.optBoolean("chosen"))
     }
 }
 
@@ -69,6 +69,7 @@ class Posts(private val ctx: Context, private val store: Store, private val acco
     val on get() = store.settings.on(KEY)
     val asked get() = store.settings[KEY].isNotEmpty()
     private val me get() = account.state.value.me?.takeIf { it.complete }?.handle
+    val signedIn get() = me != null
 
     /**
      * gone: posts the person deleted, and whether Simu's own project knows. They never come back. told: those Sink Accounts knows.
@@ -89,7 +90,6 @@ class Posts(private val ctx: Context, private val store: Store, private val acco
     }
 
     fun share(yes: Boolean): Job {
-        if (yes && !on) store.settings[SINCE] = now().toString()
         store.settings[KEY] = if (yes) "1" else "0"
         return sync()
     }
@@ -101,16 +101,14 @@ class Posts(private val ctx: Context, private val store: Store, private val acco
     fun won(awards: List<Award>) = awards.forEach { a -> add("trophy-${a.id}") { old -> old ?: Own("", Own.TROPHY, a.title, "Simu", now()) } }
     /** Every achievement of a game. */
     fun diamond(id: Int, title: String) = add("diamond-$id") { old -> old ?: Own("", Own.TROPHY, "Diamond: $title", "Simu", now()) }
-    /** From RetroAchievements' list of the last two months: one post for each game and day. */
-    fun earned(all: List<RaAchievement>) {
-        val since = store.settings[SINCE].toLongOrNull() ?: return
-        all.mapNotNull { a -> a.earned?.let(::utc)?.takeIf { it >= since }?.let { a to it } }.groupBy { (a, at) -> "earned-${day(at)}-${short(a.game)}" }.forEach { (id, list) ->
-            add(id) { old ->
-                val items = old?.items.orEmpty() + list.sortedBy { it.second }.associate { (a, _) -> a.id.toString() to a.title }
-                if (items == old?.items) old else Own("", Own.EARNED, list[0].first.game, "RetroAchievements", maxOf(old?.at ?: 0, list.maxOf { it.second }), items = items)
-            }
-        }
-    }
+    /** A finished post: what was earned in one sitting, or a picture that is online now. */
+    fun put(own: Own) { me?.let { put(it, own) } }
+    fun put(who: String, own: Own) { change(who) { k -> if (own.id in k.gone) k else k.copy(posts = k.posts + (own.id to own.copy(sent = false, there = false))) } }
+    /** Both places know that this post is deleted. id without the user name. */
+    fun forgotten(id: String) = me?.let(::read)?.let { it.gone[id] == true && id in it.told } == true
+    fun arrived(id: String) = me?.let(::read)?.posts?.get(id)?.there == true
+    /** When something has to be tried again, or null. What is refused waits for the next start. */
+    fun due(): Long? = me?.let(::read)?.takeIf { k -> !refused.value && (k.posts.values.any(::waits) || k.gone.any { !it.value || it.key !in k.told }) }?.let { now() + 10 * 60_000 }
 
     private fun add(id: String, op: (Own?) -> Own) {
         val who = me ?: return
@@ -146,7 +144,7 @@ class Posts(private val ctx: Context, private val store: Store, private val acco
     }
 
     /** What was public once is moved even if nothing new may be sent. */
-    private fun waits(p: Own) = if (p.sent) !p.there else on
+    private fun waits(p: Own) = if (p.sent) !p.there else on || p.chosen
 
     /** True when everything arrived. What didn't is tried again at the next sync. */
     private suspend fun send(who: String, all: Boolean, said: MutableSet<Int>): Boolean {
@@ -182,6 +180,8 @@ class Posts(private val ctx: Context, private val store: Store, private val acco
             val a = todo[id]?.post(who)
             val b = old[id]?.fields?.let { f -> JSONObject().also { o -> FIELDS.forEach { if (f.has(it)) o.put(it, f.get(it)) } } }
             val best = (if (a == null || b != null && outgrew(b, a)) b else a)!!.put("app", SinkAccount.APP_ID)
+            // What someone wrote is no game and no trophy. Simu's own project wants a kind, here there need not be one.
+            if (id.startsWith("shot-")) best.remove("kind")
             val now = has[id]
             // Already there: moved before, or changed on the website since. Only a post that went on growing is written again.
             if (now == null || outgrew(best, now.fields)) { fine -= id; tried(id) { accounts.merge(s.google, path(id), best, best.keys().asSequence().toList(), listOf("ts"), expect = now?.updated ?: ""); wrote[id] = best } }
@@ -210,12 +210,12 @@ class Posts(private val ctx: Context, private val store: Store, private val acco
     }
 
     companion object {
-        const val KEY = "share.posts"; private const val SINCE = "share.posts.since"; private const val LATE = "posts.late"
+        const val KEY = "share.posts"; private const val LATE = "posts.late"
         val FIELDS = listOf("user", "text", "at", "kind", "title", "detail")
         private val ID = Regex("[A-Za-z0-9_-]{1,100}")
-        private val SIMU = Regex("^(play|earned|trophy|diamond)-")
-        private fun day(t: Long) = SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date(t))
-        private fun short(s: String) = sha1(s).take(10)
+        private val SIMU = Regex("^(play|earned|trophy|diamond|shot)-")
+        fun day(t: Long) = SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date(t))
+        fun short(s: String) = sha1(s).take(10)
         /** RetroAchievements writes "2026-12-31 08:15:00", in UTC. */
         fun utc(s: String): Long? = runCatching { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }.parse(s)!!.time }.getOrNull()
     }

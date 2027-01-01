@@ -31,6 +31,10 @@ object Retro {
     external fun agent(name: ByteArray)
     /** Simu's button setup for the game (0) or its console (1); before it starts. */
     external fun remap(which: Int, path: ByteArray)
+    /** The buttons that take a screenshot (ShotButtons.mask); before it starts. */
+    external fun shot(mask: Int)
+    /** Where a picture of every achievement goes; before it starts. Without it none are taken. */
+    external fun won(dir: ByteArray)
 
     const val ACTION = 0; const val SELECT = 1; const val TEXT = 2; const val CANCEL_TEXT = 3; const val TOGGLE = 4; const val OPEN = 5; const val QUIT = 6
 
@@ -50,6 +54,8 @@ object RetroLink {
     fun running(ctx: Context) = File(ctx.filesDir, "retroarch.running")
     /** The games whose diamond trophy was celebrated in RetroArch already: their numbers at RetroAchievements, one in each line. */
     fun diamonds(ctx: Context) = File(ctx.filesDir, "diamonds.shown")
+    /** What was earned in RetroArch and isn't posted yet: a line for each in the file Wins.LOG, and the pictures. */
+    fun won(ctx: Context) = File(ctx.filesDir, "won")
 }
 
 /** One line of RetroArch's menu. label is its name inside RetroArch, the same in every language. */
@@ -66,6 +72,8 @@ data class RetroPage(
     val pad: List<String> = emptyList(),
     /** How many games were completed since RetroArch started, and the newest of them. */
     val diamond: Int = 0, val diamondId: Int = 0, val diamondTitle: String = "",
+    /** The achievements earned since then. How many screenshots were taken, and the file of the newest; blank when it couldn't be saved. */
+    val won: List<Win> = emptyList(), val shots: Int = 0, val shot: String = "",
 ) {
     companion object {
         fun of(json: String): RetroPage {
@@ -79,6 +87,7 @@ data class RetroPage(
                 o.optString("states"), if (o.has("slot")) o.getInt("slot") else null, on("slots"),
                 o.optJSONArray("pad")?.let { p -> List(p.length()) { p.getString(it) } }.orEmpty(),
                 o.optInt("diamond"), o.optInt("diamondId"), o.optString("diamondTitle"),
+                o.optJSONArray("won")?.objects()?.map(Win::of).orEmpty(), o.optInt("shots"), o.optString("shot"),
             )
         }
     }
@@ -226,7 +235,7 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
     fun gamepads(): List<List<String>> { runCatching { unpack() }; return File(home, "autoconfig/android").listFiles().orEmpty().filter { it.extension == "cfg" }.mapNotNull { runCatching { it.readLines() }.getOrNull() } }
 
     /** RetroArch's settings are the person's. Simu sets the first values, and always only what holds the two together. */
-    @Synchronized fun configure() {
+    @Synchronized fun configure(system: String = "") {
         adopt()
         val f = config
         val first = !f.exists()
@@ -235,6 +244,9 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
         set["menu_driver"] = "simu"
         // The same button says yes in Simu and in RetroArch's menu.
         set["menu_swap_ok_cancel_buttons"] = if (store.settings.on("swap")) "false" else "true"
+        // A folder for each console, all of them shown in Simu. RetroArch forgets a folder that isn't there.
+        val shots = File(screenshots(), system)
+        if (shots.isDirectory || shots.mkdirs()) set["screenshot_directory"] = shots.path
         // RetroAchievements turns hardcore unlocks of emulators it hasn't approved into casual ones, and asks them not to offer it.
         set["cheevos_hardcore_mode_enable"] = "false"
         val token = store.secrets["ra.token"]
@@ -272,9 +284,9 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
     }
 
     /** Everything RetroArch wants to know when it starts. Without a game it opens its menu, at the page that way leads to. */
-    fun intent(rom: String?, core: String?, title: String, way: String = ""): Intent {
+    fun intent(rom: String?, core: String?, title: String, way: String = "", system: String = ""): Intent {
         unpack()
-        configure()
+        configure(system)
         @Suppress("DEPRECATION") val shared = Environment.getExternalStorageDirectory().absolutePath
         return Intent(ctx, RetroActivity::class.java)
             .putExtra("LIBRETRO", core?.let { this.core(it).path } ?: (coreDir.path + "/"))
@@ -293,6 +305,8 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
         const val SERVER = "https://buildbot.libretro.com/nightly/android/latest"
         const val END = "_libretro_android.so"
         const val PSP = "ppsspp"
+        /** On the shared storage: the pictures are the person's, and stay when Simu goes. */
+        @Suppress("DEPRECATION") fun screenshots() = File(Environment.getExternalStorageDirectory(), "Simu/screenshots")
         private const val SHOTS = "states.pictures"
         const val DOLPHIN = "dolphin"
         /** Files some cores want in RetroArch's system folder: fonts, and what they know about single games. last is unpacked at the end, so it tells that all are there. */

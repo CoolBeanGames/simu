@@ -34,6 +34,8 @@ class Emulators(private val ctx: Context, private val store: Store, val retro: R
     val cores: StateFlow<Set<String>> get() = retro.cores
     private val _apps = MutableStateFlow<List<AndroidApp>>(emptyList())
     val apps: StateFlow<List<AndroidApp>> = _apps
+    /** A game in another app is over: from when to when. What was earned there, Simu can only ask RetroAchievements. */
+    var onOutside: (Long, Long) -> Unit = { _, _ -> }
 
     private fun installed(pkg: String) = runCatching { pm.getApplicationInfo(pkg, 0).enabled }.getOrDefault(false)
     /** The installed package, or null. */
@@ -73,7 +75,7 @@ class Emulators(private val ctx: Context, private val store: Store, val retro: R
         } else {
             if (retro.abi == null) error("RetroArch needs a 64-bit device.")
             if (g.system == "gc" && isWii(g.file)) error("This is a Wii disc. Simu plays GameCube games only.")
-            retro.intent(g.path, with, g.title).putExtra(RetroLink.BUTTONS, arrayOf(buttons.file(g.id).path, buttons.file(buttons.console(g.system)).path, buttons.namesFile(with, g.system).path))
+            retro.intent(g.path, with, g.title, system = g.system).putExtra(RetroLink.BUTTONS, arrayOf(buttons.file(g.id).path, buttons.file(buttons.console(g.system)).path, buttons.namesFile(with, g.system).path))
         }
     }.map { if (inside(it)) it else it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK) }
 
@@ -122,6 +124,7 @@ class Emulators(private val ctx: Context, private val store: Store, val retro: R
         from.startActivity(i)
         if (id != null) {
             store.settings["session"] = "${System.currentTimeMillis()} $id"
+            store.settings["session.outside"] = if (inside(i)) "" else "1"
             store.onSession()
             store.change { it.played(store.device, id, 0, System.currentTimeMillis(), started = true) }
         }
@@ -137,6 +140,7 @@ class Emulators(private val ctx: Context, private val store: Store, val retro: R
         store.onSession()
         val seconds = ((now - (s.substringBefore(' ').toLongOrNull() ?: now)) / 1000).coerceIn(0, 4 * 3600)
         if (seconds >= 30) store.change { it.played(store.device, s.substringAfter(' '), seconds, now, started = false) }
+        if (store.settings.on("session.outside")) { store.settings["session.outside"] = ""; s.substringBefore(' ').toLongOrNull()?.let { onOutside(it, now) } }
         store.onPlayed(s.substringAfter(' '), seconds)
         return true
     }

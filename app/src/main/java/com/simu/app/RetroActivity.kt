@@ -57,11 +57,20 @@ class RetroActivity : RetroActivityCamera() {
     /** A diamond trophy that is being celebrated: its game. */
     private val diamond = mutableStateOf<String?>(null)
     private var watch: Job? = null
+    /** A screenshot that was just taken; blank when that didn't work. */
+    private val shot = mutableStateOf<String?>(null)
+    private var shown: Job? = null
+    private var seen = 0
 
     override fun onCreate(saved: Bundle?) {
         RetroLink.running(this).writeText(intent.getStringExtra(RetroLink.TITLE).orEmpty())
         achievements()
         intent.getStringArrayExtra(RetroLink.BUTTONS)?.let { f -> runCatching { for (i in 0..1) Retro.remap(i, f[i].encodeToByteArray()) } }
+        runCatching {
+            Retro.shot(ShotButtons.mask(settings[ShotButtons.KEY]))
+            // Pictures only for who posts what they earn, and didn't say no to pictures.
+            if (settings.on(Posts.KEY) && settings.on(Wins.PICTURES, true)) Retro.won(RetroLink.won(this).apply { mkdirs() }.path.encodeToByteArray())
+        }
         super.onCreate(saved)
         window.addFlags(LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
@@ -95,7 +104,7 @@ class RetroActivity : RetroActivityCamera() {
         if (watch == null) watch = CoroutineScope(Dispatchers.Main).launch { follow() }
     }
 
-    override fun onPause() { watch?.cancel(); watch = null; super.onPause() }
+    override fun onPause() { watch?.cancel(); watch = null; runCatching { look() }; super.onPause() }
 
     override fun onWindowFocusChanged(focus: Boolean) {
         super.onWindowFocusChanged(focus)
@@ -104,15 +113,30 @@ class RetroActivity : RetroActivityCamera() {
     }
 
     private suspend fun follow() {
-        var seen = 0
         while (true) {
-            Retro.page(seen)?.let { raw ->
-                val text = raw.decodeToString()
-                seen = text.substringBefore('\n').toInt()
-                show(RetroPage.of(text.substringAfter('\n')))
-            }
+            look()
             delay(if (page.value.alive) 16 else 60)
         }
+    }
+    private fun look() {
+        Retro.page(seen)?.let { raw ->
+            val text = raw.decodeToString()
+            seen = text.substringBefore('\n').toInt()
+            show(RetroPage.of(text.substringAfter('\n')))
+        }
+    }
+
+    /** Written down at once: Simu posts it when the game is over, also when it ends badly. */
+    private fun keep(new: List<Win>) {
+        val now = System.currentTimeMillis()
+        runCatching { RetroLink.won(this).run { mkdirs(); File(this, Wins.LOG).appendText(new.joinToString("") { "${it.copy(at = now).toJson()}\n" }) } }.onFailure { Log.w("RetroActivity", it) }
+    }
+
+    private fun taken(file: String) {
+        shot.value = file
+        if (file.isNotEmpty()) sounds.play(Sound.SELECT)
+        shown?.cancel()
+        shown = CoroutineScope(Dispatchers.Main).launch { delay(2200); shot.value = null; if (!isFinishing) show(page.value) }
     }
 
     /** The controls page in Simu calls the buttons what the core calls them. */
@@ -130,6 +154,8 @@ class RetroActivity : RetroActivityCamera() {
             diamond.value = p.diamondTitle
             sounds.play(Sound.TROPHY)
         }
+        if (p.won.size > old.won.size) keep(p.won.drop(old.won.size))
+        if (p.shots > old.shots) taken(p.shot)
         // Without a game there is always something of Simu to see, also while RetroArch starts.
         val on = p.alive || (!p.game && intent.getStringExtra("ROM") == null)
         if (on && old.alive && p.alive) when {
@@ -138,7 +164,7 @@ class RetroActivity : RetroActivityCamera() {
             p.sel != old.sel -> sounds.play(Sound.CHANGE)
             p.rows.map { it.value } != old.rows.map { it.value } && p.size == old.size && p.from == old.from && p.rows.getOrNull(p.sel - p.from)?.value != old.rows.getOrNull(p.sel - p.from)?.value -> sounds.play(Sound.SELECT)
         } else if (p.game && p.alive != old.alive) sounds.play(if (p.alive) Sound.SELECT else Sound.BACK)
-        if (on || diamond.value != null) {
+        if (on || diamond.value != null || shot.value != null) {
             val m = menu ?: MenuWindow(this).also { menu = it }
             if (!m.isShowing) m.show()
             m.typing(p.ask != null)
@@ -177,6 +203,7 @@ class RetroActivity : RetroActivityCamera() {
             setContentView(ComposeView(ctx).apply { setContent { CompositionLocalProvider(LocalPads provides pads) {
                 val p = page.value
                 if (p.alive || !p.game) RetroMenu(p, settings)
+                shot.value?.let { f -> Box(Modifier.fillMaxSize()) { ShotNote(f) } }
                 diamond.value?.let { t -> DiamondShow(t) { diamond.value = null; show(page.value) } }
             } } })
         }
@@ -260,7 +287,7 @@ class RetroActivity : RetroActivityCamera() {
     } }
 }
 
-private fun moment(t: Long): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(t))
+fun moment(t: Long): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(t))
 private fun slotName(slot: Int) = if (slot < 0) "Automatic state" else "Slot $slot"
 
 /** What is in the slot the selection is about: the game at that moment, and when that was. */

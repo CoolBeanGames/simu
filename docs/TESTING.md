@@ -29,6 +29,14 @@ The database rules are published already. Don't publish `accounts.rules` from an
 - Your phone is on the low side for GameCube. If a game is slow: RetroArch's menu, Core options, Graphics, Internal Resolution 1x, and Shader Compilation "Async (Skip Rendering)".
 - A Wii disc gives a message instead of starting.
 
+## Screenshots and pictures (0.23.0)
+- In a game, hold Select and press RB: "Screenshot saved" shows for a moment at the bottom right. Another button: Settings, Display and controls, Screenshot button.
+- Home tab, Screenshots: A shows it large, X posts it. Change the text or leave it. Look at your feed in Simu and on sinkme.app.
+- Earn two or three achievements in one sitting and leave the game. Simu asks once about pictures. Then your feed has one post with all of them in one picture.
+- The same in airplane mode. Go online, also without opening Simu: the post comes by itself within some minutes, with the time you played.
+- Delete a post with a picture in your feed: its picture is gone too.
+- Friends, Latest: pictures that others post in any Sink app show while you scroll. A opens one; Start, "Report this picture" hides it.
+
 ## New menus (0.21.0)
 - Start on a game: Achievements is the large button at the top. Y marks a favorite right there.
 - Open it: a wall of pictures, and the box above tells about the selected one.
@@ -63,7 +71,7 @@ The database rules are published already. Don't publish `accounts.rules` from an
 
 ## 8. Posts
 - Say yes to the second question. Play a game for 5 minutes or more and leave it. Your feed has "Played … for … min". Play it again: the same post grows.
-- Earn an achievement: it comes within moments of leaving the game, if RetroAchievements is connected with its web key.
+- Earn an achievement: it comes within moments of leaving the game.
 - Delete a post in your feed. It stays away.
 - Since 0.22.0 they are in Sink Accounts, with everyone's. Open Simu once while online: after a minute the posts from before are there too, and sinkme.app shows each of them once.
 - Delete one on the website: it is gone in Simu, also after you play that game again the same day.

@@ -54,6 +54,11 @@ private fun colorOf(p: Person) = COLORS[Math.floorMod(p.handle.hashCode(), COLOR
     }
 }
 
+/** Before the first post with pictures of achievements. It waits for the answer. */
+fun askForPictures(a: MainActivity) = Choose("Add screenshots to your achievements?", "Simu takes one whenever you earn an achievement. When you stop playing, all of them go into one picture, in the post on your feed that everyone can see. You can change this in Settings, Connections, Sink account.", Icons.Default.PhotoCamera, listOf(
+    Item("Add them") { a.app.wins.choose(true); a.app.share() }, Item("Post without pictures") { a.app.wins.choose(false); a.app.share() },
+))
+
 /** Once. Who closes it without an answer is asked again another time. */
 private fun askToShare(a: MainActivity) {
     a.nav.ask = Choose("Show what you play?", "While a game runs, everyone who opens your profile in Simu or another Sink app can see its name. You can change this in Settings, Sink account.", Icons.Default.Group, listOf(
@@ -97,6 +102,7 @@ private fun personMenu(a: MainActivity, p: Person) {
     val hears by produceState<Listen?>(null, p.handle, turn) { value = withContext(Dispatchers.IO) { social.listening(p.handle) } }
     val x = who?.getOrNull()
     val mine = a.app.account.state.collectAsStateWithLifecycle().value.me
+    val hidden = hidden(a)
     val items = buildList {
         val retry = { turn++; Unit }
         // Unfollowing is in the options: not something for one press on the first line.
@@ -109,7 +115,11 @@ private fun personMenu(a: MainActivity, p: Person) {
             who?.isSuccess == true && x == null -> add(Item("This person isn't in Sink any more"))
             posts == null -> add(Item("Loading"))
             posts.isEmpty() -> add(Item("Nothing posted yet"))
-            else -> { add(head("Feed")); posts.forEach { t -> add(Item(t.text, "${ago(t.at)} · from ${social.title(t.from)}") { showPost(a, x?.title ?: "@${p.handle}", t, mine?.handle == t.user && t.from == "simu") { turn++ } }) } }
+            else -> { add(head("Feed")); posts.forEach { t ->
+                val name = x?.title ?: "@${p.handle}"
+                val seen = t.pictures - hidden
+                if (t.text.isNotEmpty() || seen.isNotEmpty()) add(Item(t.text.ifEmpty { "A picture" }, "${ago(t.at)} · from ${social.title(t.from)}", shots = seen) { if (seen.isNotEmpty()) a.nav.open(PostPage(t, name)) else showPost(a, name, t, mine?.handle == t.user && t.from == "simu") { turn++ } })
+            } }
         }
     }
     Column(Modifier.fillMaxSize()) {
@@ -139,7 +149,53 @@ private fun personMenu(a: MainActivity, p: Person) {
 /** One post, whole. Simu can only delete its own. */
 private fun showPost(a: MainActivity, who: String, t: Post, mine: Boolean, changed: () -> Unit) {
     a.nav.ask = Choose(who, t.text, Icons.Default.Person, listOfNotNull(Item("OK", "${day(t.at)} · from ${a.app.social.title(t.from)}") {},
-        if (mine) Item("Delete this post", "From your feed, in every app") { a.app.store.scope.launch { a.app.posts.delete(t.id).join(); changed() } } else null))
+        if (mine) Item("Delete this post", "From your feed, in every app") { a.app.store.scope.launch { remove(a.app, t); changed() } } else null))
+}
+/** Its pictures are deleted once everyone knows that the post is gone. */
+private suspend fun remove(app: App, t: Post) { app.pictures.drop(t.id, t.pictures); app.posts.delete(t.id).join(); app.share() }
+
+/** Pictures the person reported. */
+@Composable private fun hidden(a: MainActivity): Set<String> { a.app.store.settings.all.collectAsStateWithLifecycle().value; return a.app.pictures.hidden() }
+
+@Composable fun PostView(a: MainActivity, p: PostPage) {
+    val app = a.app
+    val t = p.post
+    val look = LocalLook.current
+    val sel = a.nav.spot(p.key)
+    val all = t.pictures - hidden(a)
+    val me = app.account.state.collectAsStateWithLifecycle().value.me
+    val at = all.getOrNull(minOf(sel.intValue, all.lastIndex))
+    LaunchedEffect(all.size) { if (all.isEmpty()) a.nav.back() }
+    fun menu() {
+        val mine = me?.handle == t.user
+        a.nav.ask = Choose(p.who, t.text, Icons.Default.Person, listOfNotNull(
+            Item("Their page", "@${t.user}") { a.nav.open(PersonPage(t.user)) },
+            if (mine && t.from == "simu") Item("Delete this post", "From your feed, in every app, with its pictures") { app.store.scope.launch { remove(app, t); a.runOnUiThread { if (a.nav.pages.lastOrNull() == p) a.nav.back() } } } else null,
+            if (!mine && at != null) Item("Report this picture", "You won't see it any more, and those who look after Sink are told") { report(a, at) } else null,
+        ))
+    }
+    OnPad { b ->
+        when (b) {
+            Pad.LEFT -> sel.intValue = maxOf(0, sel.intValue - 1)
+            Pad.RIGHT -> sel.intValue = (sel.intValue + 1).coerceIn(0, maxOf(0, all.lastIndex))
+            Pad.START -> menu()
+            Pad.B -> a.nav.back()
+            else -> Unit
+        }
+        true
+    }
+    Column(Modifier.fillMaxSize()) {
+        Title(p.who, if (all.size > 1) "${minOf(sel.intValue, all.lastIndex) + 1} of ${all.size}" else "")
+        if (t.text.isNotEmpty()) T(t.text, 14.sp, lines = 3)
+        T("${ago(t.at)} · from ${app.social.title(t.from)}", 12.sp, look.dim)
+        Box(Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black), Alignment.Center) { if (at != null) LoadingPicture(at, Modifier.fillMaxSize()) }
+        Hints(Pad.B to "Back", Pad.START to "Options")
+    }
+}
+
+private fun report(a: MainActivity, url: String) {
+    fun send(why: String) { a.app.pictures.report(url, why); a.app.share(); a.app.store.say("Thanks. The picture is hidden for you.") }
+    a.nav.ask = Choose("What is wrong with it?", "", Icons.Default.Warning, listOf("Nudity or sex", "Violence or hate", "A private picture of someone", "Advertising or a scam").map { Item(it) { send(it) } } + Item("Something else") { a.nav.ask = Type("What is wrong with it?") { if (it.isNotBlank()) send(it.trim()) } })
 }
 
 @Composable fun FeedView(a: MainActivity, p: Page) {
@@ -150,10 +206,11 @@ private fun showPost(a: MainActivity, who: String, t: Post, mine: Boolean, chang
     val all = found?.getOrNull()
     val people = s.friends.orEmpty().associateBy { it.handle }
     val me = a.app.account.state.collectAsStateWithLifecycle().value.me
+    val hidden = hidden(a)
     Listing(a, p, "Latest", "", when {
         found == null -> listOf(Item("Loading"))
         all == null -> listOf(Item("Couldn't load the feed", "Are you online? Select to try again") { turn++ })
         all.isEmpty() -> listOf(Item("Nothing yet", "What you and the people you follow post, play and earn comes here"))
-        else -> all.map { t -> Item(t.text, "${people[t.user]?.title ?: if (t.user == me?.handle) "You" else "@${t.user}"} · ${ago(t.at)} · from ${social.title(t.from)}", image = people[t.user]?.picture) { a.nav.open(PersonPage(t.user)) } }
+        else -> all.filter { it.text.isNotEmpty() || (it.pictures - hidden).isNotEmpty() }.map { t -> Item(t.text.ifEmpty { "A picture" }, "${people[t.user]?.title ?: if (t.user == me?.handle) "You" else "@${t.user}"} · ${ago(t.at)} · from ${social.title(t.from)}", image = people[t.user]?.picture, shots = t.pictures - hidden) { a.nav.open(if ((t.pictures - hidden).isNotEmpty()) PostPage(t, people[t.user]?.title ?: if (t.user == me?.handle) "You" else "@${t.user}") else PersonPage(t.user)) } }
     }, "Refresh" to { turn++; Unit })
 }
