@@ -56,7 +56,8 @@ fun photo(s: String): Any? = when {
 /** Achievements of a library game, once they are loaded. */
 @Composable fun raGame(app: App, g: Game?): RaGame? {
     val me by app.ra.state.collectAsStateWithLifecycle()
-    return produceState<RaGame?>(null, g?.id, me.user) { value = if (g == null) null else withContext(Dispatchers.IO) { app.ra.find(g)?.let(app.ra::game) } }.value
+    val looked by app.ra.looked.collectAsStateWithLifecycle()
+    return produceState<RaGame?>(null, g?.id, me.user, looked) { value = if (g == null) null else withContext(Dispatchers.IO) { app.ra.match(g)?.let { m -> app.ra.game(m.id)?.copy(fits = m.fits != false) } } }.value
 }
 
 @Composable fun Dashboard(a: MainActivity) {
@@ -79,6 +80,7 @@ fun photo(s: String): Any? = when {
             Pad.X, Pad.START -> at?.x?.invoke() ?: simuMenu(a)
             Pad.Y -> if (nav.tab == FRIENDS) findPeople(a) else search(nav)
             Pad.B -> if (nav.tab != 0) nav.tab = 0 else return@OnPad false
+            Pad.SELECT -> return@OnPad false
         }
         true
     }
@@ -112,7 +114,7 @@ fun photo(s: String): Any? = when {
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             val stays = remember(nav.tab) { nav.tab == 0 && a.isHome() }
-            Hints(*listOfNotNull(Pad.A to "Select", if (stays) null else Pad.B to if (nav.tab == 0) "Leave" else "Back", Pad.START to "Options", Pad.Y to if (nav.tab == FRIENDS) "Find people" else "Search").toTypedArray(), modifier = Modifier.weight(1f))
+            Hints(*listOfNotNull(Pad.A to "Select", if (stays) null else Pad.B to if (nav.tab == 0) "Leave" else "Back", Pad.START to "Options", Pad.SELECT to "Favorites", Pad.Y to if (nav.tab == FRIENDS) "Find people" else "Search").toTypedArray(), modifier = Modifier.weight(1f))
             val scan by app.store.library.collectAsStateWithLifecycle()
             val art by app.art.progress.collectAsStateWithLifecycle()
             val gone by Deletion.state.collectAsStateWithLifecycle()
@@ -175,7 +177,7 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
         else if (lib.error != null) add(Tile("Games folder not found", lib.error!!, Color(0xFFB4541A), Icons.Default.SdCardAlert) { app.store.rescan() })
         recent.firstOrNull()?.let { g ->
             val next = last?.achievements?.firstOrNull { it.earned == null }
-            add(gameTile(a, g, last?.let { "${it.have} of ${it.total} achievements" + if (next != null) " · Next: ${next.title}" else "" }.orEmpty(), true))
+            add(gameTile(a, g, last?.let { if (!it.fits) "This version of the game can't earn achievements" else "${it.have} of ${it.total} achievements" + if (next != null) " · Next: ${next.title}" else "" }.orEmpty(), true))
         }
         update.ready?.let { add(Tile("Update to Simu $it", "Downloaded and ready. Select to install", Color(0xFF1F72C4), Icons.Default.SystemUpdate) { app.updater.install() }) }
         recent.drop(1).forEach { add(gameTile(a, it)) }
@@ -191,9 +193,7 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
     val s by app.store.stats.collectAsStateWithLifecycle()
     val apps by app.emulators.apps.collectAsStateWithLifecycle()
     val v by app.art.version.collectAsStateWithLifecycle()
-    val favs = remember(lib, apps, s) { favorites(lib.games, apps, s) }
     return buildList {
-        if (favs.isNotEmpty()) add(Tile("Favorites", plural(favs.size, "game"), Color(0xFFB8323A), Icons.Default.Favorite, remember(v) { app.art.panel("favorites") }, x = { systemMenu(a, "favorites", "Favorites", favs) }) { a.nav.open(SystemPage("favorites")) })
         for (sys in Systems.all) {
             val games = lib.bySystem[sys.id] ?: continue
             val cover = remember(lib, v, sys.id) { games.maxByOrNull { s.games[it.id]?.last ?: 0 }?.let(app.art::cover) ?: games.firstNotNullOfOrNull(app.art::cover) }
@@ -216,6 +216,7 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
         else add(Tile("Sign in with Sink", "One account and level for every Sink app", Color(0xFF3F7F0E), Icons.Default.AccountCircle) { a.nav.open(ListPage("account")) })
         add(Tile("Level ${p.level}", "${number(p.total)} XP · ${number(levelStart(p.level + 1) - p.total)} to level ${p.level + 1}", Color(0xFF1F72C4), Icons.Default.Star, more = if (p.elsewhere > 0) "${number(p.xp)} from Simu, ${number(p.elsewhere)} from your other Sink apps" else "") { a.nav.open(ListPage("level")) })
         add(Tile("Awards", "${p.earned} of ${p.awards.size} earned", Color(0xFF8A6A14), Icons.Default.EmojiEvents) { a.nav.open(ListPage("awards")) })
+        if (app.ra.signedIn) ra.games.count { it.complete }.let { n -> add(Tile("Diamond trophies", if (n == 0) "Earn every achievement in a game" else "${plural(n, "game")} with every achievement", Color(0xFF2A86B8), Icons.Default.Diamond) { a.nav.open(ListPage("diamonds")) }) }
         if (app.ra.signedIn) {
             add(Tile("RetroAchievements", "${number(ra.points)} points · ${plural(ra.games.sumOf { it.have }, "achievement")}", Color(0xFF2B4B7E), image = ra.picture.takeIf { it.isNotEmpty() }?.let { RetroAchievements.MEDIA + it }, icon = Icons.Default.MilitaryTech, fit = true, more = "${ra.user} · ${number(p.raXp)} XP toward your level") { a.nav.open(ListPage("ragames")) })
             add(Tile("Latest achievements", "The last two months", Color(0xFF6B4E8E), Icons.Default.History) { a.nav.open(ListPage("recent")) })

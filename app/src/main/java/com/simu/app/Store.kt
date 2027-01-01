@@ -169,6 +169,7 @@ else ctx.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
 open class App : Application() {
     lateinit var store: Store
     lateinit var ra: RetroAchievements
+    lateinit var diamonds: Diamonds
     lateinit var art: ArtStore
     lateinit var buttons: ButtonSetups
     lateinit var emulators: Emulators
@@ -190,19 +191,23 @@ open class App : Application() {
     open val http: Http = Http()
     open val boots = true
     open fun filesAllowed() = mayUseFiles(this)
+    open fun checksum(g: Game): String? = Checksums.ask(this, g.path, Systems[g.system]!!.ra)
     open fun download(url: String): InputStream = http.open(url)
     open fun projects() = Firebase(BuildConfig.ACCOUNTS_PROJECT, BuildConfig.ACCOUNTS_KEY) to Firebase(BuildConfig.OWN_PROJECT, BuildConfig.OWN_KEY)
     /** Sink first: it also knows whose account was deleted. */
     open fun sinkApps() = listOf(SinkApp("sink", "Sink", Firebase("sink-40cb8", "")), SinkApp("pod", "Pod-Sink", Firebase("pod-sink", "")))
 
-    /** RetroArch has a process of its own, and there Simu only draws its menu. Two of everything would write the same files. */
-    private fun forRetroArch() = runCatching { File("/proc/self/cmdline").readText().trimEnd('\u0000').endsWith(Emulators.PROCESS) }.getOrDefault(false)
+    /** RetroArch has a process of its own, and there Simu only draws its menu; another one works out checksums. Two of everything would write the same files. */
+    private fun elsewhere() = runCatching { File("/proc/self/cmdline").readText().trimEnd('\u0000').let { it.endsWith(Emulators.PROCESS) || it.endsWith(Checksums.PROCESS) } }.getOrDefault(false)
 
     override fun onCreate() {
         super.onCreate()
-        if (forRetroArch()) return
+        if (elsewhere()) return
+        Genres.source = { assets.open("genres.txt.gz") }
         store = Store(this)
-        ra = RetroAchievements(this, store, http)
+        ra = RetroAchievements(this, store, http, ::checksum)
+        diamonds = Diamonds(this, store)
+        ra.onRead = { diamonds.read(it) }
         art = ArtStore(this, store, ra, http) { emulators.apps.value }
         buttons = ButtonSetups(this)
         emulators = Emulators(this, store, RetroFiles(this, store, ::download), buttons)
@@ -214,6 +219,7 @@ open class App : Application() {
         fun entry(id: String): Entry? = store.library.value.byId[id] ?: emulators.apps.value.firstOrNull { it.id == id }
         playing = NowPlaying(store, account, a, ::entry)
         posts = Posts(this, store, account, o)
+        diamonds.onNew = posts::diamond
         store.onPlayed = { id, seconds -> entry(id)?.let { posts.played(it, seconds) }; posts.sync() }
         store.onSession = { playing.sync() }
         updater = Updater(this, ::download)

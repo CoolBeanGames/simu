@@ -32,6 +32,8 @@ Code is in this repo; APKs go to the public `CoolBeanGames/simu-releases`, where
 Signing needs `keystore.properties` and its keystore, which exist only on the owner's PC. **Without that keystore no installed copy can be updated: keep a backup.**
 
 ## License
+Genres of games (`app/src/main/assets/genres.txt.gz`) are from Wikidata (CC0) and [libretro-database](https://github.com/libretro/libretro-database) (CC BY-SA 4.0).
+
 
 Simu's code is free software under the [GNU General Public License, version 3](LICENSE) or later, without any warranty. As an additional permission, it may be combined with Google's Play services and sign-in libraries.
 The start video, music, sounds and pictures belong to their makers and aren't covered by it.

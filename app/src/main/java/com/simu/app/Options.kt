@@ -56,7 +56,7 @@ private fun favorite(a: MainActivity, e: Entry) = Item(if (a.app.store.stats.val
 fun open(a: MainActivity, e: Entry) { when (e) { is Game -> a.play(e); is AndroidApp -> a.play(e) } }
 fun menu(a: MainActivity, e: Entry) { when (e) { is Game -> gameMenu(a, e); is AndroidApp -> appMenu(a, e) } }
 
-/** For one panel of the games tab: a system, "favorites" or "android". */
+/** For one panel of the games tab: a system or "android". */
 fun systemMenu(a: MainActivity, id: String, title: String, all: List<Entry>) {
     val app = a.app
     val system = Systems[id]

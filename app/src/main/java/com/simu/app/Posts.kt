@@ -65,6 +65,8 @@ class Posts(private val ctx: Context, private val store: Store, private val acco
         if (seconds >= 5 * 60) add("play-${day(now())}-${short(e.id)}-${store.device}") { old -> Own("", Own.PLAY, e.title, (e as? Game)?.let { Systems[it.system]?.name } ?: "Android", now(), (old?.seconds ?: 0) + seconds) }
     }
     fun won(awards: List<Award>) = awards.forEach { a -> add("trophy-${a.id}") { old -> old ?: Own("", Own.TROPHY, a.title, "Simu", now()) } }
+    /** Every achievement of a game. */
+    fun diamond(id: Int, title: String) = add("diamond-$id") { old -> old ?: Own("", Own.TROPHY, "Diamond: $title", "Simu", now()) }
     /** From RetroAchievements' list of the last two months: one post for each game and day. */
     fun earned(all: List<RaAchievement>) {
         val since = store.settings[SINCE].toLongOrNull() ?: return

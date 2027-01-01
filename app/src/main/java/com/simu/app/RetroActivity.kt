@@ -54,6 +54,8 @@ class RetroActivity : RetroActivityCamera() {
     private val sounds by lazy { Sounds(this, settings) }
     private val page = mutableStateOf(RetroPage())
     private var menu: MenuWindow? = null
+    /** A diamond trophy that is being celebrated: its game. */
+    private val diamond = mutableStateOf<String?>(null)
     private var watch: Job? = null
 
     override fun onCreate(saved: Bundle?) {
@@ -123,6 +125,11 @@ class RetroActivity : RetroActivityCamera() {
         val old = page.value
         if (p.pad != old.pad) names(p.pad)
         page.value = p
+        if (p.diamond > old.diamond) {
+            runCatching { RetroLink.diamonds(this).appendText("${p.diamondId}\n") }
+            diamond.value = p.diamondTitle
+            sounds.play(Sound.TROPHY)
+        }
         // Without a game there is always something of Simu to see, also while RetroArch starts.
         val on = p.alive || (!p.game && intent.getStringExtra("ROM") == null)
         if (on && old.alive && p.alive) when {
@@ -131,10 +138,11 @@ class RetroActivity : RetroActivityCamera() {
             p.sel != old.sel -> sounds.play(Sound.CHANGE)
             p.rows.map { it.value } != old.rows.map { it.value } && p.size == old.size && p.from == old.from && p.rows.getOrNull(p.sel - p.from)?.value != old.rows.getOrNull(p.sel - p.from)?.value -> sounds.play(Sound.SELECT)
         } else if (p.game && p.alive != old.alive) sounds.play(if (p.alive) Sound.SELECT else Sound.BACK)
-        if (on) {
+        if (on || diamond.value != null) {
             val m = menu ?: MenuWindow(this).also { menu = it }
             if (!m.isShowing) m.show()
             m.typing(p.ask != null)
+            m.touchable(on)
         } else menu?.takeIf { it.isShowing }?.let { it.typing(false); it.hide() }
     }
 
@@ -166,7 +174,19 @@ class RetroActivity : RetroActivityCamera() {
                 WindowCompat.setDecorFitsSystemWindows(this, false)
                 if (Build.VERSION.SDK_INT >= 28) attributes = attributes.apply { layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
             }
-            setContentView(ComposeView(ctx).apply { setContent { CompositionLocalProvider(LocalPads provides pads) { RetroMenu(page.value, settings) } } })
+            setContentView(ComposeView(ctx).apply { setContent { CompositionLocalProvider(LocalPads provides pads) {
+                val p = page.value
+                if (p.alive || !p.game) RetroMenu(p, settings)
+                diamond.value?.let { t -> DiamondShow(t) { diamond.value = null; show(page.value) } }
+            } } })
+        }
+
+        private var touch = true
+        /** While only a trophy is shown, touches go on to the game. */
+        fun touchable(on: Boolean) {
+            if (on == touch) return
+            touch = on
+            if (on) window!!.clearFlags(LayoutParams.FLAG_NOT_TOUCHABLE) else window!!.addFlags(LayoutParams.FLAG_NOT_TOUCHABLE)
         }
 
         private var types = false
@@ -210,7 +230,7 @@ class RetroActivity : RetroActivityCamera() {
                 OnPad { b ->
                     when (b) {
                         Pad.A -> act(Retro.OK); Pad.B -> act(Retro.CANCEL); Pad.X -> act(Retro.SCAN); Pad.Y -> act(Retro.SEARCH); Pad.START -> act(Retro.RESET)
-                        Pad.UP -> act(Retro.UP); Pad.DOWN -> act(Retro.DOWN); Pad.LEFT -> act(Retro.LEFT); Pad.RIGHT -> act(Retro.RIGHT); Pad.L -> act(Retro.PAGE_UP); Pad.R -> act(Retro.PAGE_DOWN)
+                        Pad.UP -> act(Retro.UP); Pad.DOWN -> act(Retro.DOWN); Pad.LEFT -> act(Retro.LEFT); Pad.RIGHT -> act(Retro.RIGHT); Pad.L -> act(Retro.PAGE_UP); Pad.R -> act(Retro.PAGE_DOWN); Pad.SELECT -> Unit
                     }
                     true
                 }

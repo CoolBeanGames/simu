@@ -21,6 +21,8 @@
 #include "menu/menu_input.h"
 #include "input/input_driver.h"
 #include "input/input_remapping.h"
+#include "cheevos/cheevos_rvz.h"
+#include "deps/rcheevos/include/rc_hash.h"
 #include "configuration.h"
 #include "command.h"
 #include "content.h"
@@ -33,6 +35,8 @@
 enum { DO_ACTION, DO_SELECT, DO_TEXT, DO_CANCEL_TEXT, DO_TOGGLE, DO_OPEN, DO_QUIT };
 /* Rows around the selection that are sent along; some lists have thousands. */
 #define ROWS 60
+/* How long Select has to be held. */
+#define HOLD_US 700000
 
 typedef struct { int what, arg; char *text; } job_t;
 
@@ -52,6 +56,11 @@ static enum menu_action pending = MENU_ACTION_NOOP;
 static char way[512];          /* labels still to be opened, with slashes between them */
 static int patience, bottom = 1;
 static bool back;
+static retro_time_t select_since;    /* 0: not held, or already used */
+static bool select_done;             /* this press is over for Simu: another button came along, or it has opened the save states */
+static int diamonds;                 /* games completed since the start; the newest one: */
+static unsigned diamond_id;
+static char diamond_title[256];
 
 /* ---- Writing JSON ---- */
 
@@ -209,6 +218,12 @@ static void build(buf_t *b, retro_time_t now)
       num(b, "opening", 1);
    if (now < note_until)
       str(b, "note", note);
+   if (diamonds)
+   {
+      num(b, "diamond", diamonds);
+      num(b, "diamondId", (long)diamond_id);
+      str(b, "diamondTitle", diamond_title);
+   }
    close_with(b, '}');
 }
 
@@ -261,6 +276,49 @@ bool simu_holds(void)
    h = holding != 0;
    pthread_mutex_unlock(&lock);
    return h;
+}
+
+/* Every achievement of a game is earned: the app celebrates it, where RetroArch would show a banner. */
+void simu_complete(unsigned id, const char *title)
+{
+   if (!config_get_ptr()->bools.cheevos_visibility_mastery)
+      return;
+   diamonds++;
+   diamond_id = id;
+   strlcpy(diamond_title, title ? title : "", sizeof(diamond_title));
+   dirty = true;
+}
+
+/* All buttons, as RetroArch has just read them. Select held down alone during a game leads straight to its save states; a press stays the game's. */
+void simu_buttons(const input_bits_t *held)
+{
+   retro_time_t now = cpu_features_get_time_usec();
+   unsigned i;
+   if (!BIT256_GET_PTR(held, RETRO_DEVICE_ID_JOYPAD_SELECT))
+   {
+      select_since = 0;
+      select_done  = false;
+      return;
+   }
+   for (i = 0; i <= RETRO_DEVICE_ID_JOYPAD_R3; i++)
+      if (i != RETRO_DEVICE_ID_JOYPAD_SELECT && BIT256_GET_PTR(held, i))
+         select_done = true;
+   if (alive() || !playing())
+      select_done = true;
+   if (select_done)
+      return;
+   if (!select_since)
+      select_since = now;
+   else if (now - select_since > HOLD_US)
+   {
+      select_done = true;
+      command_event(CMD_EVENT_MENU_TOGGLE, NULL);
+      if (alive())
+      {
+         strlcpy(way, msg_hash_to_str(MENU_ENUM_LABEL_SAVESTATE_LIST), sizeof(way));
+         patience = 0;
+      }
+   }
 }
 
 /* Android's own Back. It comes while the buttons are being read, so it waits for the next frame. */
@@ -372,11 +430,12 @@ static enum menu_action walk(void)
          if (slash) memmove(way, slash + 1, strlen(slash + 1) + 1);
          else       way[0] = '\0';
          patience = 0;
-         bottom++;
+         if (!playing())
+            bottom++;
          return MENU_ACTION_OK;
       }
    /* The page may still be loading. When it never comes, stay where it got to. */
-   if (++patience > 120)
+   if (++patience > (playing() ? 30 : 120))
       way[0] = '\0';
    return MENU_ACTION_NOOP;
 }
@@ -431,7 +490,17 @@ static void simu_render(void *data, unsigned w, unsigned h, bool idle)
       simu_message(NULL, "");
 }
 static void simu_populate(void *data, const char *path, const char *label, unsigned k) { dirty = true; }
-static void simu_toggle(void *data, bool on) { dirty = true; }
+static void simu_toggle(void *data, bool on)
+{
+   dirty = true;
+   /* Always from the top: not where the menu was left the last time. */
+   if (on && playing())
+   {
+      bottom = 1;
+      way[0] = '\0';
+      menu_driver_ctl(RARCH_MENU_CTL_SET_PENDING_QUICK_MENU, NULL);
+   }
+}
 static void simu_clear(void *data, bool pending_push) { dirty = true; }
 
 menu_ctx_driver_t menu_ctx_simu = {
@@ -514,4 +583,33 @@ JNIEXPORT void JNICALL Java_com_simu_app_Retro_hold(JNIEnv *env, jobject self, j
    pthread_mutex_lock(&lock);
    holding = on;
    pthread_mutex_unlock(&lock);
+}
+
+/* The checksum RetroAchievements knows a game by, exactly as RetroArch finds it when the game starts. null: this file has none.
+ * In a process of its own, where no game runs. */
+void simu_hash_hooks(void);
+JNIEXPORT jstring JNICALL Java_com_simu_app_Checksums_of(JNIEnv *env, jobject self, jbyteArray path, jint console)
+{
+   char file[PATH_MAX_LENGTH], hash[33];
+   rc_hash_iterator_t it;
+   int ok;
+   jsize n = (*env)->GetArrayLength(env, path);
+   if (n >= (jsize)sizeof(file))
+      return NULL;
+   (*env)->GetByteArrayRegion(env, path, 0, n, (jbyte*)file);
+   file[n] = '\0';
+   hash[0] = '\0';
+   simu_hash_hooks();
+   rc_hash_initialize_iterator(&it, file, NULL, 0);
+   if (string_is_equal_noncase(path_get_extension(file), "rvz"))
+   {
+      it.callbacks.filereader.open  = rcheevos_rvz_open;
+      it.callbacks.filereader.seek  = rcheevos_rvz_seek;
+      it.callbacks.filereader.tell  = rcheevos_rvz_tell;
+      it.callbacks.filereader.read  = rcheevos_rvz_read;
+      it.callbacks.filereader.close = rcheevos_rvz_close;
+   }
+   ok = rc_hash_generate(hash, (uint32_t)console, &it);
+   rc_hash_destroy_iterator(&it);
+   return ok ? (*env)->NewStringUTF(env, hash) : NULL;
 }

@@ -82,7 +82,7 @@ import kotlin.math.roundToInt
 
 // ---- Gamepad ----
 
-enum class Pad { UP, DOWN, LEFT, RIGHT, A, B, X, Y, L, R, START }
+enum class Pad { UP, DOWN, LEFT, RIGHT, A, B, X, Y, L, R, START, SELECT }
 
 /** Android turns sticks and hats into the arrow keys by itself, with repeats. */
 fun padOf(key: Int, swap: Boolean): Pad? = when (key) {
@@ -99,6 +99,7 @@ fun padOf(key: Int, swap: Boolean): Pad? = when (key) {
     KeyEvent.KEYCODE_BUTTON_L1, KeyEvent.KEYCODE_PAGE_UP -> Pad.L
     KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_PAGE_DOWN -> Pad.R
     KeyEvent.KEYCODE_BUTTON_START, KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_BUTTON_THUMBR -> Pad.START
+    KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_TAB -> Pad.SELECT
     else -> null
 }
 
@@ -108,11 +109,14 @@ class Pads {
     /** For the sounds: a button did something, or the selection moved. */
     var heard: (Pad) -> Unit = {}
     var moved: () -> Unit = {}
+    /** Select does the same on every page: it opens and closes what is at the side. */
+    var side: () -> Boolean = { false }
     /** A handler sets this when the button had nothing to do after all. */
     var idle = false
     fun add(h: (Pad) -> Boolean?) { handlers += h }
     fun remove(h: (Pad) -> Boolean?) { handlers -= h }
     fun send(p: Pad): Boolean {
+        if (p == Pad.SELECT) return side()
         idle = false
         for (h in handlers.toList().asReversed()) if ((h(p) ?: return false)) { if (!idle) heard(p); return true }
         return false
@@ -287,7 +291,7 @@ private fun Modifier.reflected(on: Boolean) = if (!on) this else drawWithContent
     Row(modifier.fillMaxWidth().height(34.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
         for ((p, text) in hints) Row(Modifier.clip(CircleShape).clickable { pads.send(p) }.padding(horizontal = 8.dp, vertical = 5.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
             val c = when (p) { Pad.A -> Color(0xFF5FA913); Pad.B -> Color(0xFFCB2B22); Pad.X -> Color(0xFF1F72C4); Pad.Y -> Color(0xFFD99A00); else -> look.dim }
-            Box(Modifier.defaultMinSize(20.dp, 20.dp).clip(CircleShape).background(c).padding(horizontal = 5.dp), Alignment.Center) { T(when (p) { Pad.L -> "LB"; Pad.R -> "RB"; Pad.START -> "≡"; else -> p.name }, 11.sp, Color.White, FontWeight.Bold) }
+            Box(Modifier.defaultMinSize(20.dp, 20.dp).clip(CircleShape).background(c).padding(horizontal = 5.dp), Alignment.Center) { T(when (p) { Pad.L -> "LB"; Pad.R -> "RB"; Pad.START -> "≡"; Pad.SELECT -> "SELECT"; else -> p.name }, 11.sp, Color.White, FontWeight.Bold) }
             T(text, 13.sp)
         }
     }

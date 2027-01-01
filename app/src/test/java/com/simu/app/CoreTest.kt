@@ -106,10 +106,22 @@ class CoreTest {
     @Test fun retroAchievementsAreWorthLittle() {
         assertEquals(0, buildProfile(Stats()).xp)
         val p = buildProfile(Stats(ra = RaTotals("me", 40, 2, 1)))
-        assertEquals(60, p.xp); assertEquals(1, p.level)
+        assertEquals("60 for the achievements, 5 for the first and 50 for a diamond", 115, p.xp)
         val played = buildProfile(Stats().played("d", "snes/x", 3600, 1, true).played("d", "android/com.y", 99999, 1, true), 1000)
         assertEquals(1, played.games); assertEquals(20 + 25 + 25, played.xp); assertEquals(1070, played.total); assertEquals(5, played.level)
         assertEquals(played.awards.size, played.awards.map { it.id }.toSet().size)
+    }
+
+    @Test fun genresEarnTrophies() {
+        Genres.source = { java.io.File("src/main/assets/genres.txt.gz").inputStream() }
+        try {
+            val g = Genres.of(listOf("psp/3rd Birthday, The (USA).iso", "psx/Tekken 3 (USA).chd", "psx/No Such Game Anywhere (USA).chd"))
+            assertTrue('r' in g.getValue("psp/3rd Birthday, The (USA).iso")); assertTrue('f' in g.getValue("psx/Tekken 3 (USA).chd")); assertEquals("", g.getValue("psx/No Such Game Anywhere (USA).chd"))
+            val s = listOf("Tekken", "Tekken 2", "Tekken 3").fold(Stats()) { s, t -> s.played("d", "psx/$t (USA).chd", 60, 1, true) }
+            val a = buildProfile(s).awards.associateBy { it.id }
+            assertTrue(a.getValue("genre-fighting-3").earned); assertFalse(a.getValue("genre-fighting-10").earned); assertEquals(0L, a.getValue("genre-puzzle-3").have); assertEquals("Genres", a.getValue("genre-fighting-3").group)
+            assertTrue("the old ones are still there", a.keys.containsAll(listOf("games-1", "systems-3", "hours-1", "one-5", "favs-10")))
+        } finally { Genres.source = null }
     }
 
     @Test fun hashesFollowRetroAchievements() {

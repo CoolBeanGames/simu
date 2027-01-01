@@ -21,14 +21,26 @@ import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
 data class RaAchievement(val id: Int, val title: String, val what: String, val points: Int, val badge: String, val earned: String?, val hardcore: Boolean, val game: String = "", val waiting: Boolean = false)
-data class RaGame(val id: Int, val title: String, val icon: String, val boxArt: String, val have: Int, val total: Int, val achievements: List<RaAchievement>, val ingame: String = "", val titleScreen: String = "")
-data class RaProgress(val id: Int, val title: String, val console: String, val icon: String, val have: Int, val total: Int, val award: String)
+data class RaGame(val id: Int, val title: String, val icon: String, val boxArt: String, val have: Int, val total: Int, val achievements: List<RaAchievement>, val ingame: String = "", val titleScreen: String = "",
+    /** False when the file on this device isn't a version the site supports: nothing can be earned with it. */
+    val fits: Boolean = true)
+data class RaProgress(val id: Int, val title: String, val console: String, val icon: String, val have: Int, val total: Int, val award: String) {
+    /** Everything in it is earned. */
+    val complete get() = total > 0 && have >= total || award.startsWith("mastered") || award.startsWith("completed")
+}
 data class RaState(val user: String = "", val picture: String = "", val points: Int = 0, val softPoints: Int = 0, val games: List<RaProgress> = emptyList(), val recent: List<RaAchievement> = emptyList(), val busy: Boolean = false, val error: String? = null)
+
+/** The game a file belongs to. fits: whether the site knows exactly this file; null when Simu couldn't find out. */
+data class RaMatch(val id: Int, val fits: Boolean?)
 
 private class RaTitle(val id: Int, val title: String, val hashes: List<String>)
 
 /** The person's RetroAchievements, read with their own web API key. Unlocking happens inside the emulators; Simu only shows it. */
-class RetroAchievements(private val ctx: Context, private val store: Store, private val http: Http) {
+class RetroAchievements(private val ctx: Context, private val store: Store, private val http: Http, private val sum: (Game) -> String?) {
+    /** Hears about the person's games whenever they were read anew. */
+    var onRead: (RaState) -> Unit = {}
+    /** Goes up when a file should be looked at again. */
+    val looked = MutableStateFlow(0)
     private val lock = Mutex()
     private val cache = File(ctx.filesDir, "ra").apply { mkdirs() }
     private val _state = MutableStateFlow(RaState(user = store.secrets["ra.user"]))
@@ -84,13 +96,14 @@ class RetroAchievements(private val ctx: Context, private val store: Store, priv
         if (_work.value != null) return
         _work.value = Work("Looking which games have achievements", "", 0f)
         job = store.scope.launch {
-            var got = 0; var had = 0; var failed = 0
+            var got = 0; var had = 0; var failed = 0; var unfit = 0
             val end = try {
                 val ids = LinkedHashMap<Int, Pair<String, List<String>>>()
                 games.forEachIndexed { n, g ->
                     ensureActive()
                     _work.value = Work("Looking which games have achievements", g.title, n.toFloat() / games.size)
-                    find(g)?.let { ids.getOrPut(it) { g.title to titles(Systems[g.system]!!.ra)?.firstOrNull { t -> t.id == it }?.hashes.orEmpty() } }
+                    val m = match(g)
+                    if (m?.fits == false) unfit++ else m?.id?.let { ids.getOrPut(it) { g.title to titles(Systems[g.system]!!.ra)?.firstOrNull { t -> t.id == it }?.hashes.orEmpty() } }
                 }
                 val begun = state.value.games.filter { it.have > 0 }.map { it.id }.toSet()
                 var n = 0
@@ -105,8 +118,8 @@ class RetroAchievements(private val ctx: Context, private val store: Store, priv
                     delay(PAUSE)
                 }
                 val one = games.singleOrNull()
-                if (one != null) { if (ids.isEmpty()) "RetroAchievements has nothing for “${one.title}”, or its list couldn't be loaded." else if (failed > 0) "The list of “${one.title}” couldn't be read." else "The achievements of “${one.title}” work offline now." }
-                else if (ids.isEmpty()) "None of these games are on RetroAchievements, or their list couldn't be loaded." else "${plural(got + had, "game")} ready for offline achievements." + if (failed > 0) " ${plural(failed, "list")} couldn't be read." else ""
+                if (one != null) { if (unfit > 0) "RetroAchievements doesn't support this version of “${one.title}”, so nothing can be earned with it." else if (ids.isEmpty()) "RetroAchievements has nothing for “${one.title}”, or its list couldn't be loaded." else if (failed > 0) "The list of “${one.title}” couldn't be read." else "The achievements of “${one.title}” work offline now." }
+                else if (ids.isEmpty()) "None of these games are on RetroAchievements, or their list couldn't be loaded." else "${plural(got + had, "game")} ready for offline achievements." + (if (unfit > 0) " ${plural(unfit, "game")} ${if (unfit == 1) "is" else "are"} in a version that isn't supported." else "") + if (failed > 0) " ${plural(failed, "list")} couldn't be read." else ""
             } catch (e: CancellationException) {
                 throw e
             } catch (e: HttpError) {
@@ -156,8 +169,9 @@ class RetroAchievements(private val ctx: Context, private val store: Store, priv
             File(cache, "me.json").writeText(all.toString())
             _state.value = now
             val unlocked = now.games.sumOf { it.have }
-            val mastered = now.games.count { it.award.startsWith("mastered") || it.award.startsWith("completed") }
+            val mastered = now.games.count { it.complete }
             store.change { s -> if (s.ra.user == now.user && s.ra.unlocked == unlocked && s.ra.mastered == mastered) s else s.copy(ra = RaTotals(now.user, unlocked, mastered, System.currentTimeMillis())) }
+            onRead(now)
         } catch (e: Exception) {
             Log.w("RetroAchievements", e.javaClass.simpleName + " " + e.message)
             _state.update { it.copy(busy = false, error = if (e is HttpError && e.status == 401) "Your RetroAchievements key doesn't work any more. Sign in again." else "Couldn't reach RetroAchievements. Showing what was saved last.") }
@@ -185,21 +199,45 @@ class RetroAchievements(private val ctx: Context, private val store: Store, priv
     }
 
     /** The RetroAchievements id of a game in the library, or null. */
-    fun find(g: Game): Int? {
+    fun find(g: Game): Int? = match(g)?.id
+
+    /** The files of a game that can earn its achievements, by name. */
+    fun supported(id: Int): List<String> {
+        val f = File(cache, "files-$id.json")
+        val text = try { call("GetGameHashes", "i=$id").also { JSONObject(it).getJSONArray("Results"); f.writeText(it) } } catch (_: Exception) { f.takeIf { it.exists() }?.readText() ?: return emptyList() }
+        return runCatching { JSONObject(text).getJSONArray("Results").objects().map { it.optString("Name") }.filter { it.isNotEmpty() && it != "null" }.distinct() }.getOrDefault(emptyList())
+    }
+
+    /** Looks at a file again that didn't fit. */
+    fun again(g: Game) = synchronized(this) { Systems[g.system]?.let { s -> File(cache, "matches-${s.ra}.json").run { runCatching { writeText(JSONObject(readText()).apply { remove(g.id) }.toString()) } } } }
+
+    /**
+     * By checksum, as the emulators do it. Where the site doesn't know the file, its title still tells which game it is: that is for looking at,
+     * because nothing can be earned with it.
+     */
+    fun match(g: Game): RaMatch? {
         if (!signedIn) return null
         val console = Systems[g.system]?.ra?.takeIf { it > 0 } ?: return null
-        val memo = File(cache, "match-$console.json")
+        val memo = File(cache, "matches-$console.json")
+        val stamp = "${g.file.length()}-${g.file.lastModified()}"      // another version may take the same name
         val known = synchronized(this) { runCatching { JSONObject(memo.readText()) }.getOrDefault(JSONObject()) }
-        if (known.has(g.id)) return known.getInt(g.id).takeIf { it > 0 }
+        known.optJSONArray(g.id)?.takeIf { it.getString(3) == stamp }?.let { k ->
+            val id = k.getInt(0)
+            return if (id > 0) RaMatch(id, when (k.getInt(1)) { 1 -> !offline.refused(k.getString(2)); 0 -> false; else -> null }) else null
+        }
         val list = titles(console) ?: return null
-        val hash = runCatching { raHash(g) }.getOrNull()
-        val id = hash?.let { h -> list.firstOrNull { h in it.hashes } }?.id ?: run {
+        // raHash looks into archives, and arcade games go by their names. Everything else as RetroArch does it.
+        val hash = (if (Systems[g.system]!!.isArcade || g.file.extension.lowercase() in setOf("zip", "7z")) null else sum(g)) ?: runCatching { raHash(g) }.getOrNull()
+        val exact = hash?.takeIf { it.isNotEmpty() }?.let { h -> list.firstOrNull { h in it.hashes } }?.id
+        val id = exact ?: run {
             val name = matchKey(if (Systems[g.system]!!.isArcade) ArtStore.arcadeTitle(ctx, g.stem) ?: g.title else g.title)
             // Hacks and homebrew are listed as "~Hack~ ...": only a file that is named so may match them.
             list.filter { !it.title.startsWith("~") }.firstOrNull { t -> t.title.split(" | ").any { matchKey(it) == name } }?.id
         } ?: 0
-        synchronized(this) { memo.writeText(runCatching { JSONObject(memo.readText()) }.getOrDefault(JSONObject()).put(g.id, id).toString()) }
-        return id.takeIf { it > 0 }
+        val fits = if (exact != null) !offline.refused(hash) else if (hash == null) null else false
+        val kept = JSONArray().put(id).put(if (exact != null) 1 else if (hash == null) -1 else 0).put(hash.orEmpty()).put(stamp)
+        synchronized(this) { memo.writeText(runCatching { JSONObject(memo.readText()) }.getOrDefault(JSONObject()).put(g.id, kept).toString()) }
+        return if (id > 0) RaMatch(id, fits) else null
     }
 
     private val loaded = HashMap<Int, List<RaTitle>>()
@@ -210,7 +248,7 @@ class RetroAchievements(private val ctx: Context, private val store: Store, priv
             val t = call("GetGameList", "i=$console&h=1&f=1")
             JSONArray(t)
             f.writeText(t)
-            File(cache, "match-$console.json").delete()
+            File(cache, "matches-$console.json").delete(); File(cache, "match-$console.json").delete()
         } catch (e: Exception) {
             Log.w("RetroAchievements", "list: ${e.javaClass.simpleName}")
         }
@@ -244,7 +282,7 @@ fun JSONArray.objects(): List<JSONObject> = List(length()) { getJSONObject(it) }
 
 private const val HASH_LIMIT = 64L * 1024 * 1024
 
-/** The checksum RetroAchievements knows a cartridge or arcade game by; null for disc games, which are matched by title. */
+/** The checksum RetroAchievements knows a cartridge or arcade game by; null for disc games, which Checksums does. */
 fun raHash(g: Game): String? {
     fun md5(b: ByteArray, from: Int = 0) = MessageDigest.getInstance("MD5").apply { update(b, from, b.size - from) }.digest().joinToString("") { "%02x".format(it) }
     val s = Systems[g.system] ?: return null

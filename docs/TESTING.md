@@ -1,4 +1,4 @@
-# Testing 0.11.0 to 0.18.0
+# Testing 0.11.0 to 0.20.0
 
 Simu updates itself: Settings, About and updates, Check for updates. It should say 0.18.0.
 
@@ -35,6 +35,13 @@ Friends, search, feeds and "listening to" work without this. "Now playing" and S
 - The first start downloads the core and its files (about 12 MB).
 - Your phone is on the low side for GameCube. If a game is slow: RetroArch's menu, Core options, Graphics, Internal Resolution 1x, and Shader Compilation "Async (Skip Rendering)".
 - A Wii disc gives a message instead of starting.
+
+## Select, trophies and achievements (0.20.0)
+- Anywhere in Simu, Select opens the favorites at the left; A plays, Select or B closes.
+- In a game, hold Select for about a second: the save states open. A short press still goes to the game.
+- Open the quick menu, go somewhere deep, close it and open it again: it starts at the top.
+- A game's page says "This version can't earn achievements" when RetroAchievements doesn't know that file, and which files it does know.
+- Profile, "Diamond trophies": choose a game to see its animation again. Without one: earn every achievement of a small game.
 
 ## 4. Achievements offline
 - In a game's options: "Download achievements". Settings, RetroAchievements has it for all games.

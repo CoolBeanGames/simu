@@ -40,6 +40,12 @@ EDITS = [
     ("cheevos/cheevos_client.c", '"RetroArch/%s (%s %d.%d)", PACKAGE_VERSION, tmp', '"%s (%s %d.%d)", simu_agent(), tmp'),
     ("cheevos/cheevos_client.c", '"RetroArch/%s", PACKAGE_VERSION', '"%s", simu_agent()'),
     ("menu/menu_displaylist.c", "               {MENU_ENUM_LABEL_CHEEVOS_HARDCORE_MODE_ENABLE,                          PARSE_ONLY_BOOL,   false  },\n", ""),
+    # Simu celebrates a completed game itself, and can ask for the checksum of a game that isn't running.
+    ("cheevos/cheevos.c", "      rcheevos_show_mastery_placard();\n", "      {\n         const rc_client_game_t *game = rc_client_get_game_info(client);\n         if (game)\n            simu_complete(game->id, game->title);\n      }\n"),
+    ("cheevos/cheevos.c", "static void rcheevos_client_event_handler(const rc_client_event_t* event, rc_client_t* client)\n", "extern void simu_complete(unsigned id, const char *title);\nstatic void rcheevos_client_event_handler(const rc_client_event_t* event, rc_client_t* client)\n"),
+    ("cheevos/cheevos.c", "/* end hooks */\n", "void simu_hash_hooks(void) { rc_hash_reset_cdreader_hooks(); }\n\n/* end hooks */\n"),
+    ("runloop.c", "   input_driver_collect_system_input(input_st, settings, &current_bits);\n", "   input_driver_collect_system_input(input_st, settings, &current_bits);\n   simu_buttons(&current_bits);\n"),
+    ("runloop.c", "extern enum menu_action simu_action(enum menu_action action);\nstatic enum", "extern void simu_buttons(const input_bits_t *held);\nextern enum menu_action simu_action(enum menu_action action);\nstatic enum"),
     # Simu's button setups: the one for a game goes before everything, the one for a console before RetroArch's own for a folder or core.
     ("configuration.c", "\nbool config_load_remap(const char *directory_input_remapping,", "\nextern bool simu_remap(int which);\nbool config_load_remap(const char *directory_input_remapping,"),
     ("configuration.c", "      /* If a game remap file exists, load it. */\n", "      if (simu_remap(0))\n         return true;\n      /* If a game remap file exists, load it. */\n"),

@@ -80,7 +80,9 @@ class Nav {
     private val spots = HashMap<String, MutableIntState>()
     /** Remembers which entry of each page was selected. */
     fun spot(key: String) = spots.getOrPut(key) { mutableIntStateOf(0) }
-    fun open(p: Page) { spots.remove(p.key); if (picking?.page == p.key) picking = null; pages += p }
+    /** The favorites are open at the side. */
+    var side by mutableStateOf(false)
+    fun open(p: Page) { side = false; spots.remove(p.key); if (picking?.page == p.key) picking = null; pages += p }
     fun back(): Boolean = pages.removeLastOrNull()?.also { if (picking?.page == it.key) picking = null } != null
 
     /** What is chosen in "Delete games by tag". */
@@ -136,6 +138,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         pads.heard = { if (it == Pad.A || it == Pad.START) app.sounds.play(Sound.SELECT) else if (it == Pad.B) app.sounds.play(Sound.BACK) }
         pads.moved = { app.sounds.play(Sound.CHANGE) }
+        pads.side = { if (nav.ask != null) false else { nav.side = !nav.side; app.sounds.play(if (nav.side) Sound.SELECT else Sound.BACK); true } }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() { if (boot.value) skip() else if (!pads.send(Pad.B)) leave() }
         })
@@ -210,7 +213,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         shared(intent)
-        if (intent.hasCategory(Intent.CATEGORY_HOME)) { nav.ask = null; nav.pages.clear(); nav.tab = 0 }
+        if (intent.hasCategory(Intent.CATEGORY_HOME)) { nav.ask = null; nav.side = false; nav.pages.clear(); nav.tab = 0 }
     }
 
     /** The gamepad that was used last, for the pages about controls. */
@@ -383,12 +386,18 @@ fun netherHelp(folder: String) = "NetherSX2 only opens games from folders you ga
                 }
                 val done by a.app.converter.done.collectAsStateWithLifecycle()
                 LaunchedEffect(done, nav.ask) { done?.let { if (nav.ask == null) { a.app.converter.done.value = null; nav.ask = converted(a, it) } } }
-                val notice by a.app.store.notice.collectAsStateWithLifecycle()
+                val notices by a.app.store.notice.collectAsStateWithLifecycle()
+                val won by a.app.diamonds.show.collectAsStateWithLifecycle()
+                val diamond = won.firstOrNull().takeIf { nav.ask == null }
+                // A message waits until the diamond is gone.
+                val notice = notices.takeIf { diamond == null }
                 notice?.let { t ->
                     LaunchedEffect(t) { delay(2500L + (t.title + t.text).length * 40); a.app.store.notice.compareAndSet(t, null) }
                 }
+                Side(a)
                 nav.ask?.let { q -> key(q) { AskOverlay(q) { if (nav.ask === q) nav.ask = null } } }
                 notice?.let { NoticeView(it) }
+                diamond?.let { d -> key(d) { LaunchedEffect(Unit) { a.app.sounds.play(Sound.TROPHY) }; DiamondShow(d.title, touch = true) { a.app.diamonds.seen(d) } } }
                 a.Dawn()
             }
         }

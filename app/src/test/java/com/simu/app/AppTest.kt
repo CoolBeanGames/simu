@@ -34,9 +34,11 @@ open class TestApp : App() {
         override fun bytes(url: String, headers: Map<String, String>, method: String, body: ByteArray?): ByteArray = fake?.takeIf { url == RaOffline.SERVER || url.startsWith(RetroAchievements.MEDIA) }?.bytes(url, headers, method, body) ?: web(url).readBytes()
     }
     override fun filesAllowed() = true
+    /** What RetroArch's code would say, by title. */
+    override fun checksum(g: Game) = sums[g.title]
     override fun projects() = Firebase("demo-accounts", "fake", emulator = true) to Firebase("demo-own", "fake", emulator = true)
     override fun sinkApps() = listOf("sink" to "Sink", "pod" to "Pod-Sink").map { (id, t) -> SinkApp(id, t, Firebase("demo-$id", "", emulator = true)) }
-    companion object { @Volatile var web: (String) -> InputStream = { throw IOException("offline") }; @Volatile var fake: Http? = null }
+    companion object { val sums = java.util.concurrent.ConcurrentHashMap<String, String>(); @Volatile var web: (String) -> InputStream = { throw IOException("offline") }; @Volatile var fake: Http? = null }
 }
 
 /** Drives the real app on the JVM with gamepad keys. Screens are saved to app/build/screens. Two classes, so they run side by side. */
@@ -57,7 +59,7 @@ abstract class UiTest {
             File(root, n).run { parentFile!!.mkdirs(); writeText(n) }
         File(root, "psx/Final Fantasy VII (USA).m3u").writeText("Final Fantasy VII (USA) (Disc 1).chd\nFinal Fantasy VII (USA) (Disc 2).chd")
     }
-    @After fun clean() { root.deleteRecursively(); TestApp.web = { throw IOException("offline") } }
+    @After fun clean() { root.deleteRecursively(); TestApp.web = { throw IOException("offline") }; TestApp.sums.clear() }
 
     protected fun press(vararg keys: Int) = keys.forEach { k ->
         ui.runOnUiThread { a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, k)); a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, k)) }
@@ -311,6 +313,7 @@ class SettingsUiTest : UiTest() {
     }
 
     @Test fun retroAchievementsSignInShowsProgress() {
+        TestApp.sums["Super Metroid"] = "abc"
         TestApp.web = { u -> ByteArrayInputStream(when {
             "GetUserProfile" in u -> """{"User":"Tester","UserPic":"/UserPic/T.png","TotalPoints":1234,"TotalSoftcorePoints":0}"""
             "CompletionProgress" in u -> """{"Count":1,"Total":1,"Results":[{"GameID":5,"Title":"Super Metroid","ConsoleName":"SNES","ImageIcon":"/i.png","NumAwarded":30,"MaxPossible":40,"HighestAwardKind":null}]}"""
@@ -322,17 +325,65 @@ class SettingsUiTest : UiTest() {
         load()
         assertNull(kotlinx.coroutines.runBlocking { a.app.ra.signIn("tester", "key") })
         assertEquals(RaTotals("Tester", 30, 0), store.stats.value.ra.copy(at = 0))
-        ui.waitUntil(10_000) { store.profile.value.xp == 30 }      // worked out in the background
+        ui.waitUntil(10_000) { store.profile.value.xp == 35 }      // worked out in the background
         val g = store.library.value.games.first { it.title == "Super Metroid" }
         store.change { it.played("d", g.id, 5000, 9, true) }
         waitText("1 of 2 achievements"); shot("08-home-achievements")
         ui.runOnUiThread { a.nav.open(RaPage(5)) }; waitText("Bombs"); shot("09-achievements")
         press(B, down, down); waitText("Sign in with Sink"); shot("10-profile")
-        press(right, right, A); waitText("Press start"); shot("11-awards")
+        ui.runOnUiThread { store.notice.value = null; a.nav.open(ListPage("awards")) }; waitText("Play your first game"); shot("11-awards")
+    }
+
+    @Test fun aVersionThatIsNotSupportedSaysSo() {
+        TestApp.sums["Super Metroid"] = "feed"
+        TestApp.web = { u -> ByteArrayInputStream(when {
+            "GetUserProfile" in u -> """{"User":"Tester","UserPic":"","TotalPoints":1,"TotalSoftcorePoints":0}"""
+            "CompletionProgress" in u -> """{"Count":0,"Total":0,"Results":[]}"""
+            "RecentAchievements" in u -> "[]"
+            "GetGameList" in u -> """[{"ID":5,"Title":"Super Metroid","Hashes":["abc"]}]"""
+            "GetGameHashes" in u -> """{"Results":[{"Name":"Super Metroid (Japan, USA).sfc","MD5":"abc"}]}"""
+            "GameInfoAndUser" in u -> """{"ID":5,"Title":"Super Metroid","ImageIcon":"/i.png","ImageBoxArt":"/b.png","Achievements":{"1":{"ID":1,"Title":"Morph","Description":"x","Points":5,"BadgeName":"1","DisplayOrder":1}}}"""
+            else -> throw IOException("offline")
+        }.encodeToByteArray()) }
+        load(); assertNull(kotlinx.coroutines.runBlocking { a.app.ra.signIn("tester", "key") })
+        val g = store.library.value.games.first { it.title == "Super Metroid" }
+        assertEquals(RaMatch(5, false), a.app.ra.match(g)); assertEquals("remembered", RaMatch(5, false), a.app.ra.match(g))
+        store.change { it.played("d", g.id, 5000, 9, true) }
+        waitText("can't earn achievements"); shot("121-home-unfit")
+        ui.runOnUiThread { a.nav.open(GamePage(g)) }; waitText("This version can't earn"); see("This version can't earn achievements"); shot("122-game-unfit")
+        assertTrue("nothing to download", ui.onAllNodesWithText("Download achievements").fetchSemanticsNodes().isEmpty())
+        ui.onNodeWithText("This version can't earn achievements").performClick(); ui.waitUntil(10_000) { a.nav.ask != null }; waitText("Super Metroid (Japan, USA).sfc"); shot("123-unfit")
+        // The right file in its place is noticed.
+        ui.runOnUiThread { a.nav.ask = null }; g.file.writeText("another version"); TestApp.sums["Super Metroid"] = "abc"; assertEquals(RaMatch(5, true), a.app.ra.match(g))
+        TestApp.sums.clear(); g.file.writeText("a third one, unreadable"); assertFalse("an unknown checksum is not a fit", a.app.ra.match(g)!!.fits == true)
+    }
+
+    @Test fun aGameWithEverythingIsADiamond() {
+        var won = ""
+        TestApp.web = { u -> ByteArrayInputStream(when {
+            "GetUserProfile" in u -> """{"User":"Tester","UserPic":"","TotalPoints":1,"TotalSoftcorePoints":0}"""
+            "CompletionProgress" in u -> """{"Count":2,"Total":2,"Results":[{"GameID":5,"Title":"Old One","ConsoleName":"SNES","ImageIcon":"/i.png","NumAwarded":40,"MaxPossible":40,"HighestAwardKind":"mastered"},{"GameID":6,"Title":"Crash Bandicoot","ConsoleName":"PlayStation","ImageIcon":"/i.png","NumAwarded":${if (won == "") 9 else 10},"MaxPossible":10,"HighestAwardKind":null}$won]}"""
+            "RecentAchievements" in u -> "[]"
+            else -> throw IOException("offline")
+        }.encodeToByteArray()) }
+        load(); assertNull(kotlinx.coroutines.runBlocking { a.app.ra.signIn("tester", "key") })
+        assertEquals("those from before are not celebrated", emptyList<Diamond>(), a.app.diamonds.show.value); assertEquals(1, store.stats.value.ra.mastered)
+        // One RetroArch has shown already, and one it hasn't.
+        RetroLink.diamonds(a.app).writeText("8\n"); won = """,{"GameID":8,"Title":"Shown","ConsoleName":"SNES","ImageIcon":"/i.png","NumAwarded":3,"MaxPossible":3,"HighestAwardKind":null}"""
+        ui.mainClock.autoAdvance = false
+        kotlinx.coroutines.runBlocking { a.app.ra.refresh() }
+        assertEquals(listOf("Crash Bandicoot"), a.app.diamonds.show.value.map { it.title }); assertEquals(3, store.stats.value.ra.mastered)
+        ui.mainClock.advanceTimeByFrame(); ui.mainClock.advanceTimeByFrame()
+        for ((n, ms) in listOf(450L, 400L, 700L, 2200L).withIndex()) { ui.mainClock.advanceTimeBy(ms); shot("124-diamond-$n") }
+        ui.onNodeWithText("DIAMOND TROPHY").assertIsDisplayed(); ui.onNodeWithText("Crash Bandicoot").assertExists()
+        ui.mainClock.autoAdvance = true; press(A); ui.waitUntil(10_000) { a.app.diamonds.show.value.isEmpty() }; ui.onNodeWithTag("diamond").assertDoesNotExist()
+        kotlinx.coroutines.runBlocking { a.app.ra.refresh() }; assertEquals("only once", 0, a.app.diamonds.show.value.size)
+        ui.runOnUiThread { a.nav.tab = 2; a.nav.open(ListPage("diamonds")) }; waitText("3 games"); shot("125-diamonds"); ui.onNodeWithText("Old One").assertIsDisplayed()
+        val p = RetroPage.of("""{"alive":0,"game":1,"diamond":1,"diamondId":6,"diamondTitle":"Crash Bandicoot"}"""); assertEquals(Triple(1, 6, "Crash Bandicoot"), Triple(p.diamond, p.diamondId, p.diamondTitle))
     }
 
     @Test fun achievementsAreEarnedAndDownloadedForOffline() {
-        val ra = FakeRa(); TestApp.fake = ra; RetroAchievements.PAUSE = 0
+        val ra = FakeRa(); TestApp.fake = ra; RetroAchievements.PAUSE = 0; TestApp.sums["Super Metroid"] = "abc"
         TestApp.web = { u -> ByteArrayInputStream(when {
             "GetUserProfile" in u -> """{"User":"Ada","UserPic":"","TotalPoints":1,"TotalSoftcorePoints":0}"""
             "CompletionProgress" in u -> """{"Count":1,"Total":1,"Results":[{"GameID":7,"Title":"Super Metroid","ConsoleName":"SNES","ImageIcon":"/i.png","NumAwarded":1,"MaxPossible":3,"HighestAwardKind":null}]}"""
@@ -757,9 +808,12 @@ class ArtUiTest : UiTest() {
         press(KeyEvent.KEYCODE_BUTTON_START); see("Scrape artwork"); see("Choose a song"); shot("56-android-menu"); press(B)
         load(); val metroid = store.library.value.bySystem["snes"]!!.first { it.title == "Super Metroid" }; store.change { it.toggleFav(metroid.id, 5) }
         press(Y); assertTrue(store.stats.value.fav(game.id)); see("Favorite"); shot("74-android-favorite")
-        ui.runOnUiThread { a.nav.pages.clear(); a.nav.tab = 1; a.nav.spot("tab1").intValue = 0 }; waitText("Favorites"); see("2 games")
-        ui.runOnUiThread { a.nav.open(SystemPage("favorites")) }; waitText("1 of 2"); see("Example Game"); assertEquals(listOf(game, metroid), favorites(store.library.value.games, apps.value, store.stats.value)); Thread.sleep(800); shot("75-favorites")
+        ui.runOnUiThread { a.nav.pages.clear(); a.nav.tab = 1; a.nav.spot("tab1").intValue = 0 }; ui.waitForIdle(); assertEquals("only the hint, no box of their own", 1, ui.onAllNodesWithText("Favorites").fetchSemanticsNodes().size)
+        press(KeyEvent.KEYCODE_BUTTON_SELECT); waitText("1 of 2"); see("Example Game"); assertEquals(listOf(game, metroid), favorites(store.library.value.games, apps.value, store.stats.value)); Thread.sleep(800); shot("75-favorites")
         press(KeyEvent.KEYCODE_BUTTON_START); see("Uninstall"); choose("Remove from favorites"); waitText("1 of 1"); assertFalse(store.stats.value.fav(game.id)); see("Super Metroid")
+        press(KeyEvent.KEYCODE_BUTTON_SELECT); assertFalse(a.nav.side); assertEquals("the page below kept its place", 1, a.nav.tab)
+        ui.runOnUiThread { a.nav.open(GamePage(metroid)) }; press(KeyEvent.KEYCODE_BUTTON_SELECT); assertTrue(a.nav.side); press(B); assertFalse(a.nav.side); assertEquals("B closed only the side", 1, a.nav.pages.size)
+        press(KeyEvent.KEYCODE_BUTTON_SELECT, Y); waitText("No favorites yet"); assertFalse(store.stats.value.fav(metroid.id)); shot("120-no-favorites"); press(KeyEvent.KEYCODE_BUTTON_SELECT)
         ui.runOnUiThread { a.nav.pages.clear(); systemMenu(a, "android", "Android", listOf(game)) }; ui.waitForIdle(); see("Scrape missing artwork")
     }
 
@@ -795,7 +849,7 @@ class ArtUiTest : UiTest() {
         }) }.build())
         store.secrets["ra.user"] = "t"; store.secrets["ra.key"] = "k"
         File(a.filesDir, "ra/me.json").writeText("""{"profile":{"User":"t"},"games":[],"recent":[{"AchievementID":1,"Title":"Morph","Description":"Get it","Points":5,"BadgeName":"1","Date":"2026-12-01","GameTitle":"Super Metroid"}]}""")
-        ui.runOnUiThread { a.app.ra = RetroAchievements(a.app, store, a.app.http); a.nav.tab = 1 }; ui.waitForIdle()
+        ui.runOnUiThread { a.app.ra = RetroAchievements(a.app, store, a.app.http) { null }; a.nav.tab = 1 }; ui.waitForIdle()
         ui.runOnUiThread { a.nav.tab = 0; a.nav.spot("tab0").intValue = 1 }; waitText("Latest achievement"); Thread.sleep(500); shot("58-achievement")
         coil.Coil.setImageLoader(coil.ImageLoader(a.app))
         val b = android.graphics.BitmapFactory.decodeFile("build/screens/58-achievement.png")

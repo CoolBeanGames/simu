@@ -48,6 +48,8 @@ object RetroLink {
 
     /** There while RetroArch is open, with the name of the game in it; blank for its settings. */
     fun running(ctx: Context) = File(ctx.filesDir, "retroarch.running")
+    /** The games whose diamond trophy was celebrated in RetroArch already: their numbers at RetroAchievements, one in each line. */
+    fun diamonds(ctx: Context) = File(ctx.filesDir, "diamonds.shown")
 }
 
 /** One line of RetroArch's menu. label is its name inside RetroArch, the same in every language. */
@@ -62,6 +64,8 @@ data class RetroPage(
     val states: String = "", val slot: Int? = null, val slots: Boolean = false,
     /** What the core calls the buttons of its console, in the order of RetroPad. */
     val pad: List<String> = emptyList(),
+    /** How many games were completed since RetroArch started, and the newest of them. */
+    val diamond: Int = 0, val diamondId: Int = 0, val diamondTitle: String = "",
 ) {
     companion object {
         fun of(json: String): RetroPage {
@@ -74,6 +78,7 @@ data class RetroPage(
                 o.optString("message"), if (o.has("ask")) o.optString("ask") else null, o.optString("typed"), on("secret"), o.optString("note"),
                 o.optString("states"), if (o.has("slot")) o.getInt("slot") else null, on("slots"),
                 o.optJSONArray("pad")?.let { p -> List(p.length()) { p.getString(it) } }.orEmpty(),
+                o.optInt("diamond"), o.optInt("diamondId"), o.optString("diamondTitle"),
             )
         }
     }

@@ -6,6 +6,7 @@
 -keep class com.retroarch.** { *; }
 -keep class com.libretro.common.vfs.** { *; }
 -keep class com.simu.app.Retro { native <methods>; }
+-keep class com.simu.app.Checksums { native <methods>; }
 -keepclassmembers class com.simu.app.RetroActivity { public *; }
 
 # Its native code finds these by name.

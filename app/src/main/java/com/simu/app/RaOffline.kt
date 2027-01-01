@@ -65,6 +65,8 @@ class RaOffline(private val dir: File, private val http: Http, private val onlin
     private fun raw(id: Int): ByteArray? = runCatching { GZIPInputStream(set(id).inputStream()).use { it.readBytes() } }.getOrNull()
 
     fun has(id: Int) = set(id).exists()
+    /** The site knows this file, but as a version the achievements don't work with. */
+    fun refused(hash: String) = (games()[hash.lowercase()] ?: 0) >= UNFIT
     fun age(id: Int) = now() - set(id).lastModified()
     fun count() = dir.list().orEmpty().count { it.startsWith("set-") }
 
@@ -263,6 +265,8 @@ class RaOffline(private val dir: File, private val http: Http, private val onlin
         /** In noBackupFilesDir: the lists must not leave this device. Both processes know it. */
         const val FOLDER = "ra/offline"
         const val SERVER = "https://retroachievements.org/dorequest.php"
+        /** The site adds this to a game's id for a version of it that isn't supported (RAWeb, VirtualGameIdService). */
+        const val UNFIT = 1_000_000_000
         /** The "achievement" that warns about an emulator RetroAchievements doesn't know. */
         const val WARNING = 101000001
         private val BADGE = Regex("/Badge/([0-9]+(?:_lock)?)\\.png")

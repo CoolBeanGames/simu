@@ -36,7 +36,7 @@ enum class Kind(val key: String, val title: String, val aspect: Float, val max: 
     SQUARE("square", "square picture", 1f, 600),
 }
 
-/** A panel of the games tab, for choosing its picture: a system, "favorites" or "android". Its picture is stored as a SCREEN. */
+/** A panel of the games tab, for choosing its picture: a system or "android". Its picture is stored as a SCREEN. */
 data class Panel(val of: String, override val title: String) : Entry { override val id get() = "panel:$of" }
 
 /** A picture to choose from. url is an address or a file path. */
@@ -214,7 +214,7 @@ class ArtStore(private val ctx: Context, private val store: Store, private val r
             // From its own games: what was played last comes first.
             ArtSource.LOCAL -> {
                 val stats = store.stats.value
-                val games = when (p.of) { "favorites" -> favorites(store.library.value.games, apps(), stats); "android" -> apps().filter { it.isGame }; else -> store.library.value.bySystem[p.of].orEmpty() }
+                val games = when (p.of) { "android" -> apps().filter { it.isGame }; else -> store.library.value.bySystem[p.of].orEmpty() }
                 games.sortedByDescending { stats.games[it.id]?.last ?: 0 }.flatMap { g -> listOf(Kind.SCREEN, Kind.SQUARE, Kind.BOX).mapNotNull { k -> art(g, k)?.let { ArtChoice(it.path, g.title, k.title.replaceFirstChar { c -> c.uppercase() }) } }.take(1) }.take(12)
             }
             ArtSource.LIBRETRO -> listOf("systematic", "dot-art", "automatic", "monochrome").flatMap { look -> sys?.thumbs.orEmpty().take(1).map { ArtChoice("https://raw.githubusercontent.com/libretro/retroarch-assets/master/xmb/$look/png/${enc(it)}.png", "RetroArch", "Icon") } }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.SearchOff
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,10 +32,7 @@ import java.util.Date
         "android" -> AppsPage(a, p)
         else -> {
             val lib by a.app.store.library.collectAsStateWithLifecycle()
-            val s by a.app.store.stats.collectAsStateWithLifecycle()
-            val apps by a.app.emulators.apps.collectAsStateWithLifecycle()
-            val games = if (p.id == "favorites") remember(lib, apps, s) { favorites(lib.games, apps, s) } else lib.bySystem[p.id].orEmpty()
-            GamesPage(a, p, if (p.id == "favorites") "Favorites" else Systems[p.id]!!.name, games)
+            GamesPage(a, p, Systems[p.id]!!.name, lib.bySystem[p.id].orEmpty())
         }
     }
     is SearchPage -> {
@@ -92,7 +90,7 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
             Pad.START -> if (at != null) menu(a, at) else simuMenu(a)
             Pad.Y -> at?.let { toggleFav(a, it) }
             Pad.B -> a.nav.back()
-            Pad.X -> Unit
+            Pad.X, Pad.SELECT -> Unit
         }
         true
     }
@@ -102,7 +100,7 @@ fun jump(titles: List<String>, from: Int, by: Int): Int {
             T(at.title, 18.sp, weight = FontWeight.Medium)
             FileName(app, at)
             val play = s.games[at.id]
-            T(listOfNotNull(if (p is SystemPage && p.id != "favorites") null else (at as? Game)?.let { Systems[it.system]!!.name } ?: "Android", duration(play?.seconds ?: 0), if (s.fav(at.id)) "Favorite" else null).joinToString(" · "), 13.sp, look.dim)
+            T(listOfNotNull(if (p is SystemPage) null else (at as? Game)?.let { Systems[it.system]!!.name } ?: "Android", duration(play?.seconds ?: 0), if (s.fav(at.id)) "Favorite" else null).joinToString(" · "), 13.sp, look.dim)
             Deck(games.size, sel, .74f, Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), { if (picked != null) togglePick(a.nav, p, games[it]) else open(a, games[it]) }, { games.getOrNull(it)?.title.orEmpty() }, { games.getOrNull(it)?.let { g -> if (picked != null) pickedMenu(a, p, games) else menu(a, g) } }) { i -> games.getOrNull(i)?.let { if (it is Game) Cover(app, it, v) else if (it is AndroidApp) AppPanel(app, it, v, true); if (picked != null) PickMark(it.id in picked) } }
         } else Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { T(if (p is SearchPage) "No game matches." else "No games here.", 16.sp, look.dim) }
         if (picked != null) PickHints(picked, games) else Hints(*(if (at != null) arrayOf(Pad.A to "Play", Pad.B to "Back", Pad.START to "Options", Pad.X to "Select", Pad.Y to "Favorite", Pad.L to "", Pad.R to "Letter") else arrayOf(Pad.B to "Back", Pad.START to "Options")))
@@ -196,7 +194,8 @@ private val icons = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
         Item("Play", play?.takeIf { it.last > 0 }?.let { "Last played ${day(it.last)}" }.orEmpty()) { a.play(g) },
         Item(if (s.fav(g.id)) "Remove from favorites" else "Add to favorites") { app.store.change { it.toggleFav(g.id, System.currentTimeMillis()) } },
         ra?.let { Item("Achievements", it.title, "${it.have} of ${it.total}") { a.nav.open(RaPage(it.id)) } },
-        ra?.let { Item("Download achievements", "The list and its pictures, so they work without internet", if (offline) "✓" else "") { getLists(a, listOf(g)) } },
+        ra?.takeIf { !it.fits }?.let { Item("This version can't earn achievements", "RetroAchievements supports other files of this game. Select to see which", "!") { unfit(a, g, it.id) } },
+        ra?.takeIf { it.fits }?.let { Item("Download achievements", "The list and its pictures, so they work without internet", if (offline) "✓" else "") { getLists(a, listOf(g)) } },
         Item("Play with", if (settings["core:${g.id}"] == null) "Same as the other ${sys.name} games" else "Only for this game", coreName(app.emulators.chosen(g))) { a.nav.open(ListPage("core:${g.id}")) },
         remember(settings, buttons) { buttonsItem(a, sys, g) },
         Item("Artwork", "Cover, screenshot, logo and square picture") { changeArt(a, g) },
@@ -210,6 +209,20 @@ private val icons = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
             Menu(items, a.nav.spot(p.key), Modifier.weight(1f)) { if (it == Pad.B) a.nav.back() else if (it == Pad.X || it == Pad.START) gameMenu(a, g); true }
         }
         Hints(Pad.A to "Select", Pad.B to "Back", Pad.START to "Options")
+    }
+}
+
+/** Which files of the game would do. Asked first, because the list comes from the site. */
+private fun unfit(a: MainActivity, g: Game, id: Int) {
+    val app = a.app
+    app.store.scope.launch {
+        val names = app.ra.supported(id)
+        a.runOnUiThread { a.nav.ask = Choose("Achievements need another version", "RetroAchievements knows games by the exact file, and yours isn't one it supports:\n${g.file.name}\n\n" +
+            if (names.isEmpty()) "Its list couldn't be loaded. The page of the game on retroachievements.org shows it under “Supported Game Files”." else "It supports:\n" + names.take(5).joinToString("\n") + if (names.size > 5) "\nand ${names.size - 5} more" else "", Icons.Default.Warning, listOf(
+            Item("OK") {},
+            Item("Check the file again", "After you have replaced it") { app.ra.again(g); app.ra.looked.value++ },
+            Item("Open the game's page", "retroachievements.org") { a.browse("https://retroachievements.org/game/$id") },
+        )) }
     }
 }
 
@@ -562,7 +575,7 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
             val u by app.updater.state.collectAsStateWithLifecycle()
             Listing(a, p, "About and updates", "", listOfNotNull(
                 Item("Simu ${BuildConfig.VERSION_NAME}", "With RetroArch inside, also starts PPSSPP and NetherSX2. It comes without games"),
-                Item("Source code and licenses", "Free software under the GNU GPL, version 3, without warranty. Contains RetroArch by the libretro team") { a.browse("https://github.com/CoolBeanGames/simu") },
+                Item("Source code and licenses", "Free software under the GNU GPL, version 3, without warranty. Contains RetroArch by the libretro team. Genres of games from Wikidata (CC0) and libretro-database (CC BY-SA 4.0)") { a.browse("https://github.com/CoolBeanGames/simu") },
                 u.ready?.let { Item("Install Simu $it", "Downloaded and checked") { app.updater.install() } },
                 flip("Update by itself", "New versions from GitHub are downloaded and go in when you leave Simu. Android asks you to confirm the first one", "update.auto", true),
                 Item("Check for updates", if (u.busy) "Checking" else u.message ?: "Simu also looks by itself") { app.updater.check(asked = true) },
@@ -577,7 +590,10 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
             Item("RetroAchievements", "$XP_PER_RA XP each, $XP_PER_RA_MASTERY for mastering a game", "${number(profile.raXp)} XP"),
             Item("Other Sink apps", "Sink, Pod-Sink and the rest count toward the same level", "${number(profile.elsewhere)} XP"),
         ))
-        p.id == "awards" -> Listing(a, p, "Awards", "${profile.earned} of ${profile.awards.size}", profile.awards.sortedBy { !it.earned }.map { Item(it.title, it.what, if (it.earned) "✓ ${it.xp} XP" else "${it.have} of ${it.need} · ${it.xp} XP") })
+        p.id == "awards" -> Listing(a, p, "Awards", "${profile.earned} of ${profile.awards.size}", profile.awards.groupBy { it.group }.flatMap { (group, all) ->
+            listOf(head(group)) + all.map { Item(it.title, it.what, if (it.earned) "✓ ${it.xp} XP" else "${number(it.have.toInt())} of ${number(it.need.toInt())} · ${it.xp} XP") }
+        })
+        p.id == "diamonds" -> ra.games.filter { it.complete }.let { all -> Listing(a, p, "Diamond trophies", plural(all.size, "game"), all.map { g -> Item(g.title, g.console, "${g.total} of ${g.total}", RetroAchievements.MEDIA + g.icon) { app.diamonds.again(g) } }.ifEmpty { listOf(Item("None yet", "Earn every achievement in a game, and its diamond trophy goes here. Your games show how far you are.") { a.nav.open(ListPage("ragames")) }) }) }
         p.id == "played" -> {
             val list = remember(stats, lib) { stats.games.entries.filter { it.value.seconds > 0 }.sortedByDescending { it.value.seconds }.take(100) }
             Listing(a, p, "Most played", duration(profile.seconds), if (list.isEmpty()) listOf(Item("Nothing yet", "Play something, and it shows up here.")) else list.map { (id, x) ->

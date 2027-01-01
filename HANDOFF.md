@@ -4,6 +4,8 @@
 - RetroArch is built into Simu since 0.11.0 and works as it does by itself, but in Simu's look; nobody leaves Simu for it. PSP games use RetroArch's PPSSPP core, also where the PPSSPP app is installed (the owner's choice; the app can still be picked under "Play with"). An installed NetherSX2 is the default for PS2. GameCube games use its Dolphin core; Simu has no Wii, on the owner's wish, and refuses Wii discs (`Emulators.isWii`).
 - The plan, one build per step: 1. RetroArch (done), 2. achievements that work fully offline, one layer for all emulators (done), 3. PSP with RetroArch's core (done), 4. Dolphin (done), 5. a "Friends" tab with the people one follows in Sink, their feeds and a search (done), 6. "now playing" in Sink Accounts (done), 7. "listening to" from Sink's music and podcast apps (done), 8. games played and achievements in the feeds of Sink and Simu (done in Simu; Sink has to read them, see `docs/SINK-PROMPT.md`).
 - Simu is GPLv3, and its code repo public, because the emulators in it are GPL. Never put a secret or anything personal in the repo.
+- Favorites are a side bar that Select opens on any page, not a box on the games tab. During a game a short press of Select is the game's; held for 0.7 s it opens the save states. RetroArch's menu always opens at the top of the quick menu.
+- Diamond trophies: one for each game with every RetroAchievements achievement, with a big animation.
 - Four tabs: home, games, profile, settings. Xbox 360 NXE look. Always landscape: the owner wants it forced.
 - Sink account for who someone is; Simu's own data in its own Firebase project, `simu-sink`.
 - RetroAchievements count toward the level, but for far less XP than anything else (1 each).
@@ -32,6 +34,7 @@ From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, S
 | `Buttons.kt` | Controls per console and per game: the setup files, what the gamepad's buttons are to RetroArch, the page |
 | `PspSaves.kt` | Saves and save states from the PPSSPP app to RetroArch's PPSSPP core; which game a PSP disc is |
 | `RaOffline.kt` | RetroAchievements for emulators, online and offline: the lists, the unlocks that wait, and the local server they ask |
+| `Checksums.kt`, `Genres.kt`, `Diamond.kt`, `Side.kt` | Checksums of games by RetroArch's code; genres by title; the diamond trophy and its animation; the favorites at the side |
 | `RetroAchievements.kt`, `Art.kt` | Achievements and matching games to them; pictures and their sources |
 | `Account.kt`, `SinkAccount.kt`, `Firebase.kt` | Sign-in and sync over REST, from Game Tracker |
 | `Social.kt`, `Friends.kt` | The people one follows, search and feeds; the friends tab and its pages |
@@ -55,6 +58,9 @@ From `FIREBASE-FOR-A-NEW-APP.md` and `SINK-ACCOUNTS-PROMPT.md` (owner's Drive, S
 - `Deletion` in `Options.kt` is the running deletion and its progress; Stop only takes effect between two games.
 - `Store.rescan` queues: a scan asked for during another one follows it, so files that change meanwhile aren't missed.
 - Bulk select is `Nav.picking`: ids of one page. `picking()` in `Options.kt` takes the buttons first, `pickedMenu` has the actions; ids whose game is gone just don't count.
+- RetroAchievements counts a game only if the site knows the checksum of that very file. `RetroAchievements.match` says so (`RaMatch.fits`): checksums come from RetroArch's own code (`Checksums_of` in `simu.c`), in the process `:checks`, so a broken file can't end Simu. A title alone only finds the game to look at. Many PSP discs are in versions the site doesn't support (The 3rd Birthday, USA, is one): converting or renaming them changes nothing, and Simu must not load a game by its number to get around it.
+- Genres (`Genres.kt`) come from `assets/genres.txt.gz`, made by `tools/genres.py` from Wikidata (CC0) and libretro-database (CC BY-SA 4.0). They must be set before the first profile is built, or every trophy for them pops up at once.
+- Diamonds: `Diamonds` in `Diamond.kt` only remembers what was celebrated; which games are complete comes from the site. RetroArch's process shows its own and writes the game's number to `diamonds.shown`.
 - Favorites hold games and Android apps (`favorites` in `Options.kt`), so what gets its list is an `Entry`, not always a `Game`.
 - A playlist or CHD is a new `Game.id`. `App.inherit` brings the favorite mark, cover and emulator along, but not play time.
 - Gamepad: `MainActivity.dispatchKeyEvent` turns keys into `Pad`, and the newest `OnPad` on screen hears them first. There is no Compose focus, and questions are drawn in the window instead of as dialogs, so this holds everywhere.
