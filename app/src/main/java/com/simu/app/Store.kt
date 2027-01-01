@@ -2,8 +2,6 @@ package com.simu.app
 
 import android.app.Application
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.Network
 import android.os.Build
 import android.os.Environment
 import android.util.AtomicFile
@@ -183,6 +181,7 @@ open class App : Application() {
     lateinit var sounds: Sounds
     lateinit var songs: Songs
     lateinit var batteries: Batteries
+    lateinit var net: Online
     lateinit var converter: Converter
     lateinit var psp: PspSaves
     val accountsReady get() = BuildConfig.GOOGLE_CLIENT.isNotEmpty() && BuildConfig.OWN_KEY.isNotEmpty()
@@ -234,13 +233,13 @@ open class App : Application() {
             sounds.play(Sound.TROPHY)
             store.notice.value = Notice(got.joinToString { it.title } + " · ${got.sumOf { it.xp }} XP", if (got.size == 1) "Trophy unlocked" else "Trophies unlocked")
         }
-        store.onScan = ::converted
-        runCatching {
-            getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) { updater.check(); playing.sync(); posts.sync(); store.scope.launch { ra.sendLate() } }
-            })
-        }
+        store.onScan = { converted(it); lists() }
+        net = Online(this) { updater.check(); playing.sync(); posts.sync(); store.scope.launch { ra.sendLate() } }
+        store.scope.launch { ra.remark() }
     }
+
+    /** New games get their achievement lists by themselves, while no game runs. */
+    fun lists() { if (store.settings.on("ra.auto", true)) ra.auto(store.library.value.games, net.metered) { store.settings["session"].isNotEmpty() } }
 
     /** A playlist or converted file takes the place of a game: its favorite mark, artwork, song and emulator go along. Play time stays with the old file. */
     fun inherit(from: Game, to: Game) {
@@ -268,7 +267,7 @@ open class App : Application() {
 
     /** Simu went off screen: the moment to put in an update without getting in anyone's way. Not while a game runs or files are moving. */
     fun left() {
-        if (store.settings["session"].isEmpty() && emulators.running() == null && emulators.retro.work.value == null && ra.work.value == null && converter.state.value == null && FtpService.address.value == null && !drive.state.value.busy && store.settings.on("update.auto", true)) updater.installQuietly()
+        if (store.settings["session"].isEmpty() && emulators.running() == null && emulators.retro.work.value == null && (ra.work.value == null || ra.quiet) && converter.state.value == null && FtpService.address.value == null && !drive.state.value.busy && store.settings.on("update.auto", true)) updater.installQuietly()
     }
 
     /** Coming back to Simu, from a game or anything else. */

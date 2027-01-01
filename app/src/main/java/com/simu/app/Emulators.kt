@@ -61,7 +61,7 @@ class Emulators(private val ctx: Context, private val store: Store, val retro: R
         if (!g.file.exists()) error("This file isn't there any more. Rescan your games in Settings.")
         val with = chosen(g)
         if (with == NETHERSX2.id) {
-            val pkg = find(NETHERSX2) ?: error("NetherSX2 isn't installed. Emulator settings show where to get it.")
+            val pkg = find(NETHERSX2) ?: error("NetherSX2 isn't installed. Press Start on PlayStation 2 and open Emulator to get it.")
             // It knows no playlists or cue sheets: the first disc, or the track itself.
             var f = g.file
             while (f.extension.lowercase() in setOf("m3u", "cue")) f = Scanner.parts(f).firstOrNull { it.isFile } ?: error("The disc this file names is missing.")

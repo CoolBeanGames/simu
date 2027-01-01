@@ -121,7 +121,11 @@ class GamesUiTest : UiTest() {
         assertEquals(1, store.stats.value.games["snes/Donkey Kong Country (USA).sfc"]!!.times)
         press(B, B); assertEquals(0, a.nav.tab)
         waitText("Last played"); shot("05-home")
-        press(X); shot("22-game-menu"); see("Scrape settings"); press(down, A); assertTrue(a.nav.pages.last() is GamePage); shot("06-game")
+        press(X); shot("22-game-menu"); see("Achievements"); for (gone in listOf("Play", "Select several", "Download achievements")) ui.onNodeWithText(gone).assertDoesNotExist()
+        // Y marks it here too, and the popup stays.
+        press(Y); assertFalse(store.stats.value.fav("snes/Donkey Kong Country (USA).sfc")); ui.onNodeWithText("Add to favorites").assertIsDisplayed(); press(Y); ui.onNodeWithText("Remove from favorites").assertIsDisplayed(); assertTrue(store.stats.value.fav("snes/Donkey Kong Country (USA).sfc"))
+        press(A); waitText("Connect RetroAchievements"); press(B)
+        press(X, down, A); assertTrue(a.nav.pages.last() is GamePage); shot("06-game"); press(Y); assertFalse(store.stats.value.fav("snes/Donkey Kong Country (USA).sfc"))
     }
 
     @Test fun bLeavesSimuFromTheHomeTab() {
@@ -148,7 +152,7 @@ class GamesUiTest : UiTest() {
         val snes = store.library.value.bySystem["snes"]!!.first(); assertNull(a.app.emulators.missing(snes))
         store.settings["core:snes"] = "snes9x"; assertEquals("the person's choice comes first", "snes9x", a.app.emulators.missing(snes))
         ui.runOnUiThread { a.nav.open(ListPage("core:snes")) }; ui.waitForIdle(); shot("89-cores")
-        ui.runOnUiThread { a.nav.back(); a.nav.open(ListPage("retroarch")) }; ui.waitForIdle(); shot("90-retroarch")
+        ui.runOnUiThread { a.nav.back(); a.nav.open(ListPage("emulation")) }; ui.waitForIdle(); shot("90-emulation"); see("Logging"); see("RetroArch's main menu"); see("Controllers")
         ui.onNodeWithText("Controllers").performClick(); assertEquals("settings/input_settings", started().getStringExtra(RetroLink.WAY)); assertEquals("no game", "", store.settings["session"])
     }
 
@@ -292,7 +296,7 @@ class PspUiTest : UiTest() {
         // Without its own files the core still plays: they may come another time.
         File(ra, "system/PPSSPP/compat.ini").delete(); TestApp.web = { throw IOException("offline") }; assertEquals("ppsspp", a.app.emulators.missing(g))
         RetroLink.running(a).delete(); ui.runOnUiThread { a.play(g) }; ui.waitUntil(10_000) { shadowOf(a).peekNextStartedActivity() != null }; assertEquals(RetroActivity::class.java.name, started().component!!.className)
-        ui.runOnUiThread { a.nav.open(ListPage("emulators")) }; ui.waitForIdle(); ui.onNodeWithText("Bring saves from the PPSSPP app").performClick(); waitText("Nothing new to copy"); shot("102-emulators")
+        ui.runOnUiThread { a.nav.open(ListPage("core:psp")) }; ui.waitForIdle(); see("Bring saves from the PPSSPP app"); ui.onNodeWithText("Bring saves from the PPSSPP app").performClick(); waitText("Nothing new to copy"); shot("102-emulators")
     }
 }
 
@@ -328,9 +332,12 @@ class SettingsUiTest : UiTest() {
         ui.waitUntil(10_000) { store.profile.value.xp == 35 }      // worked out in the background
         val g = store.library.value.games.first { it.title == "Super Metroid" }
         store.change { it.played("d", g.id, 5000, 9, true) }
-        waitText("1 of 2 achievements"); shot("08-home-achievements")
-        ui.runOnUiThread { a.nav.open(RaPage(5)) }; waitText("Bombs"); shot("09-achievements")
-        press(B, down, down); waitText("Sign in with Sink"); shot("10-profile")
+        waitText("1 of 2 achievements"); waitText("LAST PLAYED"); shot("08-home-achievements")
+        ui.runOnUiThread { a.nav.open(RaPage(5)) }; waitText("Get the Morph Ball"); shot("09-achievements")
+        press(right); waitText("Get bombs"); waitText("Not unlocked yet"); press(right, down); waitText("Get bombs"); press(KeyEvent.KEYCODE_DPAD_LEFT); waitText("Get the Morph Ball"); ui.onNodeWithContentDescription("Bombs").performClick(); waitText("Get bombs")
+        press(B, down, down, down); waitText("Sign in with Sink"); shot("10-profile"); assertEquals(3, a.nav.tab)
+        for (gone in listOf("Awards", "Diamond trophies", "Latest achievements")) ui.onNodeWithContentDescription(gone).assertDoesNotExist()
+        ui.runOnUiThread { a.nav.open(ListPage("achievements")) }; waitText("Simu's awards"); waitText("30/40"); shot("135-achievements"); ui.onNodeWithText("Diamond trophies").performClick(); waitText("None yet"); press(B)
         ui.runOnUiThread { store.notice.value = null; a.nav.open(ListPage("awards")) }; waitText("Play your first game"); shot("11-awards")
     }
 
@@ -393,6 +400,9 @@ class SettingsUiTest : UiTest() {
         }.encodeToByteArray()) }
         try {
             load(); assertNull(kotlinx.coroutines.runBlocking { a.app.ra.signIn("ada", "key") }); ra.unlocks[1] = ra.now
+            // Without the password a list can only be looked at: the trophy has a cloud beside it.
+            a.app.lists(); ui.waitUntil(20_000) { a.app.ra.work.value == null }; ui.waitUntil(5000) { a.app.ra.marks.value.values.count { it.earns } == 1 }; assertEquals(0, a.app.ra.offline.count())
+            ui.runOnUiThread { a.nav.open(SystemPage("snes")) }; ui.waitForIdle(); ui.onNodeWithContentDescription("Achievements not downloaded").assertExists(); shot("136-cloud"); ui.runOnUiThread { a.nav.pages.clear() }
             ui.runOnUiThread { a.nav.open(ListPage("ra")) }; ui.onNodeWithText("Earn achievements in games").performClick(); ui.waitForIdle(); shot("98-ra-password")
             (a.nav.ask as Type).let { assertTrue(it.secret); ui.runOnUiThread { a.nav.ask = null; it.done("wrong") } }; waitText("Invalid user/password"); assertFalse(a.app.ra.plays)
             ui.onNodeWithText("Earn achievements in games").performClick(); (a.nav.ask as Type).let { ui.runOnUiThread { a.nav.ask = null; it.done("right") } }
@@ -401,16 +411,21 @@ class SettingsUiTest : UiTest() {
             val cfg = a.app.emulators.retro.config; a.app.emulators.retro.configure()
             assertTrue(cfg.readLines().containsAll(listOf("cheevos_enable = \"true\"", "cheevos_username = \"Ada\"", "cheevos_token = \"TOKEN\"", "cheevos_hardcore_mode_enable = \"false\"")))
             cfg.writeText(cfg.readText().replace("cheevos_enable = \"true\"", "cheevos_enable = \"false\"")); a.app.emulators.retro.configure(); assertTrue("turned off there stays off", "cheevos_enable = \"false\"" in cfg.readLines())
+            // Nobody asked for it: the list and the pictures of the one game with achievements came along.
+            ui.waitUntil(20_000) { a.app.ra.work.value == null && a.app.ra.offline.count() == 1 }; assertFalse(a.app.ra.quiet)
+            val metroid = store.library.value.games.first { it.title == "Super Metroid" }; ui.waitUntil(5000) { a.app.ra.marks.value[metroid.id] == RaMark(7, true, 1, 3, true, false) }; assertTrue("with pictures", a.app.ra.offline.badge("1").exists())
+            ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(SystemPage("snes")); a.nav.spot("system/snes").intValue = store.library.value.bySystem["snes"]!!.indexOf(metroid) }; ui.waitForIdle(); ui.onAllNodesWithContentDescription("Has achievements").assertCountEquals(1); ui.onNodeWithContentDescription("Achievements not downloaded").assertDoesNotExist(); shot("137-trophy")
+            val once = ra.asked.count { it["r"] == "achievementsets" }; load(); ui.waitUntil(20_000) { a.app.ra.work.value == null }; assertEquals("not asked for again", once, ra.asked.count { it["r"] == "achievementsets" })
             val say = store::say; ui.runOnUiThread { a.app.ra.download(store.library.value.games) { say(it) } }; ui.waitUntil(20_000) { a.app.ra.work.value == null }; waitText("1 game ready"); assertEquals(1, a.app.ra.offline.count())
-            // One game, a selection, a system.
-            val metroid = store.library.value.games.first { it.title == "Super Metroid" }; val lists = ra.asked.count { it["r"] == "achievementsets" }
-            ui.runOnUiThread { a.nav.open(GamePage(metroid)) }; waitText("Download achievements"); shot("103-game"); ui.onNodeWithText("Download achievements").performClick(); waitText("work offline now"); assertEquals("asked again", lists + 1, ra.asked.count { it["r"] == "achievementsets" }); assertTrue("with pictures", a.app.ra.offline.badge("1").exists()); ui.runOnUiThread { a.nav.back() }
-            ui.runOnUiThread { gameMenu(a, metroid) }; see("Download achievements"); shot("104-game-menu"); ui.runOnUiThread { a.nav.ask = null; systemMenu(a, "snes", "SNES", store.library.value.bySystem["snes"]!!) }; see("Download achievements"); ui.runOnUiThread { a.nav.ask = null }
+            ui.runOnUiThread { a.nav.open(GamePage(metroid)) }; waitText("Play with"); shot("103-game"); ui.onNodeWithText("Download achievements").assertDoesNotExist(); ui.runOnUiThread { a.nav.back() }
+            ui.runOnUiThread { gameMenu(a, metroid) }; waitText("1 of 3 unlocked"); shot("104-game-menu"); press(A); assertEquals(RaPage(7, metroid), a.nav.pages.last()); waitText("1 of 3"); press(B)
+            // Among the favorites it says how far it is.
+            ui.runOnUiThread { store.change { it.toggleFav(metroid.id, 5) }; a.nav.pages.clear(); a.nav.side = true }; waitText("1/3"); Thread.sleep(600); shot("138-favorites-trophy"); ui.runOnUiThread { a.nav.side = false }
             // Now without internet: earned, shown, and sent later.
             ra.up = false; TestApp.web = { throw IOException("offline") }
             val sum = java.security.MessageDigest.getInstance("MD5").digest("2Ada0".encodeToByteArray()).joinToString("") { "%02x".format(it) }
             assertTrue(a.app.ra.offline.answer("r=awardachievement&u=Ada&t=TOKEN&a=2&h=0&m=def&v=$sum", "Simu/1").good)
-            ui.runOnUiThread { a.nav.open(RaPage(7)) }; waitText("Waiting to be sent"); ui.onNodeWithText("2 of 3").assertIsDisplayed(); shot("100-ra-waiting")
+            ui.runOnUiThread { a.nav.open(RaPage(7)) }; waitText("2 of 3"); press(right); waitText("Waiting to be sent"); ui.onNodeWithText("2 of 3").assertIsDisplayed(); shot("100-ra-waiting"); assertEquals("counted before the site knows", 2, a.app.ra.marks.value[metroid.id]!!.have)
             ra.up = true; ra.now = System.currentTimeMillis() / 1000; assertNull(kotlinx.coroutines.runBlocking { a.app.ra.sendLate() }); assertTrue(2 in ra.unlocks)
             cfg.writeText(cfg.readText().replace("\"TOKEN\"", "\"\"")); a.app.emulators.retro.adopt(); assertFalse("signed out in RetroArch's menu", a.app.ra.plays)
         } finally { TestApp.fake = null; RetroAchievements.PAUSE = 1000 }
@@ -422,8 +437,8 @@ class SettingsUiTest : UiTest() {
         ui.runOnUiThread { a.nav.open(ListPage("display")) }; ui.waitForIdle()
         press(A); assertTrue(a.nav.ask is Choose); press(down, down, down, A); assertEquals("night", store.settings["look"]); assertNull(a.nav.ask); shot("14-night")
         ui.onNodeWithText("Rotation").assertDoesNotExist(); assertEquals("always", ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, a.requestedOrientation)
-        press(down, down, A); assertEquals("1", store.settings["swap"]); press(A); assertTrue("A is now back", a.nav.pages.isEmpty())
-        for (id in listOf("emulators", "art", "art:ss", "ra", "drive", "ftp", "account", "about", "level", "played", "ragames", "recent", "core:psp")) {
+        press(down, down, A); assertEquals("0", store.settings["flow"]); press(down, A); assertEquals("1", store.settings["swap"]); press(A); assertTrue("A is now back", a.nav.pages.isEmpty())
+        for (id in listOf("emulation", "connections", "art", "art:ss", "ra", "drive", "ftp", "account", "about", "level", "played", "achievements", "recent", "core:psp")) {
             ui.runOnUiThread { a.nav.open(ListPage(id)) }; ui.waitForIdle(); shot("15-${id.replace(':', '-')}"); ui.runOnUiThread { a.nav.back() }
         }
     }
@@ -456,7 +471,7 @@ class SettingsUiTest : UiTest() {
     }
 
     @Test fun searchTypesAndFinds() {
-        load(); press(Y); ui.onNodeWithTag("text").performTextInput("metroid"); shot("16-search")
+        load(); press(KeyEvent.KEYCODE_BUTTON_SELECT); ui.onNodeWithTag("text").performTextInput("metroid"); shot("16-search")
         ui.onNodeWithTag("text").performImeAction()
         waitText("1 of 2"); assertEquals(SearchPage("metroid"), a.nav.pages.last())
         press(B); assertTrue(a.nav.pages.isEmpty())
@@ -616,7 +631,7 @@ class ToolsUiTest : UiTest() {
         fun ids() = a.nav.picked(SystemPage("psx"))
         val x = KeyEvent.KEYCODE_BUTTON_X; val start = KeyEvent.KEYCODE_BUTTON_START
         fun at(t: String) { ui.runOnUiThread { a.nav.spot("system/psx").intValue = psx.indexOfFirst { it.title.startsWith(t) || it.stem == t } }; ui.waitForIdle() }
-        ui.runOnUiThread { a.nav.open(SystemPage("psx")) }; ui.waitForIdle(); at("Riven (Disc 1)"); press(start); choose("Select several")
+        ui.runOnUiThread { a.nav.open(SystemPage("psx")) }; ui.waitForIdle(); at("Riven (Disc 1)"); press(x)
         val riven = psx.first { it.stem == "Riven (Disc 1)" }; val solo = psx.first { it.title == "Solo" }
         assertEquals(setOf(riven.id), ids()); press(x); assertEquals(emptySet<String>(), ids()); press(start); assertNull(a.nav.ask); waitText("Nothing is selected"); press(x)
         at("Solo"); press(x); assertEquals(setOf(riven.id, solo.id), ids()); shot("76-bulk"); press(A); assertEquals("A never starts a game here", setOf(riven.id), ids()); press(x)
@@ -626,7 +641,7 @@ class ToolsUiTest : UiTest() {
         press(start); choose("Delete 2 games"); waitText("This deletes 7 files"); choose("Delete 7 files"); waitText("2 games deleted"); assertNull(ids())
         assertEquals(before.filter { "Riven" !in it && "Solo" !in it }.toSet(), File(root, "psx").list()!!.toSet())
         ui.waitUntil(10_000) { psx.none { it.title == "Solo" } }; ui.waitForIdle()
-        press(start); choose("Select several"); press(Y); assertEquals(psx.map { it.id }.toSet(), ids()); press(Y); assertEquals(emptySet<String>(), ids()); press(Y); press(start); choose("Add to favorites"); assertTrue(psx.all { store.stats.value.fav(it.id) })
+        press(x); press(Y); if (ids()!!.isEmpty()) press(Y); assertEquals(psx.map { it.id }.toSet(), ids()); press(Y); assertEquals(emptySet<String>(), ids()); press(Y); press(start); choose("Add to favorites"); assertTrue(psx.all { store.stats.value.fav(it.id) })
         press(start); choose("Convert to CHD"); waitText("Convert to CHD?"); press(B); press(start); choose("Scrape artwork again"); waitText("again?"); press(B)
         press(B); assertNull("B stops selecting", ids()); assertEquals(1, a.nav.pages.size); press(x); assertEquals("X starts it with the game in front", setOf(psx.first { it.title == "Keep" }.id), ids()); assertNull(a.nav.ask); press(B); shot("87-list"); press(B); assertTrue(a.nav.pages.isEmpty())
         val one = AndroidApp("com.a", "x", "A", true); val two = AndroidApp("com.b", "x", "B", true); shadowOf(a).clearNextStartedActivities(); ui.runOnUiThread { a.uninstall(listOf(one, two)) }
@@ -638,7 +653,7 @@ class ToolsUiTest : UiTest() {
         @Suppress("DEPRECATION") a.app.sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra("level", 43).putExtra("scale", 50).putExtra("plugged", 1)); shadowOf(android.os.Looper.getMainLooper()).idle(); a.app.batteries.again()
         waitText("86%"); assertTrue(a.app.batteries.state.value.charging); ui.onNodeWithContentDescription("Gamepad").assertDoesNotExist(); ui.onNodeWithContentDescription("Headphones").assertDoesNotExist()
         ui.runOnUiThread { a.app.batteries.stop() }; Thread.sleep(200)
-        a.app.batteries.state.value = Power(86, false, 12, 100); waitText("100%"); shot("72-battery-home")
+        a.app.batteries.state.value = Power(86, false, 12, 100); waitText("100%"); ui.onNodeWithContentDescription("No internet").assertExists(); a.app.net.state.value = Link.WIFI; ui.waitForIdle(); ui.onNodeWithContentDescription("Wi-Fi").assertExists(); shot("72-battery-home"); a.app.net.state.value = Link.MOBILE
         for (p in listOf(SystemPage("snes"), ListPage("display"), GamePage(psx.first()))) { ui.runOnUiThread { a.nav.open(p) }; waitText("86%"); waitText("12%"); waitText("100%") }; shot("73-battery-game")
         val r = ui.onNodeWithTag("power").fetchSemanticsNode().boundsInRoot; assertTrue("$r", r.right > 1500 && r.bottom < 60)
         a.app.batteries.state.value = Power(86, locked = true); waitText("Show the battery of your headphones?"); press(B); assertEquals("1", store.settings["bluetooth.asked"]); a.app.batteries.state.value = Power(85, locked = true); ui.waitForIdle(); assertNull("asked once", a.nav.ask)
@@ -704,7 +719,7 @@ class ToolsUiTest : UiTest() {
         TestApp.web = { u -> if (u.endsWith("Named_Boxarts/")) ByteArrayInputStream("<a href=\"Crash%20Bandicoot%20%28USA%29.png\">".encodeToByteArray()) else if (u.endsWith(".png")) ByteArrayInputStream(png) else throw IOException("offline") }
         load(); ui.waitUntil(10_000) { a.app.art.progress.value == null }
         val g = psx.first { it.title == "Crash Bandicoot" }; a.app.art.remove(g, Kind.BOX); assertNull(a.app.art.cover(g))
-        ui.runOnUiThread { gameMenu(a, g) }; choose("Scrape artwork"); waitText("Artwork found"); assertNotNull(a.app.art.cover(g)); ui.waitUntil(5000) { a.nav.ask == null }
+        ui.runOnUiThread { gameMenu(a, g) }; choose("Scrape"); choose("All"); waitText("Artwork found"); assertNotNull(a.app.art.cover(g)); ui.waitUntil(5000) { a.nav.ask == null }
     }
 }
 
@@ -741,24 +756,26 @@ class ArtUiTest : UiTest() {
         assertTrue(part("50-background", 1..2, 45..70) { r, _, b -> r > 200 && b > 200 } > 80); assertTrue("pink", part("50-background", 1..2, 45..70) { r, gr, _ -> r - gr > 80 } > 60)
         ui.runOnUiThread { a.nav.spot("system/snes").intValue = snes.indexOf(other) }; ui.waitForIdle(); ui.waitUntil(5000) { ui.onAllNodesWithTag("behind").fetchSemanticsNodes().isEmpty() }
         press(B); store.change { it.played("d", g.id, 5000, 9, true) }; waitText("Last played"); settled("51-last-played")
-        assertTrue("logo", part("51-last-played", 5..12, 42..45) { r, gr, b -> r < 60 && gr > 150 && b > 150 } > 90)
+        assertTrue("logo", part("51-last-played", 27..40, 50..57) { r, gr, b -> r < 60 && gr > 150 && b > 150 } > 90)
         // A square picture goes before the screenshot, which stays in the background.
         assertTrue(a.app.art.use(g, Kind.SQUARE, yellow)); settled("64-last-played-square")
         assertTrue("square", part("64-last-played-square", 5..22, 52..60) { r, gr, b -> r > 150 && gr > 150 && b < 90 } > 90)
-        assertTrue("logo", part("64-last-played-square", 5..12, 42..45) { r, gr, b -> r < 60 && gr > 150 && b > 150 } > 90)
+        assertTrue("logo", part("64-last-played-square", 27..40, 50..57) { r, gr, b -> r < 60 && gr > 150 && b > 150 } > 90)
         assertTrue(a.app.art.use(g, Kind.SQUARE, png(0xFF00FF00, 128, 128))); settled("65-replaced")
         assertTrue("the new picture shows at once", part("65-replaced", 5..22, 52..60) { r, gr, b -> gr > 150 && r < 90 && b < 90 } > 90)
         // Another game is played: this one moves back, with the same picture.
         assertTrue(a.app.art.use(other, Kind.SQUARE, yellow)); store.change { it.played("d", other.id, 50, 99, true) }; ui.waitForIdle(); settled("66-two-games")
         assertTrue("second game", part("66-two-games", 5..20, 45..58) { r, gr, b -> r > 150 && gr > 150 && b < 90 } > 90)
-        assertTrue("first game behind it", part("66-two-games", 28..38, 48..56) { r, gr, b -> gr > 120 && r < 90 && b < 90 } > 80)
-        assertTrue("background", part("64-last-played-square", 50..70, 45..70) { r, gr, b -> r > 200 && b > 200 && r - gr > 80 } > 80)
+        assertTrue("first game behind it", part("66-two-games", 45..54, 48..56) { r, gr, b -> gr > 120 && r < 90 && b < 90 } > 80)
+        assertTrue("background", part("64-last-played-square", 62..82, 45..70) { r, gr, b -> r > 200 && b > 200 && r - gr > 80 } > 80)
     }
 
     @Test fun oneGameIsScrapedAndThePersonPicksTheScreenshot() {
         libretro(); load(); settle()
         val g = store.library.value.games.first { it.title == "Super Metroid" }
-        ui.runOnUiThread { gameMenu(a, g) }; ui.waitForIdle(); shot("52-game-menu"); choose("Scrape artwork")
+        ui.runOnUiThread { gameMenu(a, g) }; ui.waitForIdle(); shot("52-game-menu"); choose("Scrape"); ui.waitForIdle(); for (t in listOf("Cover", "Screenshot", "Logo", "Square picture", "All Super Nintendo games", "All games for all consoles")) see(t); shot("139-scrape")
+        choose("All games for all consoles"); see("Only what is missing"); choose("Everything again"); waitText("Scrape ${store.library.value.games.size} games again?"); press(B)
+        ui.runOnUiThread { gameMenu(a, g) }; choose("Scrape"); choose("All")
         ui.waitUntil(20_000) { a.nav.pages.lastOrNull() is ArtPage }; assertEquals(Kind.SCREEN, (a.nav.pages.last() as ArtPage).kind)
         waitText("1 of 2"); Thread.sleep(300); shot("53-pick-screenshot"); asked.clear()
         press(right, A); waitText("Screenshot changed"); assertTrue("$asked", asked.any { it.endsWith("%28Europe%29.png") }); assertTrue(a.nav.pages.isEmpty())
@@ -805,15 +822,15 @@ class ArtUiTest : UiTest() {
         assertEquals("one page, asked once", listOf("https://play.google.com/store/apps/details?id=com.example.game&hl=en"), asked.filter { "play.google.com" in it })
         ui.runOnUiThread { a.nav.open(SystemPage("android")); a.nav.spot("system/android").intValue = 1 }; ui.waitForIdle(); Thread.sleep(800); shot("55-android")
         assertTrue("its icon fills the panel", part("55-android", 8..25, 40..60) { r, gr, b -> r > 200 && gr > 200 && b < 90 } > 70)
-        press(KeyEvent.KEYCODE_BUTTON_START); see("Scrape artwork"); see("Choose a song"); shot("56-android-menu"); press(B)
+        press(KeyEvent.KEYCODE_BUTTON_START); see("Scrape"); see("Choose a song"); shot("56-android-menu"); press(B)
         load(); val metroid = store.library.value.bySystem["snes"]!!.first { it.title == "Super Metroid" }; store.change { it.toggleFav(metroid.id, 5) }
         press(Y); assertTrue(store.stats.value.fav(game.id)); see("Favorite"); shot("74-android-favorite")
         ui.runOnUiThread { a.nav.pages.clear(); a.nav.tab = 1; a.nav.spot("tab1").intValue = 0 }; ui.waitForIdle(); assertEquals("only the hint, no box of their own", 1, ui.onAllNodesWithText("Favorites").fetchSemanticsNodes().size)
-        press(KeyEvent.KEYCODE_BUTTON_SELECT); waitText("1 of 2"); see("Example Game"); assertEquals(listOf(game, metroid), favorites(store.library.value.games, apps.value, store.stats.value)); Thread.sleep(800); shot("75-favorites")
-        press(KeyEvent.KEYCODE_BUTTON_START); see("Uninstall"); choose("Remove from favorites"); waitText("1 of 1"); assertFalse(store.stats.value.fav(game.id)); see("Super Metroid")
-        press(KeyEvent.KEYCODE_BUTTON_SELECT); assertFalse(a.nav.side); assertEquals("the page below kept its place", 1, a.nav.tab)
-        ui.runOnUiThread { a.nav.open(GamePage(metroid)) }; press(KeyEvent.KEYCODE_BUTTON_SELECT); assertTrue(a.nav.side); press(B); assertFalse(a.nav.side); assertEquals("B closed only the side", 1, a.nav.pages.size)
-        press(KeyEvent.KEYCODE_BUTTON_SELECT, Y); waitText("No favorites yet"); assertFalse(store.stats.value.fav(metroid.id)); shot("120-no-favorites"); press(KeyEvent.KEYCODE_BUTTON_SELECT)
+        press(Y); waitText("1 of 2"); see("Example Game"); assertEquals(listOf(game, metroid), favorites(store.library.value.games, apps.value, store.stats.value)); Thread.sleep(800); shot("75-favorites")
+        press(KeyEvent.KEYCODE_BUTTON_START); see("Uninstall"); press(Y, B); waitText("1 of 1"); assertFalse(store.stats.value.fav(game.id)); see("Super Metroid")
+        press(Y); assertFalse(a.nav.side); assertEquals("the page below kept its place", 1, a.nav.tab)
+        ui.runOnUiThread { a.nav.open(ListPage("display")) }; press(Y); assertTrue(a.nav.side); press(B); assertFalse(a.nav.side); assertEquals("B closed only the side", 1, a.nav.pages.size)
+        press(Y, X); waitText("No favorites yet"); assertFalse(store.stats.value.fav(metroid.id)); shot("120-no-favorites"); press(KeyEvent.KEYCODE_BUTTON_SELECT); assertFalse("searching closes them", a.nav.side); assertTrue(a.nav.ask is Type); ui.runOnUiThread { a.nav.ask = null }
         ui.runOnUiThread { a.nav.pages.clear(); systemMenu(a, "android", "Android", listOf(game)) }; ui.waitForIdle(); see("Scrape missing artwork")
     }
 
@@ -885,7 +902,7 @@ class ArtUiTest : UiTest() {
         install("xyz.aethersx2.android"); assertEquals("nethersx2-app", a.app.emulators.chosen(sys)); assertEquals("NetherSX2 (standalone)", coreName("nethersx2-app"))
         ui.runOnUiThread { a.play(g) }; waitText("Once, before the first game"); shot("59-nethersx2"); assertNull(shadowOf(a).nextStartedActivity)
         choose("Done, play Ico"); assertEquals("1", store.settings["nether.told"]); waitText("SD card"); press(A)
-        ui.runOnUiThread { a.nav.open(ListPage("emulators")) }; ui.waitForIdle(); shot("60-emulators")
+        ui.runOnUiThread { a.nav.open(ListPage("core:ps2")) }; ui.waitForIdle(); see("Games folder for NetherSX2"); shot("60-emulator-ps2")
     }
 }
 

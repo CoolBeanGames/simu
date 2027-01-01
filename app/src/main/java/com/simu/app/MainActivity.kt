@@ -61,7 +61,8 @@ data class PersonPage(val handle: String) : Page { override val key get() = "per
 data object FeedPage : Page { override val key get() = "feed" }
 /** People found by the start of their name. */
 data class PeoplePage(val text: String) : Page { override val key get() = "people/$text" }
-data class RaPage(val id: Int) : Page { override val key get() = "ra/$id" }
+/** The achievements of a game. id is 0 while it has to be looked up from game. */
+data class RaPage(val id: Int, val game: Game? = null) : Page { override val key get() = "ra/${game?.id ?: id}" }
 /** Choosing one of a game's pictures. rest: those that come after it when choosing all of them, otherwise null. */
 data class ArtPage(val game: Entry, val kind: Kind, val title: String, val rest: List<Kind>? = null) : Page { override val key get() = "art/${kind.key}/${game.id}/$title" }
 data class FolderPage(val path: String, val done: (String) -> Unit) : Page { override val key get() = "folder/$path" }
@@ -138,7 +139,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         pads.heard = { if (it == Pad.A || it == Pad.START) app.sounds.play(Sound.SELECT) else if (it == Pad.B) app.sounds.play(Sound.BACK) }
         pads.moved = { app.sounds.play(Sound.CHANGE) }
-        pads.side = { if (nav.ask != null) false else { nav.side = !nav.side; app.sounds.play(if (nav.side) Sound.SELECT else Sound.BACK); true } }
+        pads.select = { if (nav.ask != null) false else { nav.side = false; if (nav.pages.isEmpty() && nav.tab == FRIENDS) findPeople(this) else search(nav); app.sounds.play(Sound.SELECT); true } }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() { if (boot.value) skip() else if (!pads.send(Pad.B)) leave() }
         })
@@ -308,22 +309,25 @@ class MainActivity : ComponentActivity() {
     }
     private fun ready(g: Game) {
         val core = app.emulators.missing(g) ?: return saves(g)
-        getCore(core) { saves(g) }
+        getCore(core, g.system) { saves(g) }
     }
-    fun getCore(core: String, then: () -> Unit) {
+    fun getCore(core: String, system: String, then: () -> Unit) {
         val retro = app.emulators.retro
         if (retro.abi == null) { nav.ask = Choose("RetroArch can't run here", "It needs a 64-bit device.", Icons.Default.Warning, listOf(Item("OK") {})); return }
         val wait = Progress("Getting the core for this game", Icons.Default.Download, retro.work) { retro.stop() }
         retro.fetch(core) { why -> runOnUiThread {
             if (nav.ask === wait) nav.ask = null
-            if (why != null) nav.ask = Choose("No core yet", why, Icons.Default.Warning, listOf(Item("OK") {}, Item("Emulator settings") { nav.open(ListPage("emulators")) }))
+            if (why != null) nav.ask = Choose("No core yet", why, Icons.Default.Warning, listOf(Item("OK") {}, Item("Choose another emulator") { nav.open(ListPage("core:$system")) }))
             else if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) then()
         } }
         nav.ask = wait
     }
     /** Before the first PSP game: what was played in the PPSSPP app goes on here. */
     private fun saves(g: Game) { if (app.emulators.chosen(g) != RetroFiles.PSP || app.store.settings.on(PspSaves.DONE)) started(g) else bringSaves(this, null, g) { started(g) } }
-    private fun started(g: Game) { app.emulators.launch(this, g)?.let { why -> nav.ask = Choose("Couldn't start ${g.title}", why, Icons.Default.Warning, listOf(Item("OK") {}, Item("Emulator settings") { nav.open(ListPage("emulators")) })) } }
+    private fun started(g: Game) {
+        app.store.scope.launch { app.ra.prepare(g) }
+        app.emulators.launch(this, g)?.let { why -> nav.ask = Choose("Couldn't start ${g.title}", why, Icons.Default.Warning, listOf(Item("OK") {}, Item("Choose another emulator") { nav.open(ListPage("core:${g.system}")) })) }
+    }
     private val leaving = ArrayDeque<AndroidApp>()
     private val uninstalled = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { uninstallNext() }
     private fun uninstallNext() { val x = leaving.removeFirstOrNull() ?: return; runCatching { uninstalled.launch(Intent(Intent.ACTION_DELETE, Uri.parse("package:${x.pkg}"))) } }
@@ -339,13 +343,14 @@ fun netherHelp(folder: String) = "NetherSX2 only opens games from folders you ga
 @Composable fun Over(nav: Nav, e: Entry?) = DisposableEffect(e?.id) { nav.over = e; onDispose { nav.over = null } }
 
 /** The screenshot of the game in front, a moment after the selection rests there; and its song a little later. */
-@Composable private fun Behind(a: MainActivity, look: Look) {
+@Composable private fun Behind(a: MainActivity, look: Look, covers: (Boolean) -> Unit) {
     val v by a.app.art.version.collectAsStateWithLifecycle()
     val songs by a.app.songs.version.collectAsStateWithLifecycle()
     val over = a.nav.over
     // With its date: a new picture has the same name.
     var shown by remember { mutableStateOf<Pair<File, Long>?>(null) }
     LaunchedEffect(over?.id, v) { delay(150); shown = over?.let { a.app.art.art(it, Kind.SCREEN) }?.let { it to it.lastModified() } }
+    LaunchedEffect(shown != null) { if (shown != null) delay(400); covers(shown != null) }
     LaunchedEffect(over?.id, songs) { delay(500); a.app.music.visit(over?.let(a.app.songs::of)) }
     Crossfade(shown, animationSpec = tween(350), label = "behind") { s -> if (s != null) Box(Modifier.fillMaxSize().testTag("behind")) { Picture(s.first, Modifier.fillMaxSize()); Scrim(look) } }
 }
@@ -358,8 +363,10 @@ fun netherHelp(folder: String) = "NetherSX2 only opens games from folders you ga
     MaterialTheme {
         CompositionLocalProvider(LocalLook provides look) {
             Box(Modifier.fillMaxSize()) {
-                Backdrop(look)
-                Behind(a, look)
+                // Nobody sees it flow behind a screenshot. Who turned animations off in Android doesn't want it at all.
+                var covered by remember { mutableStateOf(false) }
+                Backdrop(look, settings["flow"] != "0" && !covered && android.animation.ValueAnimator.areAnimatorsEnabled())
+                Behind(a, look) { covered = it }
                 val page = nav.pages.lastOrNull()
                 key(page?.key) {
                     val show = remember { Animatable(0f) }
@@ -368,7 +375,7 @@ fun netherHelp(folder: String) = "NetherSX2 only opens games from folders you ga
                         if (page == null) Dashboard(a) else PageView(a, page)
                     }
                 }
-                PowerView(a.app.batteries, Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(end = 22.dp, top = 4.dp))
+                PowerView(a.app.batteries, a.app.net, Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(end = 22.dp, top = 4.dp))
                 val power by a.app.batteries.state.collectAsStateWithLifecycle()
                 LaunchedEffect(power.locked, nav.ask) {
                     if (!power.locked || nav.ask != null || settings["bluetooth.asked"] == "1") return@LaunchedEffect

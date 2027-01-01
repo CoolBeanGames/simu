@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -79,6 +80,7 @@ import kotlinx.coroutines.flow.drop
 import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 // ---- Gamepad ----
 
@@ -109,14 +111,14 @@ class Pads {
     /** For the sounds: a button did something, or the selection moved. */
     var heard: (Pad) -> Unit = {}
     var moved: () -> Unit = {}
-    /** Select does the same on every page: it opens and closes what is at the side. */
-    var side: () -> Boolean = { false }
+    /** Select does the same on every page: it searches. */
+    var select: () -> Boolean = { false }
     /** A handler sets this when the button had nothing to do after all. */
     var idle = false
     fun add(h: (Pad) -> Boolean?) { handlers += h }
     fun remove(h: (Pad) -> Boolean?) { handlers -= h }
     fun send(p: Pad): Boolean {
-        if (p == Pad.SELECT) return side()
+        if (p == Pad.SELECT) return select()
         idle = false
         for (h in handlers.toList().asReversed()) if ((h(p) ?: return false)) { if (!idle) heard(p); return true }
         return false
@@ -158,20 +160,40 @@ private val Font = FontFamily.SansSerif
 @Composable fun T(text: String, size: TextUnit = 14.sp, color: Color = LocalLook.current.text, weight: FontWeight = FontWeight.Normal, lines: Int = 1, modifier: Modifier = Modifier) =
     Text(text, modifier, color, fontSize = size, fontWeight = weight, fontFamily = Font, maxLines = lines, overflow = TextOverflow.Ellipsis, lineHeight = size * 1.25f)
 
-/** Light from above, two big ribbons and a shiny floor. */
-@Composable fun Backdrop(look: Look) = Canvas(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to look.top, .72f to look.bottom, .74f to lerp(look.bottom, look.top, .35f), 1f to look.bottom))) {
+private const val TURN = 2 * Math.PI.toFloat()
+
+/** One of the ribbons: where it lies, how thick and how wavy it is, how fast and with which shift it flows. */
+private class Ribbon(val y: Float, val thick: Float, val bend: Float, val alpha: Float, val speed: Float, val shift: Float)
+private val RIBBONS = listOf(Ribbon(.58f, .20f, .13f, .34f, .050f, 0f), Ribbon(.66f, .10f, .17f, .26f, -.037f, .35f), Ribbon(.44f, .05f, .10f, .20f, .068f, .7f))
+
+/** Light from above, big ribbons that flow while moving is set, and a shiny floor. */
+@Composable fun Backdrop(look: Look, moving: Boolean = false) {
+    // Seconds, kept while it stands still. Thirty pictures a second are enough for something this slow.
+    val time = remember { mutableFloatStateOf(0f) }
+    if (moving) LaunchedEffect(Unit) {
+        var last = 0L
+        while (true) withInfiniteAnimationFrameNanos { now ->
+            if (last == 0L) last = now
+            if (now - last >= 30_000_000) { time.floatValue += minOf(now - last, 100_000_000L) / 1e9f; last = now }
+        }
+    }
+    val path = remember { Path() }
+    Canvas(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to look.top, .72f to look.bottom, .74f to lerp(look.bottom, look.top, .35f), 1f to look.bottom))) {
     val (w, h) = size
-    fun ribbon(y: Float, thick: Float, bend: Float, alpha: Float) = drawPath(Path().apply {
-        moveTo(-w * .05f, h * y)
-        cubicTo(w * .3f, h * (y - bend), w * .55f, h * (y + bend), w * 1.05f, h * (y - bend * 1.4f))
-        lineTo(w * 1.05f, h * (y - bend * 1.4f + thick))
-        cubicTo(w * .6f, h * (y + bend + thick * .6f), w * .3f, h * (y - bend + thick * 1.8f), -w * .05f, h * (y + thick * .3f))
-        close()
-    }, Brush.horizontalGradient(listOf(look.swirl.copy(alpha = 0f), look.swirl.copy(alpha = alpha), look.swirl.copy(alpha = alpha * .4f))))
-    ribbon(.58f, .20f, .22f, .34f)
-    ribbon(.70f, .10f, .30f, .26f)
-    ribbon(.40f, .05f, .16f, .20f)
+    val t = time.floatValue
+    for (r in RIBBONS) {
+        // Two waves that run against each other, and a thickness with a wave of its own, as if the ribbon turned. It rises to the right.
+        fun top(x: Float) = h * (r.y - .16f * x * x - r.bend * (.75f * sin(TURN * (.80f * x - r.speed * t + r.shift)) + .35f * sin(TURN * (1.55f * x + r.speed * .7f * t + r.shift * 2))))
+        fun thick(x: Float) = h * r.thick * (.62f + .38f * sin(TURN * (.95f * x + r.speed * 1.3f * t + r.shift)))
+        path.rewind()
+        for (i in 0..STEPS) { val x = i.toFloat() / STEPS; if (i == 0) path.moveTo(0f, top(x)) else path.lineTo(w * x, top(x)) }
+        for (i in STEPS downTo 0) { val x = i.toFloat() / STEPS; path.lineTo(w * x, top(x) + thick(x)) }
+        path.close()
+        drawPath(path, Brush.horizontalGradient(listOf(look.swirl.copy(alpha = 0f), look.swirl.copy(alpha = r.alpha), look.swirl.copy(alpha = r.alpha * .4f))))
+    }
+    }
 }
+private const val STEPS = 56
 
 /** Lies over a screenshot, so the words on top of it stay readable. */
 @Composable fun Scrim(look: Look) = Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to look.top.copy(alpha = .9f), .3f to look.top.copy(alpha = .74f), .55f to look.top.copy(alpha = .22f), .85f to look.bottom.copy(alpha = .4f), 1f to look.bottom.copy(alpha = .88f))))
@@ -189,9 +211,9 @@ private val Font = FontFamily.SansSerif
 
 // ---- Panels ----
 
-/** The row of panels that recedes to the right. sel is the one in front. */
+/** The row of panels that recedes to the right. sel is the one in front. hero: how much wider than the others the first one is, 0 when it is like them. */
 @OptIn(ExperimentalFoundationApi::class)
-@Composable fun Deck(count: Int, sel: MutableIntState, aspect: Float, modifier: Modifier = Modifier, onOpen: (Int) -> Unit, name: (Int) -> String, onMenu: ((Int) -> Unit)? = null, panel: @Composable BoxScope.(Int) -> Unit) {
+@Composable fun Deck(count: Int, sel: MutableIntState, aspect: Float, modifier: Modifier = Modifier, onOpen: (Int) -> Unit, name: (Int) -> String, onMenu: ((Int) -> Unit)? = null, hero: Float = 0f, panel: @Composable BoxScope.(Int) -> Unit) {
     if (count == 0) return
     val pads = LocalPads.current
     HearMoves(sel)
@@ -200,6 +222,8 @@ private val Font = FontFamily.SansSerif
         val w = minOf(maxHeight * .84f * aspect, maxWidth * .62f)
         val h = w / aspect
         val step = with(LocalDensity.current) { w.toPx() }
+        val wide = if (hero > 0) minOf(w * hero, maxWidth * .9f) else w
+        val extra = with(LocalDensity.current) { (wide - w).toPx() }
         val pos by animateFloatAsState(sel.intValue.toFloat(), spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = .001f), label = "deck")
         var dragged by remember { mutableFloatStateOf(0f) }
         val drag = rememberDraggableState { d ->
@@ -213,12 +237,12 @@ private val Font = FontFamily.SansSerif
             val first = maxOf(0, floor(pos).toInt() - 1)
             for (i in first..minOf(count - 1, first + 10)) key(i) {
                 Box(
-                    Modifier.align(Alignment.CenterStart).offset(y = -h * .08f).zIndex((1000 - i).toFloat()).size(w, h).graphicsLayer {
+                    Modifier.align(Alignment.CenterStart).offset(y = -h * .08f).zIndex((1000 - i).toFloat()).size(if (i == 0) wide else w, if (i == 0 && hero > 0) h * 1.1f else h).graphicsLayer {
                         val d = i - pos
                         val s = if (d >= 0) .84f.pow(d) else 1f
                         scaleX = s; scaleY = s
                         transformOrigin = TransformOrigin(0f, .62f)
-                        translationX = if (d >= 0) size.width * .80f * (1 - .80f.pow(d)) / (1 - .80f) else d * size.width * 1.25f
+                        translationX = (if (d >= 0) size.width * .80f * (1 - .80f.pow(d)) / (1 - .80f) else d * size.width * 1.25f) + if (i > 0) extra * (1 - pos.coerceIn(0f, 1f)) else 0f
                         rotationY = -14f * d.coerceIn(0f, 1f)
                         cameraDistance = 14 * density
                     }.reflected(i - sel.intValue in 0..3)
@@ -299,8 +323,10 @@ private fun Modifier.reflected(on: Boolean) = if (!on) this else drawWithContent
 
 // ---- Lists ----
 
-/** One line of a menu. value sits on the right; without onClick it only informs. */
-class Item(val title: String, val detail: String = "", val value: String = "", val image: Any? = null, val head: Boolean = false, val onClick: (() -> Unit)? = null)
+/** One line of a menu. value sits on the right; without onClick it only informs. big: a large button with this icon. trophy: how far its achievements are. */
+class Item(val title: String, val detail: String = "", val value: String = "", val image: Any? = null, val head: Boolean = false, val big: ImageVector? = null, val trophy: RaMark? = null, val onClick: (() -> Unit)? = null) {
+    fun doing(op: (() -> Unit)?) = Item(title, detail, value, image, head, big, trophy, op)
+}
 
 fun head(title: String) = Item(title, head = true)
 fun toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) = Item(title, detail, if (on) "On" else "Off") { set(!on) }
@@ -346,7 +372,18 @@ fun toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) =
     Box(modifier) { LazyColumn(Modifier.clip(RoundedCornerShape(6.dp)).background(look.card), list, PaddingValues(vertical = if (tight) 2.dp else 6.dp)) {
         itemsIndexed(items) { i, x ->
             if (x.head) T(x.title.uppercase(), 11.sp, look.accent, FontWeight.Bold, modifier = Modifier.padding(start = 16.dp, top = if (tight) 6.dp else 12.dp, bottom = if (tight) 1.dp else 4.dp))
-            else {
+            else if (x.big != null) {
+                val on = i == sel.intValue
+                val c = Color(0xFFC98A00)
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp).clip(RoundedCornerShape(8.dp)).background(Brush.verticalGradient(if (on) listOf(lerp(c, Color.White, .22f), c, lerp(c, Color.Black, .25f)) else listOf(Color(0xFF6B7169), Color(0xFF4B514A))))
+                        .border(2.dp, if (on) Color.White else Color.Transparent, RoundedCornerShape(8.dp)).semantics { selected = on }.clickable(x.onClick != null) { pads.heard(Pad.A); if (pad) sel.intValue = i; x.onClick?.invoke() }.padding(horizontal = 16.dp, vertical = 9.dp),
+                    Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
+                ) {
+                    Icon(x.big, null, Modifier.size(34.dp), if (on) Color.White else GOLD)
+                    Column { T(x.title, 19.sp, Color.White, FontWeight.SemiBold); if (x.detail.isNotEmpty()) T(x.detail, 12.sp, Color.White.copy(alpha = .92f)) }
+                }
+            } else {
                 val on = i == sel.intValue
                 val fg = if (on) Color.White else look.text
                 Row(
@@ -360,6 +397,7 @@ fun toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) =
                         if (x.detail.isNotEmpty()) T(x.detail, 12.sp, if (on) fg.copy(alpha = .9f) else look.dim, lines = if (on) 5 else 2)
                     }
                     if (x.value.isNotEmpty()) T(x.value, 13.sp, if (on) fg else look.accent, FontWeight.SemiBold, modifier = Modifier.widthIn(max = 200.dp))
+                    Trophies(x.trophy, 15.dp, count = true)
                 }
             }
         }
@@ -405,7 +443,9 @@ fun toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) =
 
 /** Every popup in Simu is one of these, drawn by Popup. Inside the window instead of as dialogs, so the gamepad works in them the same way. */
 sealed interface Ask
-class Choose(val title: String, val text: String = "", val icon: ImageVector = Icons.Default.Tune, val items: List<Item>) : Ask
+/** y: what the Y button does here, without closing it; label tells what it would do now. */
+class Choose(val title: String, val text: String = "", val icon: ImageVector = Icons.Default.Tune, val items: List<Item>, val y: Flip? = null) : Ask
+class Flip(val label: () -> String, val flip: () -> Unit)
 class Type(val title: String, val text: String = "", val start: String = "", val secret: Boolean = false, val done: (String) -> Unit) : Ask
 /** Something that is running; closes by itself when work becomes null. B hides it, and the work goes on. */
 /** Waits for a button of the gamepad: MainActivity hands it over before anything else hears it. Buttons are RetroArch's (RetroPad). */
@@ -446,10 +486,17 @@ private val BAND = listOf(Color(0xFF5D665C), Color(0xFF363D36), Color(0xFF232823
     val look = LocalLook.current
     val pads = LocalPads.current
     when (ask) {
-        is Choose -> Popup(ask.title, ask.icon, close, listOf(Pad.A to "Select", Pad.B to "Back")) {
+        is Choose -> {
+            var y by remember(ask) { mutableStateOf(ask.y?.label?.invoke()) }
+            Popup(ask.title, ask.icon, close, listOfNotNull(Pad.A to "Select", Pad.B to "Back", y?.let { Pad.Y to it })) {
             if (ask.text.isNotEmpty()) T(ask.text, 13.sp, look.dim, lines = 9)
             val sel = remember(ask) { mutableIntStateOf(0) }
-            Menu(ask.items.map { x -> Item(x.title, x.detail, x.value, x.image, x.head, x.onClick?.let { { close(); it() } }) }, sel, Modifier.weight(1f, false), true) { if (it == Pad.B || it == Pad.START) close(); true }
+            Menu(ask.items.map { x -> x.doing(x.onClick?.let { { close(); it() } }) }, sel, Modifier.weight(1f, false), true) {
+                if (it == Pad.B || it == Pad.START) close()
+                if (it == Pad.Y) ask.y?.let { f -> f.flip(); y = f.label(); pads.heard(Pad.A) }
+                true
+            }
+            }
         }
         is Press -> Popup(ask.title, Icons.Default.SportsEsports, close, emptyList()) {
             // The gamepad can't close it, so it closes by itself.

@@ -36,7 +36,9 @@ val TABS = listOf("home", "games", "friends", "profile", "settings")
 const val FRIENDS = 2
 
 /** One panel of a tab: what it shows, and the text at the top for when it is in front. zoom: how much larger than the panel its picture is, cut off at the edges. */
-class Tile(val title: String, val detail: String, val color: Color, val icon: ImageVector? = null, val image: Any? = null, val mark: String = "", val fit: Boolean = false, val more: String = "", val x: (() -> Unit)? = null, val logo: Any? = null, val over: Entry? = null, val zoom: Float = 1f, val open: () -> Unit)
+class Tile(val title: String, val detail: String, val color: Color, val icon: ImageVector? = null, val image: Any? = null, val mark: String = "", val fit: Boolean = false, val more: String = "", val x: (() -> Unit)? = null, val logo: Any? = null, val over: Entry? = null, val zoom: Float = 1f, val trophy: RaMark? = null, val hero: Hero? = null, val open: () -> Unit)
+/** For the large panel of the game played last. */
+class Hero(val system: String, val time: String, val game: RaGame?)
 
 fun duration(seconds: Long) = when {
     seconds < 60 -> "Not played yet"
@@ -78,7 +80,7 @@ fun photo(s: String): Any? = when {
             Pad.R -> sel.intValue = minOf(tiles.lastIndex, sel.intValue + 5)
             Pad.A -> at?.open?.invoke()
             Pad.X, Pad.START -> at?.x?.invoke() ?: simuMenu(a)
-            Pad.Y -> if (nav.tab == FRIENDS) findPeople(a) else search(nav)
+            Pad.Y -> nav.side = true
             Pad.B -> if (nav.tab != 0) nav.tab = 0 else return@OnPad false
             Pad.SELECT -> return@OnPad false
         }
@@ -110,15 +112,16 @@ fun photo(s: String): Any? = when {
         }
         if (!wide) info(Modifier.fillMaxWidth().padding(top = 12.dp))
         key(nav.tab) {
-            Deck(tiles.size, sel, 1.22f, Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), { tiles.getOrNull(it)?.open?.invoke() }, { tiles.getOrNull(it)?.title.orEmpty() }, { tiles.getOrNull(it)?.x?.invoke() ?: simuMenu(a) }) { i -> tiles.getOrNull(i)?.let { TileView(it) } }
+            Deck(tiles.size, sel, 1.22f, Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), { tiles.getOrNull(it)?.open?.invoke() }, { tiles.getOrNull(it)?.title.orEmpty() }, { tiles.getOrNull(it)?.x?.invoke() ?: simuMenu(a) }, if (tiles.firstOrNull()?.hero != null) 1.7f else 0f) { i -> tiles.getOrNull(i)?.let { TileView(it) } }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             val stays = remember(nav.tab) { nav.tab == 0 && a.isHome() }
-            Hints(*listOfNotNull(Pad.A to "Select", if (stays) null else Pad.B to if (nav.tab == 0) "Leave" else "Back", Pad.START to "Options", Pad.SELECT to "Favorites", Pad.Y to if (nav.tab == FRIENDS) "Find people" else "Search").toTypedArray(), modifier = Modifier.weight(1f))
+            Hints(*listOfNotNull(Pad.A to "Select", if (stays) null else Pad.B to if (nav.tab == 0) "Leave" else "Back", Pad.START to "Options", Pad.Y to "Favorites", Pad.SELECT to if (nav.tab == FRIENDS) "Find people" else "Search").toTypedArray(), modifier = Modifier.weight(1f))
             val scan by app.store.library.collectAsStateWithLifecycle()
             val art by app.art.progress.collectAsStateWithLifecycle()
             val gone by Deletion.state.collectAsStateWithLifecycle()
-            T(gone?.let { "Deleting: ${it.detail}" } ?: art?.takeIf { it.total > 0 }?.let { "Finding artwork: ${it.done} of ${it.total}" + it.now.lastOrNull()?.let { n -> " · $n" }.orEmpty() } ?: if (scan.scanning) "Looking for games" else if (tiles.isEmpty()) "" else "${sel.intValue + 1} of ${tiles.size}", 13.sp, look.dim, modifier = Modifier.widthIn(max = 380.dp))
+            val lists by app.ra.work.collectAsStateWithLifecycle()
+            T(gone?.let { "Deleting: ${it.detail}" } ?: art?.takeIf { it.total > 0 }?.let { "Finding artwork: ${it.done} of ${it.total}" + it.now.lastOrNull()?.let { n -> " · $n" }.orEmpty() } ?: if (scan.scanning) "Looking for games" else lists?.let { "${if (it.title.startsWith("Looking")) "Looking for achievements" else "Achievement lists"}: ${it.detail}" } ?: if (tiles.isEmpty()) "" else "${sel.intValue + 1} of ${tiles.size}", 13.sp, look.dim, modifier = Modifier.widthIn(max = 380.dp))
         }
     }
 }
@@ -141,6 +144,7 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
 }
 
 @Composable fun BoxScope.TileView(t: Tile) = Glass(t.color) {
+    if (t.hero != null) return@Glass HeroView(t, t.hero)
     if (t.image != null) Picture(t.image, Modifier.matchParentSize().then(if (t.fit) Modifier.padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 44.dp) else Modifier.padding(2.dp).clipToBounds().scale(t.zoom)), t.fit)
     else if (t.icon != null) Icon(t.icon, null, Modifier.align(Alignment.Center).fillMaxSize(.42f).padding(bottom = 14.dp), Color.White.copy(alpha = .92f))
     else if (t.mark.isNotEmpty()) T(t.mark, 44.sp, Color.White, FontWeight.Black, modifier = Modifier.align(Alignment.Center).padding(bottom = 20.dp))
@@ -148,10 +152,38 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
         Box(Modifier.matchParentSize().background(Brush.linearGradient(0f to Color.Black.copy(alpha = .5f), .45f to Color.Transparent)))
         Picture(t.logo, Modifier.align(Alignment.TopStart).padding(12.dp).fillMaxWidth(.46f).fillMaxHeight(.3f), true, Alignment.TopStart)
     }
+    Trophies(t.trophy, 15.dp, Modifier.align(Alignment.TopEnd).padding(8.dp))
     PanelLabel(t.title, t.detail)
 }
 
-@Composable private fun gameTile(a: MainActivity, g: Game, more: String = "", last: Boolean = false): Tile {
+/** The whole picture on the left, and beside it where the person left off. */
+@Composable private fun BoxScope.HeroView(t: Tile, h: Hero) {
+    if (t.image != null) Picture(t.image, Modifier.matchParentSize().padding(2.dp).clipToBounds().scale(1.5f))
+    Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = .55f), Color.Black.copy(alpha = .82f)))))
+    Row(Modifier.matchParentSize().padding(8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+        Box(Modifier.fillMaxHeight().aspectRatio(if (t.fit) .74f else 1f, true).clip(RoundedCornerShape(4.dp)), Alignment.Center) {
+            if (t.image != null) Picture(t.image, Modifier.fillMaxSize(), t.fit) else T(t.mark, 38.sp, Color.White, FontWeight.Black)
+        }
+        Column(Modifier.weight(1f).fillMaxHeight().padding(vertical = 4.dp), Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
+            T("LAST PLAYED", 11.sp, GOLD, FontWeight.Bold)
+            if (t.logo != null) Picture(t.logo, Modifier.fillMaxWidth().weight(1f, false).heightIn(max = 64.dp).padding(vertical = 2.dp), true, Alignment.CenterStart)
+            T(t.title, if (t.logo != null) 15.sp else 20.sp, Color.White, FontWeight.SemiBold, if (t.logo != null) 1 else 3)
+            T("${h.system} · ${h.time}", 12.sp, Color.White.copy(alpha = .85f), lines = 2)
+            val g = h.game
+            if (g != null && g.fits && g.total > 0) {
+                Row(Modifier.padding(top = 4.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                    Icon(if (g.have >= g.total) Icons.Default.Diamond else Icons.Default.EmojiEvents, null, Modifier.size(16.dp), GOLD)
+                    T("${g.have} of ${g.total}", 12.sp, Color.White, FontWeight.SemiBold)
+                    Bar(g.have.toFloat() / g.total, Modifier.weight(1f))
+                }
+                g.achievements.firstOrNull { it.earned == null }?.let { T("Next: ${it.title}", 12.sp, Color.White.copy(alpha = .85f)) }
+            }
+        }
+    }
+}
+
+@Composable private fun gameTile(a: MainActivity, g: Game, more: String = "", hero: Hero? = null): Tile {
+    val marks by a.app.ra.marks.collectAsStateWithLifecycle()
     val v by a.app.art.version.collectAsStateWithLifecycle()
     val s by a.app.store.stats.collectAsStateWithLifecycle()
     val sys = Systems[g.system]!!
@@ -159,7 +191,7 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
     val large = remember(g.id, v) { a.app.art.art(g, Kind.SQUARE) ?: a.app.art.art(g, Kind.SCREEN) }
     val logo = remember(g.id, v) { if (large != null) a.app.art.art(g, Kind.LOGO) else null }
     val cover = remember(g.id, v) { a.app.art.cover(g) }
-    return Tile(g.title, listOf((if (last) "Last played · " else "") + sys.name, duration(s.games[g.id]?.seconds ?: 0)).joinToString(" · "), Color(sys.color), null, large ?: cover, sys.short, large == null, more, { gameMenu(a, g) }, logo, g) { a.play(g) }
+    return Tile(g.title, listOf((if (hero != null) "Last played · " else "") + sys.name, duration(s.games[g.id]?.seconds ?: 0)).joinToString(" · "), Color(sys.color), null, large ?: cover, sys.short, large == null, more, { gameMenu(a, g) }, logo, g, trophy = marks[g.id], hero = hero) { a.play(g) }
 }
 
 @Composable private fun homeTiles(a: MainActivity): List<Tile> {
@@ -177,7 +209,7 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
         else if (lib.error != null) add(Tile("Games folder not found", lib.error!!, Color(0xFFB4541A), Icons.Default.SdCardAlert) { app.store.rescan() })
         recent.firstOrNull()?.let { g ->
             val next = last?.achievements?.firstOrNull { it.earned == null }
-            add(gameTile(a, g, last?.let { if (!it.fits) "This version of the game can't earn achievements" else "${it.have} of ${it.total} achievements" + if (next != null) " · Next: ${next.title}" else "" }.orEmpty(), true))
+            add(gameTile(a, g, last?.let { if (!it.fits) "This version of the game can't earn achievements" else "${it.have} of ${it.total} achievements" + if (next != null) " · Next: ${next.title}" else "" }.orEmpty(), Hero(Systems[g.system]!!.name, duration(s.games[g.id]?.seconds ?: 0), last)))
         }
         update.ready?.let { add(Tile("Update to Simu $it", "Downloaded and ready. Select to install", Color(0xFF1F72C4), Icons.Default.SystemUpdate) { app.updater.install() }) }
         recent.drop(1).forEach { add(gameTile(a, it)) }
@@ -215,12 +247,10 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
         if (id?.complete == true) add(Tile(id.name.ifEmpty { id.handle }, "@${id.handle} · Level ${p.level}", Color(0xFF3F7F0E), Icons.Default.Person, remember(id.photo) { photo(id.photo) }, more = id.bio) { a.nav.open(ListPage("account")) })
         else add(Tile("Sign in with Sink", "One account and level for every Sink app", Color(0xFF3F7F0E), Icons.Default.AccountCircle) { a.nav.open(ListPage("account")) })
         add(Tile("Level ${p.level}", "${number(p.total)} XP · ${number(levelStart(p.level + 1) - p.total)} to level ${p.level + 1}", Color(0xFF1F72C4), Icons.Default.Star, more = if (p.elsewhere > 0) "${number(p.xp)} from Simu, ${number(p.elsewhere)} from your other Sink apps" else "") { a.nav.open(ListPage("level")) })
-        add(Tile("Awards", "${p.earned} of ${p.awards.size} earned", Color(0xFF8A6A14), Icons.Default.EmojiEvents) { a.nav.open(ListPage("awards")) })
-        if (app.ra.signedIn) ra.games.count { it.complete }.let { n -> add(Tile("Diamond trophies", if (n == 0) "Earn every achievement in a game" else "${plural(n, "game")} with every achievement", Color(0xFF2A86B8), Icons.Default.Diamond) { a.nav.open(ListPage("diamonds")) }) }
-        if (app.ra.signedIn) {
-            add(Tile("RetroAchievements", "${number(ra.points)} points · ${plural(ra.games.sumOf { it.have }, "achievement")}", Color(0xFF2B4B7E), image = ra.picture.takeIf { it.isNotEmpty() }?.let { RetroAchievements.MEDIA + it }, icon = Icons.Default.MilitaryTech, fit = true, more = "${ra.user} · ${number(p.raXp)} XP toward your level") { a.nav.open(ListPage("ragames")) })
-            add(Tile("Latest achievements", "The last two months", Color(0xFF6B4E8E), Icons.Default.History) { a.nav.open(ListPage("recent")) })
-        } else add(Tile("Connect RetroAchievements", "Adds your achievements to your profile", Color(0xFF2B4B7E), Icons.Default.MilitaryTech) { a.nav.open(ListPage("ra")) })
+        // RetroAchievements, diamond trophies, the latest ones and Simu's awards are all behind this one.
+        val awards = "${p.earned} of ${plural(p.awards.size, "award")}"
+        add(Tile("Achievements", if (app.ra.signedIn) listOfNotNull(plural(ra.games.sumOf { it.have }, "achievement"), ra.games.count { it.complete }.takeIf { it > 0 }?.let { plural(it, "diamond") }, awards).joinToString(" · ") else awards, Color(0xFF8A6A14), Icons.Default.EmojiEvents,
+            more = if (app.ra.signedIn) "${ra.user} · ${number(ra.points)} points · ${number(p.raXp)} XP toward your level" else "Connect RetroAchievements to see those of your games") { a.nav.open(ListPage("achievements")) })
         add(Tile("Most played", duration(p.seconds), Color(0xFF9A3B2B), Icons.Default.Timer) { a.nav.open(ListPage("played")) })
     }
 }
@@ -230,18 +260,14 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
     val lib by app.store.library.collectAsStateWithLifecycle()
     val drive by app.drive.state.collectAsStateWithLifecycle()
     val ftp by FtpService.address.collectAsStateWithLifecycle()
-    val ra by app.ra.state.collectAsStateWithLifecycle()
+    app.ra.state.collectAsStateWithLifecycle().value
     val account by app.account.state.collectAsStateWithLifecycle()
     fun t(title: String, detail: String, color: Long, icon: ImageVector, page: String) = Tile(title, detail, Color(color), icon) { a.nav.open(ListPage(page)) }
     return listOf(
         t("Games", if (lib.scanning) "Looking for games" else plural(lib.games.size, "game"), 0xFF5B9A10, Icons.Default.FolderOpen, "games"),
-        t("Emulators", listOf("RetroArch", *Emulators.ALONE.filter { app.emulators.find(it) != null }.map { it.title }.toTypedArray()).joinToString(", "), 0xFF3B4A5A, Icons.Default.SportsEsports, "emulators"),
-        t("RetroArch", "Video, sound, controllers, cores and everything else", 0xFF1B1F2A, Icons.Default.Gamepad, "retroarch"),
-        t("Artwork", "Covers, screenshots and logos", 0xFF6B4E8E, Icons.Default.Image, "art"),
-        t("RetroAchievements", if (app.ra.signedIn) "Signed in as ${ra.user}" else "Not connected", 0xFF2B4B7E, Icons.Default.MilitaryTech, "ra"),
-        t("Save sync", if (!app.drive.on) "Off" else if (drive.busy) "Syncing" else "Google Drive is on", 0xFF1F72C4, Icons.Default.CloudSync, "drive"),
+        t("Emulation", "Video, sound, controllers, saving, cores and everything else", 0xFF3B4A5A, Icons.Default.SportsEsports, "emulation"),
+        t("Connections", listOfNotNull(account.me?.takeIf { it.complete }?.let { "@${it.handle}" }, if (app.ra.signedIn) "RetroAchievements" else null, if (app.drive.on) (if (drive.busy) "Syncing saves" else "Save sync") else null).joinToString(" · ").ifEmpty { "Sink account, RetroAchievements, save sync, artwork" }, 0xFF1F72C4, Icons.Default.Hub, "connections"),
         t("File transfer", ftp ?: "Send games from a PC over FTP", 0xFF16697A, Icons.Default.SwapHoriz, "ftp"),
-        t("Sink account", account.me?.takeIf { it.complete }?.let { "@${it.handle}" } ?: "Not signed in", 0xFF3F7F0E, Icons.Default.AccountCircle, "account"),
         t("Display and controls", "Theme, rotation, music, home screen, buttons", 0xFF9A3B2B, Icons.Default.Tune, "display"),
         t("About and updates", "Simu ${BuildConfig.VERSION_NAME}", 0xFF515B66, Icons.Default.Info, "about"),
     )

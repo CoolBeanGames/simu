@@ -11,17 +11,41 @@ private fun MainActivity.ui(op: () -> Unit) = runOnUiThread(op)
 
 /** Artwork and song: the same for a game file and an Android app. */
 private fun artwork(a: MainActivity, e: Entry) = listOfNotNull(
-    head("Artwork and music"),
-    Item("Scrape artwork", "Cover, logo and square picture, then you pick a screenshot") { scrape(a, listOf(e), ArtStore.Only.ALL) },
-    Item("Choose artwork", "Pick a picture yourself, also from this device") { changeArt(a, e) },
+    Item("Scrape", "Artwork for this game, its console or everything") { scrapeMenu(a, e) },
     Item(if (a.app.songs.of(e) == null) "Choose a song" else "Change song", "Plays while this game is in front") { a.pickSong(e) },
     if (a.app.songs.of(e) != null) Item("Remove song") { a.app.songs.remove(e) } else null,
-    Item("Scrape settings") { a.nav.open(ListPage("art")) },
 ).toTypedArray()
+
+private fun about(k: Kind) = when (k) { Kind.BOX -> "In lists"; Kind.SCREEN -> "The background"; Kind.LOGO -> "On the last played panel"; Kind.SQUARE -> "The last played panel, Android games and small pictures" }
+
+/** Everything about getting pictures, from one game. */
+private fun scrapeMenu(a: MainActivity, e: Entry) {
+    val art = a.app.art
+    val system = (e as? Game)?.let { Systems[it.system]!! }
+    val name = system?.name?.substringBefore(" /") ?: "Android"
+    a.nav.ask = Choose("Scrape", e.title, Icons.Default.Image, listOf(
+        Item("All", "Finds cover, logo and square picture, then you pick a screenshot") { scrape(a, listOf(e), ArtStore.Only.ALL) }) +
+        Kind.entries.map { k -> Item(k.title.replaceFirstChar { it.uppercase() }, "Pick one yourself. ${about(k)}", if (art.art(e, k) != null) "✓" else "None") { a.nav.open(ArtPage(e, k, art.nameOf(e))) } } +
+        listOf(
+            head("More games"),
+            Item("All $name games") { scrapeMany(a, "All $name games", if (system != null) a.app.store.library.value.bySystem[system.id].orEmpty() else a.app.emulators.apps.value.filter { it.isGame }) },
+            Item("All games for all consoles") { scrapeMany(a, "All games for all consoles", art.everything()) },
+            Item("Scrape settings", "Where the pictures come from") { a.nav.open(ListPage("art")) },
+        ))
+}
+
+private fun scrapeMany(a: MainActivity, title: String, all: List<Entry>) {
+    val lacking = all.filter(a.app.art::lacks)
+    a.nav.ask = Choose(title, "", Icons.Default.Image, listOf(
+        Item("Only what is missing", "${plural(lacking.size, "game")} of ${number(all.size)} without all four pictures") { scrape(a, lacking, ArtStore.Only.MISSING) },
+        Item("Everything again", "Replaces the pictures of ${plural(all.size, "game")}") { again(a, all) },
+        Item("Cancel") {},
+    ))
+}
 
 fun changeArt(a: MainActivity, e: Entry) {
     a.nav.ask = Choose("Artwork of ${e.title}", "", Icons.Default.Image, listOf(Item("Choose all", "Cover, screenshot, logo and square picture, one after another") { Kind.entries.let { a.nav.open(ArtPage(e, it.first(), a.app.art.nameOf(e), it.drop(1))) } }) + Kind.entries.map { k ->
-        Item(k.title.replaceFirstChar { it.uppercase() }, when (k) { Kind.BOX -> "In lists"; Kind.SCREEN -> "The background"; Kind.LOGO -> "On the last played panel"; Kind.SQUARE -> "The last played panel, Android games and small pictures" }, if (a.app.art.art(e, k) != null) "✓" else "None") { a.nav.open(ArtPage(e, k, a.app.art.nameOf(e))) }
+        Item(k.title.replaceFirstChar { it.uppercase() }, about(k), if (a.app.art.art(e, k) != null) "✓" else "None") { a.nav.open(ArtPage(e, k, a.app.art.nameOf(e))) }
     })
 }
 
@@ -30,28 +54,22 @@ fun gameMenu(a: MainActivity, g: Game) {
     val lib = app.store.library.value
     val discs = if (Discs.canList(g)) Discs.of(g, lib.games) else null
     a.nav.ask = Choose(g.title, "", Icons.Default.SportsEsports, items = listOfNotNull(
-        Item("Play") { a.play(g) },
-        Item("Details", "Achievements, emulator and file") { a.nav.open(GamePage(g)) },
-        favorite(a, g),
+        achievementsItem(a, g),
+        Item("Details", "Emulator, artwork and file") { a.nav.open(GamePage(g)) },
         buttonsItem(a, Systems[g.system]!!, g),
-        several(a, g),
         discs?.let { d -> if (d.size > 1) Item("Generate playlist", "Puts ${d.size} discs behind one entry and hides them") { makePlaylists(a, listOf(d)) } else Item("Generate playlist", "No other disc of this game was found") },
         if (g.file.extension.equals("m3u", true)) Item("Remove playlist", "Shows the discs one by one again") { removePlaylist(a, g) } else null,
         if (app.converter.sources(listOf(g)).isNotEmpty()) Item("Convert to CHD", "The same game in a smaller file") { convert(a, listOf(g), g.title) } else null,
-        listsItem(a, listOf(g)),
         *artwork(a, g),
-        head("File"),
         if (g.file.extension.equals("m3u", true)) Item("Delete with all discs", "The playlist and every disc in it") { delete(a, listOf(g)) } else Item("Delete", "Removes the game from this device") { delete(a, listOf(g)) },
-        head("Simu"),
-        Item("Search") { search(a.nav) },
-    ))
+    ), y = favorite(a, g))
 }
 
 /** Marked games of every system, and marked Android apps, in one alphabetical list. An app that was uninstalled keeps its mark. */
 fun favorites(games: List<Game>, apps: List<AndroidApp>, s: Stats): List<Entry> = (games + apps).filter { s.fav(it.id) }.sortedBy { it.title.lowercase() }
 
 fun toggleFav(a: MainActivity, e: Entry) = a.app.store.change { it.toggleFav(e.id, System.currentTimeMillis()) }
-private fun favorite(a: MainActivity, e: Entry) = Item(if (a.app.store.stats.value.fav(e.id)) "Remove from favorites" else "Add to favorites") { toggleFav(a, e) }
+private fun favorite(a: MainActivity, e: Entry) = Flip({ if (a.app.store.stats.value.fav(e.id)) "Remove from favorites" else "Add to favorites" }) { toggleFav(a, e) }
 
 fun open(a: MainActivity, e: Entry) { when (e) { is Game -> a.play(e); is AndroidApp -> a.play(e) } }
 fun menu(a: MainActivity, e: Entry) { when (e) { is Game -> gameMenu(a, e); is AndroidApp -> appMenu(a, e) } }
@@ -63,12 +81,10 @@ fun systemMenu(a: MainActivity, id: String, title: String, all: List<Entry>) {
     val games = all.filterIsInstance<Game>()
     val sets = playlists(games)
     a.nav.ask = Choose("$title · ${plural(all.size, "game")}", "", Icons.Default.Folder, items = listOfNotNull(
-        if (all.isNotEmpty()) Item("Select several", "Then delete, scrape, convert or make playlists in one go") { SystemPage(id).let { a.nav.open(it); a.nav.pick(it, emptySet()) } } else null,
-        system?.let { Item("Play with", value = coreName(app.emulators.chosen(it))) { a.nav.open(ListPage("core:${it.id}")) } },
+        system?.let { Item("Emulator", "What ${it.name} games are played with", value = coreName(app.emulators.chosen(it))) { a.nav.open(ListPage("core:${it.id}")) } },
         system?.let { buttonsItem(a, it, null) },
         if (sets.isNotEmpty() || id in DISCS) allPlaylists(a, sets) else null,
         if (system != null && "chd" in system.exts) Item("Convert all to CHD", "Every .cue, .iso and .bin in this folder") { convert(a, games, title) } else null,
-        if (games.isNotEmpty()) listsItem(a, games) else null,
         if (system != null && games.isNotEmpty()) Item("Delete games by tag", "Only in $title") { byTag(a, setOf(id)) } else null,
         head("Artwork"),
         Item(if (app.art.panel(id) == null) "Choose a picture for this panel" else "Change the picture of this panel", "From the artwork sources, Google or this device") { a.nav.open(ArtPage(Panel(id, title), Kind.SCREEN, title.substringBefore(" /"))) },
@@ -76,8 +92,6 @@ fun systemMenu(a: MainActivity, id: String, title: String, all: List<Entry>) {
         Item("Scrape missing artwork") { scrape(a, all.filter(app.art::lacks), ArtStore.Only.MISSING) },
         Item("Scrape all artwork again") { again(a, all) },
         Item("Scrape settings") { a.nav.open(ListPage("art")) },
-        head("Simu"),
-        Item("Search") { search(a.nav) },
     ))
 }
 
@@ -86,10 +100,8 @@ fun simuMenu(a: MainActivity) {
     val app = a.app
     val games = app.store.library.value.games
     a.nav.ask = Choose("Simu · ${plural(games.size, "game")}", "", Icons.Default.Tune, items = listOfNotNull(
-        Item("Search") { search(a.nav) },
         Item("Look for new games") { app.store.rescan { app.art.fetchMissing() } },
         allPlaylists(a, playlists(games)),
-        listsItem(a, games),
         head("Artwork for every game"),
         Item("Scrape missing artwork") { scrape(a, app.art.everything().filter(app.art::lacks), ArtStore.Only.MISSING) },
         Item("Scrape all artwork again") { again(a, app.art.everything()) },
@@ -98,7 +110,7 @@ fun simuMenu(a: MainActivity) {
 }
 
 fun appMenu(a: MainActivity, x: AndroidApp) {
-    a.nav.ask = Choose(x.label, "", Icons.Default.Android, items = listOfNotNull(Item("Open") { a.play(x) }, favorite(a, x), several(a, x), Item("App info") { a.app.emulators.openInfo(a, x.pkg) }, *artwork(a, x), Item("Uninstall", "Android asks you to confirm") { a.uninstall(x) }, head("Simu"), Item("Search your games") { search(a.nav) }))
+    a.nav.ask = Choose(x.label, "", Icons.Default.Android, y = favorite(a, x), items = listOfNotNull(Item("App info") { a.app.emulators.openInfo(a, x.pkg) }, *artwork(a, x), Item("Uninstall", "Android asks you to confirm") { a.uninstall(x) }))
 }
 
 // ---- Artwork ----
@@ -221,12 +233,6 @@ fun byTag(a: MainActivity, systems: Set<String> = emptySet()) { a.nav.tags = Tag
 
 // ---- Bulk select ----
 
-/** Only in a list, where there is more to select. */
-private fun several(a: MainActivity, e: Entry): Item? {
-    val p = a.nav.pages.lastOrNull()
-    return if (p is SystemPage || p is SearchPage || p is TagPage) Item("Select several", "Then delete, scrape, convert or make playlists in one go") { a.nav.pick(p, setOf(e.id)) } else null
-}
-
 fun togglePick(nav: Nav, p: Page, e: Entry) { nav.picked(p)?.let { nav.pick(p, if (e.id in it) it - e.id else it + e.id) } }
 
 /** The buttons of a list while bulk select is on, and X, which turns it on; false for those that do what they always do. */
@@ -258,7 +264,6 @@ fun pickedMenu(a: MainActivity, p: Page, list: List<Entry>) {
         if (all.any { !stats.fav(it.id) }) Item("Add to favorites") { mark(true) } else Item("Remove from favorites") { mark(false) },
         if (games.isEmpty()) null else if (sets.isEmpty()) Item("Make playlists", "No selected game has several discs without a playlist") { app.store.say("Nothing to do: no selected game has several discs without a playlist.") }
         else Item("Make playlists", "${plural(sets.size, "game")} on several discs: one entry each, and the discs are hidden") { makePlaylists(a, sets) },
-        if (games.isEmpty()) null else listsItem(a, games),
         if (games.isEmpty()) null else Item("Convert to CHD", "Every selected .cue, .iso and .bin") { convert(a, games, plural(games.size, "selected game")) },
         head("Artwork"),
         Item("Scrape missing artwork") { scrape(a, all.filter(app.art::lacks), ArtStore.Only.MISSING) },
@@ -292,11 +297,7 @@ fun convert(a: MainActivity, games: List<Game>, title: String) {
 
 // ---- Achievements for offline ----
 
-/** For one game, the selected ones, a system or everything; null where RetroAchievements has no such system. */
-private fun listsItem(a: MainActivity, games: List<Game>): Item? = games.filter { (Systems[it.system]?.ra ?: 0) > 0 }.ifEmpty { null }?.let { l ->
-    Item("Download achievements", if (l.size == 1) "The list and its pictures, so they work without internet" else "The lists of these games, so achievements work without internet") { getLists(a, l) }
-}
-
+/** New games get their lists by themselves; this is for all at once. */
 fun getLists(a: MainActivity, games: List<Game>) {
     val ra = a.app.ra
     if (ra.work.value != null) return showLists(a)

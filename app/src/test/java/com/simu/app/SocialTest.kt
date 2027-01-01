@@ -53,7 +53,7 @@ class SocialTest : UiTest() {
         tab(); waitText("Sign in with Sink"); shot("110-friends-signed-out")
         val h = "me$id"; store.settings[NowPlaying.KEY] = "0"; store.settings[Posts.KEY] = "0"; signIn(h); waitText("You don't follow anyone yet")
         // Search, by the start of a name in any capitals or of the user name. Deleted people aren't found.
-        press(Y); assertTrue(a.nav.ask is Type); ui.onNodeWithTag("text").performTextInput("ann"); press(KeyEventStart); waitText("Ann $id"); shot("111-people")
+        press(android.view.KeyEvent.KEYCODE_BUTTON_SELECT); assertTrue(a.nav.ask is Type); ui.onNodeWithTag("text").performTextInput("ann"); press(KeyEventStart); waitText("Ann $id"); shot("111-people")
         assertEquals(listOf("ann$id"), social.search("ANN $id").map { it.handle } ); assertEquals(listOf("bob$id"), social.search("@bob$id").map { it.handle }); assertTrue(social.search("ann").none { it.handle == "gone$id" }); assertTrue(social.search("  ").isEmpty())
         // The page and its feed: both apps, newest first, without the deleted one.
         ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(PersonPage("ann$id")) }; waitText("Can't stop playing this one by Daft Punk with @bob$id"); waitText("from Pod-Sink"); waitText("Music all day"); waitText("Level 12"); shot("112-person")

@@ -14,6 +14,9 @@ import android.hardware.input.InputManager
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
@@ -26,13 +29,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Lan
+import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -136,12 +144,45 @@ class Batteries(private val ctx: Context, private val scope: CoroutineScope) {
     }
 }
 
-/** In the top right corner of every screen: headphones, gamepad and, outermost, the device. */
-@Composable fun PowerView(b: Batteries, modifier: Modifier) {
+/** The way to the internet. NONE also stands for a Wi-Fi without any. */
+enum class Link(val title: String, val icon: ImageVector) { NONE("No internet", Icons.Default.WifiOff), WIFI("Wi-Fi", Icons.Default.Wifi), MOBILE("Mobile data", Icons.Default.SignalCellularAlt), CABLE("Network cable", Icons.Default.Lan) }
+
+/** Follows the connection. back hears when there is internet again. */
+class Online(ctx: Context, private val back: () -> Unit) {
+    val state = MutableStateFlow(Link.NONE)
+    private val cm = ctx.getSystemService(ConnectivityManager::class.java)
+    /** Bytes cost something, or may. */
+    val metered get() = runCatching { cm.isActiveNetworkMetered }.getOrDefault(true)
+
+    init {
+        runCatching { cm.getNetworkCapabilities(cm.activeNetwork)?.let { state.value = of(it) } }
+        runCatching { cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = back()
+            override fun onCapabilitiesChanged(network: Network, c: NetworkCapabilities) { state.value = of(c) }
+            override fun onLost(network: Network) { state.value = Link.NONE }
+        }) }
+    }
+
+    companion object {
+        fun of(c: NetworkCapabilities) = when {
+            !c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) -> Link.NONE
+            c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> Link.WIFI
+            c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> Link.CABLE
+            c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> Link.MOBILE
+            else -> Link.WIFI
+        }
+    }
+}
+
+/** In the top right corner of every screen: headphones, gamepad, the connection and, outermost, the device. */
+@Composable fun PowerView(b: Batteries, net: Online, modifier: Modifier) {
+    val link by net.state.collectAsStateWithLifecycle()
     val p by b.state.collectAsStateWithLifecycle()
     val look = LocalLook.current
     Row(modifier.testTag("power"), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        for ((name, icon, n) in listOf(Triple("Headphones", Icons.Default.Headphones, p.phones), Triple("Gamepad", Icons.Default.SportsEsports, p.pad), Triple("Battery", if (p.charging) Icons.Default.BatteryChargingFull else Icons.Default.BatteryFull, p.device))) if (n != null) {
+        for ((name, icon, n) in listOf(Triple("Headphones", Icons.Default.Headphones, p.phones), Triple("Gamepad", Icons.Default.SportsEsports, p.pad), Triple("Battery", if (p.charging) Icons.Default.BatteryChargingFull else Icons.Default.BatteryFull, p.device))) {
+            if (name == "Battery") Icon(link.icon, link.title, Modifier.size(16.dp), if (link == Link.NONE) LOW else look.text)
+            if (n == null) continue
             val low = n <= 15 && !(name == "Battery" && p.charging)
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(icon, name, Modifier.size(15.dp), if (low) LOW else look.text)

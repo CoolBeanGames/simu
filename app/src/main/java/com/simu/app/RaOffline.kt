@@ -61,14 +61,22 @@ class RaOffline(private val dir: File, private val http: Http, private val onlin
         }
         return id
     }
-    private fun games(): Map<String, Int> = runCatching { index.readLines() }.getOrDefault(emptyList()).mapNotNull { l -> l.substringAfter(' ', "").toIntOrNull()?.let { l.substringBefore(' ') to it } }.toMap()
+    private var read: Triple<Long, Long, Map<String, Int>>? = null
+    /** Asked for every game of a library, so it is only read again when one of the processes has added something. */
+    private fun games(): Map<String, Int> {
+        val size = index.length(); val at = index.lastModified()
+        read?.let { if (it.first == size && it.second == at) return it.third }
+        return runCatching { index.readLines() }.getOrDefault(emptyList()).mapNotNull { l -> l.substringAfter(' ', "").toIntOrNull()?.let { l.substringBefore(' ') to it } }.toMap().also { read = Triple(size, at, it) }
+    }
     private fun raw(id: Int): ByteArray? = runCatching { GZIPInputStream(set(id).inputStream()).use { it.readBytes() } }.getOrNull()
 
     fun has(id: Int) = set(id).exists()
     /** The site knows this file, but as a version the achievements don't work with. */
     fun refused(hash: String) = (games()[hash.lowercase()] ?: 0) >= UNFIT
     fun age(id: Int) = now() - set(id).lastModified()
-    fun count() = dir.list().orEmpty().count { it.startsWith("set-") }
+    /** The games whose lists are here. */
+    fun sets(): Set<Int> = dir.list().orEmpty().mapNotNullTo(HashSet()) { n -> n.removeSurrounding("set-", ".gz").takeIf { it != n }?.toIntOrNull() }
+    fun count() = sets().size
 
     /** Another person's lists and unlocks aren't this one's. What waits to be sent stays: it names its owner. */
     @Synchronized fun forget() { dir.listFiles().orEmpty().filter { it.isFile }.forEach { it.delete() } }
