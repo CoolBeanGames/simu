@@ -138,6 +138,20 @@ class Pictures(private val ctx: Context, private val store: Store, private val a
     }
     private fun full(yes: Boolean) { store.settings[OPEN] = if (yes) "0" else "1"; store.settings[ASKED] = now().toString() }
 
+    /** What the server takes right now. Developers can change it at any time, so an answer counts for a minute. biggest: one picture, in bytes. */
+    private class Limits(val on: Boolean = true, val biggest: Long = 5_000_000)
+    private var limits = Limits(); private var limitsAt = 0L
+    /** Without an answer the usual ones: the server decides anyway. */
+    private fun limits(): Limits {
+        if (now() - limitsAt in 0 until 60_000) return limits
+        limits = Limits()
+        runCatching { JSONObject(http.text(server.substringBeforeLast('/') + "/limits")) }.onSuccess { o ->
+            limits = Limits(o.optBoolean("on", true) && o.optInt("perPost", 1) > 0 && o.optJSONArray("types")?.strings()?.contains("image/jpeg") != false, o.optLong("maxBytes", limits.biggest))
+            limitsAt = now()
+        }
+        return limits
+    }
+
     /** Sign-ins last an hour; one that was refused is renewed once. */
     private suspend fun <T> signed(op: (Map<String, String>) -> T): T {
         fun head(i: Identity) = mapOf("Authorization" to "Bearer ${i.google.token}")
@@ -160,9 +174,19 @@ class Pictures(private val ctx: Context, private val store: Store, private val a
         /** The words of what was played and earned are worth posting alone. What someone wrote stays here, and they decide. */
         fun refused(why: String) { if (d.own.chosen) put(d.copy(stop = why, tries = d.tries + 1)) else done(who, d, null) }
         var small = false
+        /** False when it was made smaller already, or can't be read. */
+        fun shrink(f: File): Boolean {
+            val b = Small.read(f).takeIf { !small } ?: return false
+            small = true
+            File(dir, "${d.picture}.part").run { writeBytes(Small.jpeg(b, 1024)); replace(f) }
+            return true
+        }
         while (true) {
             val f = picture(d.picture)
             if (!f.exists()) return refused("The picture isn't on this device any more.")
+            val l = limits()
+            if (!l.on) return refused("Pictures can't be added right now.")
+            if (f.length() > l.biggest && !(shrink(f) && f.length() <= l.biggest)) return refused("The picture is too big.")
             try {
                 val url = signed { h -> JSONObject(http.text(server, h + mapOf("Content-Type" to "image/jpeg", "X-Image-Id" to d.picture), "POST", f.readBytes())).getString("url") }
                 if (url != address(who, d.picture)) { Log.w("Pictures", "unexpected address"); return wait() }
@@ -170,11 +194,7 @@ class Pictures(private val ctx: Context, private val store: Store, private val a
             } catch (e: HttpError) {
                 Log.w("Pictures", "picture: ${e.status}")
                 when (e.status) {
-                    413 -> {
-                        val b = Small.read(f).takeIf { !small } ?: return refused("The picture is too big.")
-                        small = true
-                        File(dir, "${d.picture}.part").run { writeBytes(Small.jpeg(b, 1024)); replace(f) }
-                    }
+                    413 -> if (!shrink(f)) return refused("The picture is too big.")
                     400, 415 -> return refused("The server doesn't accept this picture.")
                     403 -> return refused("Your account can't add pictures.")
                     507 -> { full(true); return refused("Pictures can't be added right now: the storage for them is full.") }

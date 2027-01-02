@@ -46,7 +46,7 @@ class AlertsTest : UiTest() {
     private fun reg(a: String, vararg want: String) = "POST /api/alerts signed " + JSONObject().put("app", "simu").put("fcm", a).put("want", org.json.JSONArray(want.toList()))
     private val usual = arrayOf("comments", "mentions", "likes", "follows")
 
-    @Before fun begin() { assumeTrue(System.getenv("FIRESTORE_EMULATOR_HOST") != null) }
+    @Before fun begin() { assumeTrue(System.getenv("FIRESTORE_EMULATOR_HOST") != null); openSignUp() }
 
     @Test fun registersTakesBackAndShows() {
         val h = "al" + UUID.randomUUID().toString().take(6); store.settings[NowPlaying.KEY] = "0"; store.settings[Posts.KEY] = "0"

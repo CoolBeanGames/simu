@@ -32,8 +32,8 @@ android {
         applicationId = "com.simu.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 40
-        versionName = "0.36.0"
+        versionCode = 41
+        versionName = "0.37.0"
         // RetroArch is native code. x86_64 only for the Android emulator on a PC: -Ppc
         ndk { abiFilters += if (project.hasProperty("pc")) listOf("x86_64") else listOf("arm64-v8a") }
         buildConfigField("String", "REPO", "\"CoolBeanGames/simu-releases\"")   // public; where Updater looks

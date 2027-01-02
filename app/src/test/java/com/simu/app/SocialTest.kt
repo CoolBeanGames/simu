@@ -30,7 +30,7 @@ class SocialTest : UiTest() {
     private fun follows(h: String) = accounts.get(null, "profiles/$h", listOf("friends"))!!.fields.optJSONArray("friends")?.toString().orEmpty()
 
     @Before fun sink() {
-        assumeTrue(System.getenv("FIRESTORE_EMULATOR_HOST") != null)
+        assumeTrue(System.getenv("FIRESTORE_EMULATOR_HOST") != null); openSignUp()
         val open = "rules_version = '2'; service cloud.firestore { match /databases/{d}/documents { match /{x=**} { allow read: if true; allow write: if false; } } }"
         for (p in listOf("demo-sink", "demo-pod")) send("PUT", "emulator/v1/projects/$p:securityRules", JSONObject().put("rules", JSONObject().put("files", JSONArray().put(JSONObject().put("name", "r").put("content", open)))).toString())
         val face = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).run { eraseColor(android.graphics.Color.rgb(214, 90, 40)); java.io.ByteArrayOutputStream().also { compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray() }
@@ -242,6 +242,17 @@ class SocialTest : UiTest() {
     /** What is online of someone, in both projects. */
     private fun online(h: String) = listOf(accounts to "profiles/$h", accounts to "progress/$h", accounts to "playing/$h", accounts to "deleted/$h", own to "users/$h").associate { (p, x) -> p.project + x to p.get(Session("", "", "owner"), x)?.updated } +
         ("stats" to own.get(Session("", "", "owner"), "private/$h/files/stats")?.updated) + all(accounts, h).mapValues { it.value.updated } + all(own, h).mapValues { "own " + it.value.updated }
+
+    /** A Google account whose address isn't verified gets the same answer as everybody new when it's full, and disturbs no other test. */
+    @Test fun whenItIsFullThereIsAWaitlist() {
+        fun page(verified: Boolean) { account.signIn { """{"sub":"w$id","email":"w$id@example.com","email_verified":$verified}""" }; ui.waitUntil(15_000) { account.state.value.run { !busy && me != null } } }
+        load(); page(false); assertTrue(account.state.value.full); ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(ListPage("account")) }
+        waitText("New accounts are full right now"); waitText("Join the waitlist and we'll write to you when there's room."); ui.onNodeWithText("Choose a user name").assertDoesNotExist(); shot("126-full")
+        press(down); shot("127-waitlist"); press(A); assertEquals("https://sinkme.app/waitlist", started().dataString)
+        press(down, A); ui.waitUntil(15_000) { !account.state.value.busy }; assertTrue("still full", account.state.value.full); assertNull(account.state.value.error)
+        // The library is all there without an account, and nobody is half signed in after signing out.
+        assertTrue(store.library.value.games.isNotEmpty()); press(down, A); ui.waitUntil(5_000) { account.state.value.me == null }; assertFalse(account.state.value.full); waitText("Sign in with Google")
+    }
 
     @Test fun aDeletedAccountSignsOutAndNothingGoesUpAgain() {
         for ((by, said) in listOf("self" to "Your account is deleted.", "haptic" to "Your account was deleted.")) {

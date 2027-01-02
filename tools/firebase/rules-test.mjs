@@ -58,9 +58,28 @@ expect('no extra fields there', await put(a, `users/${h}`, { ...user, email: str
 
 // Sink Accounts: the emulator starts with accounts.rules for every project that got none of its own.
 root = 'projects/demo-accounts/databases/(default)/documents';
-const c = await signIn(), d = await signIn(), at = { integerValue: String(Date.now()) }, on = { booleanValue: true };
+const google = async (who) => { const r = await (await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=fake', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ postBody: `id_token=${encodeURIComponent(JSON.stringify({ sub: who, email: `${who}@example.com`, email_verified: true }))}&providerId=google.com`, requestUri: 'http://localhost', returnSecureToken: true }) })).json(); return { uid: r.localId, token: r.idToken }; };
+const at0 = (path) => `${root}/${path}`, now = { fieldPath: 'ts', setToServerValue: 'REQUEST_TIME' };
+// Room for the tests; the app's tests, which run at the same time, may have made it already.
+await fetch(`${HOST}/v1/${root}:commit`, { method: 'POST', headers: hdr({ token: 'owner' }), body: JSON.stringify({ writes: [{ update: { name: at0('signup/state'), fields: { max: { integerValue: '100000' }, n: { integerValue: '0' } } }, currentDocument: { exists: false } }] }) });
+const signUp = async (who, name, drop = '') => { for (let n = 0; ; n++) {
+  const writes = [
+    { update: { name: at0(`keys/${name}`), fields: { key: str(K), uids: { arrayValue: { values: [str(who.uid)] } } } }, currentDocument: { exists: false } },
+    { update: { name: at0(`accounts/${who.uid}`), fields: { user: str(name), token: str(K), email: str('') } } },
+    { update: { name: at0(`seats/${who.uid}`), fields: { user: str(name) } }, updateTransforms: [now] },
+    { update: { name: at0('signup/state'), fields: { last: str(name) } }, updateMask: { fieldPaths: ['last'] }, updateTransforms: [{ fieldPath: 'n', increment: { integerValue: '1' } }, now] },
+  ].filter((w) => !drop || !w.update.name.includes(`/${drop}/`));
+  const s = (await fetch(`${HOST}/v1/${root}:commit`, { method: 'POST', headers: hdr(who), body: JSON.stringify({ writes }) })).status;
+  if (s !== 409 || n > 8) return s; await new Promise((r) => setTimeout(r, 300)); } };
+const c = await google(h), d = await signIn(), at = { integerValue: String(Date.now()) }, on = { booleanValue: true };
 const game = { user: str(h), app: str('simu'), title: str('Chrono Trigger'), detail: str('Super Nintendo'), at, on };
-expect('accounts: a name is claimed', await claim(c, h, K), true);
+expect('accounts: no name without a place', await claim(c, h, K), false);
+expect('nor with only the count', await signUp(c, h, 'seats'), false);
+expect('nor without the count', await signUp(c, h, 'signup'), false);
+expect('nor without Google', await signUp(d, h), false);
+expect('a name and a place together', await signUp(c, h), true);
+expect('one place for each person', await signUp(c, h + 'b'), false);
+expect('the count is not public', await get(c, 'signup/state'), false);
 expect('now playing is saved', await put(c, `playing/${h}`, game), true);
 expect('everyone sees it', await get(null, `playing/${h}`), true);
 expect('it is changed', await put(c, `playing/${h}`, { ...game, on: { booleanValue: false } }), true);

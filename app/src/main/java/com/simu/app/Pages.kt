@@ -570,6 +570,12 @@ private fun apps(a: MainActivity, sys: GameSystem): List<Item> = a.app.run {
                 when {
                     me == null && !app.accountsReady -> add(Item("Sign-in isn't ready yet", "It comes with an update. Your history is kept on this device and moves to your account then."))
                     me == null -> add(Item("Sign in with Google", "Your Sink account: the same name, picture and level in every Sink app. Your play history and favorites follow you to other devices") { app.account.signIn { googleToken(a) } })
+                    !me.complete && s.full -> {
+                        add(Item("New accounts are full right now", "Join the waitlist and we'll write to you when there's room."))
+                        add(Item("Join the waitlist", "Opens sinkme.app in the browser") { a.browse("https://sinkme.app/waitlist") })
+                        add(Item("Look again", "Is there room by now?") { app.account.again() })
+                        add(Item("Sign out", "Everything else in Simu works without an account") { app.account.signOut() })
+                    }
                     !me.complete -> { add(Item("Choose a user name", "You're new to Sink: one more step") { name() }); add(Item("Sign out") { app.account.signOut() }) }
                     else -> {
                         add(Item(me.name.ifEmpty { me.handle }, me.bio, "@${me.handle}", remember(me.photo) { photo(me.photo) }))
