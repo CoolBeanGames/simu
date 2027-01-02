@@ -1,6 +1,6 @@
-# Testing 0.11.0 to 0.29.0
+# Testing 0.11.0 to 0.30.0
 
-Simu updates itself: Settings, About and updates, Check for updates. It should say 0.29.0.
+Simu updates itself: Settings, About and updates, Check for updates. It should say 0.30.0.
 
 The database rules are published already. Don't publish `accounts.rules` from an older Simu: it would switch off posting for every Sink app.
 
@@ -28,6 +28,17 @@ The database rules are published already. Don't publish `accounts.rules` from an
 - The first start downloads the core and its files (about 12 MB).
 - Your phone is on the low side for GameCube. If a game is slow: RetroArch's menu, Core options, Graphics, Internal Resolution 1x, and Shader Compilation "Async (Skip Rendering)".
 - A Wii disc gives a message instead of starting.
+
+## Backup of all saves (0.30.0)
+Tested with a pretend place for files only. Never tried on a phone, and never with Google Drive.
+- Settings, Connections, Backup of your saves, Saves, Choose the places. Android's picker opens twice: choose Google Drive and press Save both times. The page should then say “Written and checked”. If it says it couldn't be read back or written, tell me the exact words: that is what I can't know from here.
+- Play a Super Nintendo game, save in the game, close it. A minute later the time on the page is new, and one of the two files in the Drive app too.
+- Flight mode: play, save, close. Simu may say that it couldn't write. Turn the internet on again: within about 15 minutes, or when you open Simu, it is written.
+- Saves and their versions: open a game, choose an older version, start the game. Then go back to the newest one the same way.
+- Save states have their own switch. The page says how big they are on this phone; they are only written on Wi-Fi.
+- With a second device: Use a backup that is there already, choose both files of the first device (A and B). Play on one, then start the same game on the other: it should offer the newer save. Play on both without internet, and it should ask which one counts.
+- Your memory card backup from before stays as it is and stops being written once this one is on.
+- Does a long game stutter about every 15 minutes? That is when it looks for new saves.
 
 ## Deleted accounts (0.29.0)
 - Never tried on a phone, and **don't try it with your own account**: a deletion can't be taken back. It was tested on the PC with made-up people.

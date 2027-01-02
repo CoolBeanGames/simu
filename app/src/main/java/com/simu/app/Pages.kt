@@ -415,6 +415,9 @@ private fun apps(a: MainActivity, sys: GameSystem): List<Item> = a.app.run {
         }
 
         p.id == "cards" -> CardsView(a, p)
+        p.id == "backup" -> BackupView(a, p)
+        p.id == "saves" -> SavesView(a, p)
+        p.id.startsWith("save:") -> SaveView(a, p)
         p.id.startsWith("card:") -> CardView(a, p)
 
         p.id == "emulation" -> Listing(a, p, "Emulation", "RetroArch, part of Simu", buildList {
@@ -455,9 +458,11 @@ private fun apps(a: MainActivity, sys: GameSystem): List<Item> = a.app.run {
             val d by app.drive.state.collectAsStateWithLifecycle()
             val on = remember(settings, secrets, ra.user) { ArtSource.entries.count(app.art::on) }
             fun page(title: String, detail: String, value: String, id: String) = Item(title, detail, value) { a.nav.open(ListPage(id)) }
-            Listing(a, p, "Connections", "", listOf(
+            val b by app.backups.saves.state.collectAsStateWithLifecycle()
+            Listing(a, p, "Connections", "", listOfNotNull(
                 page("Sink account", "Your name, level and friends in every Sink app", me.me?.takeIf { it.complete }?.let { "@${it.handle}" } ?: "Not signed in", "account"),
-                page("Save sync", "Your saves in your own Google Drive", if (!app.drive.on) "Off" else if (d.busy) "Syncing" else "On", "drive"),
+                page("Backup of your saves", "All games, by itself after playing. In Google Drive or any other place, also for a second device", if (!app.backups.saves.on) "Off" else if (b.problem != null) "!" else "On", "backup"),
+                if (app.drive.works) page("Save sync", "The old way, with Google Drive", if (!app.drive.on) "Off" else if (d.busy) "Syncing" else "On", "drive") else null,
                 page("RetroAchievements", "Sign in to see and earn achievements", if (!app.ra.signedIn) "Not signed in" else ra.user, "ra"),
                 page("Artwork", "Where covers, screenshots and logos come from", "$on of ${ArtSource.entries.size} sources", "art"),
             ))

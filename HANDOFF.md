@@ -3,13 +3,11 @@
 Start here. This section says where things stand; the rest says what was decided and how it works. Everything is committed and pushed; nothing is half done.
 
 ## Where things stand (2027-01-01)
-Released: 0.29.0 (versionCode 33): Simu signs out when the account was deleted, and posts refused for good aren't tried again at every start. Before it 0.28.0: banned and blocked people, and posts deleted by staff, stay hidden in Simu. Before it 0.27.0: videos of games that run inside Simu, and a quick way to YouTube. Before it 0.26.0: screenshots can go to Google Photos (a setting, off at first). Before it 0.25.0: memory cards for PS1 and PS2 (Memory cards in the options of a PS1 or PS2 game or console, and under Emulation), with a backup file. Before it 0.24.0: PS2 games inside Simu with the ARMSX2 core, where NetherSX2 isn't installed or the core is picked. Before it 0.23.0: a screenshot button, the Screenshots panel, posts with pictures.
+Released: 0.30.0 (versionCode 34): backup of the saves of all games, by itself while playing, also between two devices. Before it 0.29.0: Simu signs out when the account was deleted, and posts refused for good aren't tried again at every start. Before it 0.28.0: banned and blocked people, and posts deleted by staff, stay hidden in Simu. Before it 0.27.0: videos of games that run inside Simu, and a quick way to YouTube. Before it 0.26.0: screenshots can go to Google Photos (a setting, off at first). Before it 0.25.0: memory cards for PS1 and PS2 (Memory cards in the options of a PS1 or PS2 game or console, and under Emulation), with a backup file. Before it 0.24.0: PS2 games inside Simu with the ARMSX2 core, where NetherSX2 isn't installed or the core is picked. Before it 0.23.0: a screenshot button, the Screenshots panel, posts with pictures.
 
 The owner asked for four things on 2027-01-01, released one by one: A. PS2 inside Simu (0.24.0), B. memory cards for PS1 and PS2 with a backup in Google Drive (0.25.0), C. screenshots to Google Photos (0.26.0), D. recording videos of games (0.27.0). All four are released, and none was tried on a phone.
 
-**In progress, not released: backup of the saves of all games.** On the local branch `backup-all-saves` (not pushed); `docs/BACKUP-PLAN.md` there has the whole design, what is done and what comes next. In short: every device writes only its own two files (A and B, in turns, read back before they count), chosen once in Android's file picker, and only reads the files of other devices, so two devices can't overwrite each other. A folder would be simpler, but Google Drive most likely doesn't allow choosing one (uncertain). Who is newer follows from the checksums of all versions, not from clocks; when both sides changed, the person chooses; what is replaced is kept. States have files of their own and wait for Wi-Fi.
-
-**Never tried on a real device** (an Android emulator doesn't run on this PC): all of 0.21.0 to 0.29.0. What to watch, in this order:
+**Never tried on a real device** (an Android emulator doesn't run on this PC): all of 0.21.0 to 0.30.0. What to watch, in this order:
 0. A PS2 game inside Simu: whether ARMSX2 starts at all, how fast it is, its buttons, a save state.
 1. The screenshot button in a game, and "Screenshot saved" at the bottom right.
 2. The pictures taken at the moment of an achievement, and the one post with the grid after leaving the game.
@@ -27,16 +25,16 @@ The owner asked for four things on 2027-01-01, released one by one: A. PS2 insid
 **Open questions and reminders for the owner:**
 - The request for the new menus (0.21.0) also spoke of "a few other new features". Which ones was never answered.
 - Back up the signing key and `keystore.properties`: without them no update can ever be installed again. Both are only on this PC.
-- Saves in Google Drive: the sync (`Drive.kt`) most likely doesn't work, because it needs the Drive API and with it the Cloud Console, which the owner doesn't want. For memory cards the backup file takes its place (0.25.0, `CardBackup.kt`): Memory cards, Backup, choose a place in Google Drive once. Other saves have no such backup yet.
+- Saves in Google Drive: the old sync (`Drive.kt`) most likely never worked, because it needs the Drive API and with it the Cloud Console, which the owner doesn't want. Since 0.30.0 `SaveBackup.kt` takes its place, for all games; the old page only shows where that sync has worked before (`drive.at`). Nothing of it was deleted.
 - Sink has to show Simu's posts and "now playing": `docs/SINK-PROMPT.md` is the prompt for the Claude that works on Sink.
 
 The move of the posts (0.22.0) is done for the owner's account: both posts of `simu-sink` are in Sink Accounts with the same text and time, and both are still in the old place. To look again, reading only: `https://firestore.googleapis.com/v1/projects/<simu-sink or sink-accounts>/databases/(default)/documents/posts?pageSize=300`.
 
 **What the owner was told last (2027-01-01), and has to do:**
-- Simu 0.29.0 is online, with everything new since 0.24.0, and comes to the phone by itself, or with Settings, About and updates, Check for updates. Everything is pushed, nothing was left running.
+- Simu 0.30.0 is online, with everything new since 0.24.0, and comes to the phone by itself, or with Settings, About and updates, Check for updates. Everything is pushed, nothing was left running.
 - New to try on the phone; Sink Boss passes this list on, and `docs/TESTING.md` has all of it. No answers yet:
   - PS2: start a game with the ARMSX2 core and pick the BIOS file when Simu asks. NetherSX2 stays the default where it is installed.
-  - Memory cards, Backup: choose a place in Google Drive once, and again after Simu was reinstalled. NetherSX2's own cards can't be reached.
+  - Settings, Connections, Backup of your saves: turn on "Saves" and choose Google Drive twice (two files, A and B). After a new install or on a second device: "Use a backup that is there already". NetherSX2's own cards can't be reached.
   - Google Photos: turn it on in Settings, Display and controls, then turn on the folder "Simu" in Google Photos. It shows up there after the first screenshot.
   - Videos: Select and L start and stop one. First a short Super Nintendo game, then PS1 and PS2. X on a video hands it to YouTube.
 - From 0.23.0, also to try: hold Select and press RB in a game; home tab, Screenshots, X posts one; earn an achievement or two, leave the game and answer the question about pictures: one post with the grid. Not answered yet.
@@ -103,7 +101,8 @@ From `PROMPT-IMAGES-ANY-SINK-APP.md` (same folder), for pictures in posts:
 | `Ps2.kt` | PS2 inside Simu: the BIOS, cue sheets for ARMSX2, what to know about each core |
 | `CardFormats.kt` | Reads PS1 and PS2 memory cards, and makes an empty PS1 one |
 | `Cards.kt` | The cards on the device: list, slots, older copies, what happens around a game |
-| `CardBackup.kt` | All cards in one zip, in a file the person chose once (for example in Google Drive) |
+| `CardBackup.kt` | The backup of 0.25.0: all cards in one zip. Goes on until the backup of all saves is turned on; its file can still be brought back |
+| `SaveHistory.kt`, `SaveBackup.kt`, `SavePages.kt` | Backup of the saves of all games: versions on the device and who is ahead; the files, where saves are, other devices; pages, job, question before a game |
 | `CardPages.kt` | The pages for it |
 | `GooglePhotos.kt` | Copies of screenshots in Pictures/Simu, for Google Photos |
 | `native/retroarch/simu_rec.c` | RetroArch hands the picture and sound of a game over to `Recorder.kt` |
@@ -173,6 +172,15 @@ From `PROMPT-IMAGES-ANY-SINK-APP.md` (same folder), for pictures in posts:
 - So: a card in slot 1 of a PS1 is RetroArch's save file for that game (`simu_savefile`). One in slot 2 is copied to `Simu/slot2` before the game and copied back after it (`Cards.put`, `settle`); `card.json` there says what is on the way, also after a crash. When card and copy both changed, both stay. The core's setting for slot 2 is only answered differently while the game runs (`simu_option`), never written. Beetle cores get no slot 2 from Simu. With nothing in the slots nothing is different from before.
 - A card is copied to `Simu/card-backups` before a game and after it when it changed: the newest 10, and the newest one that has saves. Nothing touches a card while RetroArch's process lives.
 - The save sync (`Drive.kt`) needs the Drive API in the Google project behind Simu's sign-in. Nobody has switched that on, and it takes the Cloud Console, which the owner doesn't want: so that sync most likely doesn't work (never seen working). The cards are in it all the same (`ps2-cards`). What does work without it is `CardBackup`: Android's file picker once, and the lasting permission to write to that file. Sink used the same way for its own file in Drive. It was never tried here with Google Drive, nor offline. It counts as written only when reading it back gives the same bytes, and the page says that the Drive app does the uploading.
+- **Backup of all saves** (0.30.0). Files the person chose once in Android's picker, no Drive API. Rules that must stay true:
+  - A device writes only its own files and only reads those of others, so two devices can't overwrite each other. A folder would be simpler, but Google Drive most likely doesn't offer its folders to other apps (an answer from 2019, nothing official found since).
+  - Two files for each kind, A and B, written in turns: a write that breaks off hits the older one. It counts only after reading it back. Drive's upload can't be seen, so the page says "written and checked", never "uploaded".
+  - A file is a zip: `simu-saves.json` first (device, time, each save with its versions and every checksum the device ever had), then `files/<md5>.gz`. The same lies in `Simu/save-history` on the device.
+  - A save is a file, or a folder that belongs together (a PSP save, a PCSX2 folder card).
+  - Who is newer follows from checksums, never from clocks: theirs is in my list: nothing new. Mine is in theirs: they are ahead, and it is offered before the game starts. Neither: both went on, and the person chooses. What is replaced is kept first. A decision is written down for the other device too.
+  - Versions: the 8 newest, one of each of 5 days and 4 weeks before, and always the newest that isn't empty. Save states: 2.
+  - When: after every game and when Simu opens; while a game runs Android wakes `BackupJob` about every 15 minutes, which only takes files that rested for 10 seconds; on mobile data it then only keeps the version on the device. States wait for Wi-Fi.
+  - `backup.id` is in `noBackupFilesDir`: Android copies settings to a new phone, and two devices with one id would ignore each other.
 - Google Photos (`GooglePhotos.kt`): its API needs the Cloud Console and a review, so Simu doesn't use it. Google Photos backs up folders of the device that the person switches on in it ("Back up device folders"). With the setting on, each screenshot is copied once to `Pictures/Simu` and shown to Android's media list. Copies, because Google Photos can delete what it has uploaded to free up space. Simu can't see whether a picture was uploaded, and says so.
 - Recording (`simu_rec.c`, `Recorder.kt`): RetroArch has a place for a recorder, but its own needs FFmpeg, which isn't in the Android build. Simu's takes the core's pictures before they are scaled (cheap), or reads them back from the graphics chip for cores that draw with it and for turned screens (30 in a second; costs the most). Sound comes from the core. So nothing else of the phone is in the video and Android asks no question, which a recording of the screen would do every time. The time in the video is the game's: a pause isn't in it.
 - Android's encoders (H.264, AAC) write to `Simu/videos/.parts/<console>~<game>.rec` piece by piece; `RecFile.finish` makes the MP4 from it without encoding again. After a crash `Videos.finish` does that when Simu is back. The MP4 needs as much space again, so a recording stops when the free space gets close to its size, at 3.5 GB, and when Android reports critical heat.

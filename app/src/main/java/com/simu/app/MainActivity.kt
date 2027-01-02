@@ -166,6 +166,29 @@ class MainActivity : ComponentActivity() {
     }
     private val backupPlace = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri -> if (uri != null) app.store.scope.launch { app.cardBackup.choose(uri) } }
     fun makeBackup() { runCatching { backupPlace.launch(CardBackup.TITLE) }.onFailure { app.store.say("This device has no file picker.") } }
+    private val savesPlace = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        // Written down, because Simu may be closed while the picker is open.
+        val (kind, n, both) = app.store.settings["backup.picking"].split(' ').takeIf { it.size == 3 } ?: return@registerForActivityResult
+        app.store.settings["backup.picking"] = ""
+        val x = app.backups.both.first { it.kind == kind }
+        if (uri != null) app.store.scope.launch {
+            val why = x.choose(n.toInt(), uri)
+            ui { if (why != null) nav.ask = Choose("Not this file", why, Icons.Default.Warning, listOf(Item("Choose again") { makeBackup(x, n.toInt(), both == "1") }, Item("Cancel") {})) else if (both == "1") makeBackup(x, 2, false) else app.store.scope.launch { x.run(always = true) } }
+        } else if (x.on) app.store.scope.launch { x.run(always = true) }
+    }
+    /** both: the second file is asked for right after the first. */
+    fun makeBackup(x: SaveBackup, n: Int, both: Boolean) {
+        app.store.settings["backup.picking"] = "${x.kind} $n ${if (both) 1 else 0}"
+        runCatching { savesPlace.launch(SaveBackup.title(x.kind, n)) }.onFailure { app.store.say("This device has no file picker.") }
+    }
+    private val savesThere = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) app.store.scope.launch {
+        val n = app.backups.both.sumOf { it.link(uris) }
+        // The file of 0.25.0 only had memory cards.
+        val cards = if (n > 0) null else uris.firstNotNullOfOrNull { u -> runCatching { app.cardBackup.bring(contentResolver.openInputStream(u)!!) }.getOrNull() }
+        ui { if (n > 0) nav.open(ListPage("saves")) else nav.ask = Choose("Backup", when (cards) { null -> "Simu couldn't read a backup in that. Is the whole file there, and are you online?"; 0 -> "Every memory card in it is here already."; else -> "${plural(cards, "memory card")} came back." }, Icons.Default.Warning, listOf(Item("OK") {})) }
+    } }
+    fun openBackups() { runCatching { savesThere.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zip-compressed")) }.onFailure { app.store.say("This device has no file picker.") } }
+
     /** Any file: its name, and how to read it. */
     fun pickFile(use: (String, () -> java.io.InputStream) -> Unit) = pick("*/*") { uri ->
         val name = runCatching { contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }.getOrNull() ?: uri.lastPathSegment.orEmpty()
@@ -335,7 +358,8 @@ class MainActivity : ComponentActivity() {
     /** Before the first PSP game: what was played in the PPSSPP app goes on here. */
     private fun saves(g: Game) { if (app.emulators.chosen(g) != RetroFiles.PSP || app.store.settings.on(PspSaves.DONE)) started(g) else bringSaves(this, null, g) { started(g) } }
     /** The memory cards are put in before a PS1 or PS2 game, and copied. */
-    private fun started(g: Game) {
+    private fun started(g: Game) = if (Emulators.ALONE.any { it.id == app.emulators.chosen(g) && it.id != Emulators.PPSSPP.id }) withCards(g) else newerSaves(this, g) { withCards(g) }
+    private fun withCards(g: Game) {
         val with = app.emulators.chosen(g)
         if (g.system !in Cards.SYSTEMS || Emulators.ALONE.any { it.id == with }) return go(g, null)
         app.store.scope.launch {

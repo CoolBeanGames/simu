@@ -104,6 +104,8 @@ private fun older(a: MainActivity, c: Card, all: List<CardCopy>) {
 private fun backupItem(a: MainActivity, s: CardBackup.State): Item {
     val b = a.app.cardBackup
     val last = if (b.at > 0) "Written to “${b.name}” ${moment(b.at)}" else ""
+    if (a.app.backups.saves.on) return Item("Backup", "Your cards are in the backup of all saves", "On") { a.nav.open(ListPage("backup")) }
+    if (!b.on) return Item("Backup", "Your cards and the saves of all other games, for example in your Google Drive", "Off") { a.nav.open(ListPage("backup")) }
     return Item("Backup", if (!b.on) "Off. All cards in one file, for example in your Google Drive" else if (s.busy) "Writing" else s.problem?.let { "$it${if (last.isEmpty()) "" else "\nBefore: $last"}" } ?: last, if (!b.on) "" else if (s.problem != null) "!" else if (s.busy) "…" else "On") { backup(a) }
 }
 

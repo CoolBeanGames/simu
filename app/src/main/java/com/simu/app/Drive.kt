@@ -104,7 +104,9 @@ class DriveSync(private val ctx: Context, private val store: Store, private val 
     private val lock = Mutex()
     private val _state = MutableStateFlow(DriveState(at = store.settings["drive.at"].toLongOrNull() ?: 0))
     val state: StateFlow<DriveState> = _state
-    val on get() = store.settings.on("drive")
+    /** It needs Google's Cloud Console, which Simu doesn't use. Only where it has worked before is it still shown and run; for all others there is the backup (SaveBackup). */
+    val works get() = (store.settings["drive.at"].toLongOrNull() ?: 0) > 0
+    val on get() = works && store.settings.on("drive")
     private val request = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/drive.file"))).build()
 
     fun folders(): Map<String, File> = FOLDERS.associate { f -> f.id to File(store.settings["save.${f.id}"].ifEmpty { f.path }) }.filterKeys { store.settings.on("sync.$it", FOLDERS.first { f -> f.id == it }.default) }

@@ -59,7 +59,7 @@ service cloud.firestore {
     // runs. Show it only while on is true and at is less than 4 hours ago: a device that is switched off can't say it ended.
     match /playing/{handle} {
       allow read: if true;
-      allow create, update: if owns(handle)
+      allow create, update: if owns(handle) && !removed(handle)
         && request.resource.data.keys().hasOnly(['user', 'app', 'title', 'detail', 'at', 'on', 'ts'])
         && request.resource.data.user == handle
         && request.resource.data.app is string && request.resource.data.app.matches('^[a-z0-9_]{1,20}$')
@@ -73,7 +73,7 @@ service cloud.firestore {
 
     match /progress/{handle} {
       allow read: if owns(handle);
-      allow create, update: if owns(handle)
+      allow create, update: if owns(handle) && !removed(handle)
         && request.resource.data.keys().hasOnly(['apps'])
         && request.resource.data.apps is map
         && request.resource.data.apps.size() <= 10;
@@ -82,7 +82,7 @@ service cloud.firestore {
 
     // ---- Posts, comments and likes of every Sink app (from sinkme.app, 2027-01). Before, each app's own project had them. ----
     //  posts/{handle-id}     { user, text, at, ts, app, kind, title, detail }  app = where it was written ("sink", "pod", "simu", "web");
-    //                        kind, title and detail as in Simu's posts. Written again under the same id = an edited post.
+    //                        kind, title and detail as in Simu's posts; stars and game only with kind "review". Written again under the same id = an edited post.
     //  comments/{handle-id}  { user, on, text, at, ts, app }  on = what it's about, the same keys as in Sink
     //  likes/{handle}        { user, items, ts }  one list for all apps: add and take out single items, never send a whole list
     //  deleted/{handle}      { user, posts, comments, ts }  ids deleted by their owner, so no app shows or moves them again
@@ -216,17 +216,28 @@ service cloud.firestore {
       return existsAfter(moderated(user)) && idOf(doc, user) in getAfter(moderated(user)).data.get(field, []);
     }
 
+    // A review of a game: stars, the game's key, and an id made of it ("-2" and so on after deleting one). Nothing else has those two fields.
+    function reviewOk(d, id) {
+      return d.get('kind', '') == 'review'
+        ? d.keys().hasAll(['stars', 'game', 'title']) && d.title.size() > 0
+          && d.stars is int && d.stars >= 1 && d.stars <= 5
+          && d.game is string && d.game.matches('^([a-z0-9]{1,80}|x-[0-9a-f]{32})$')
+          && id.matches('^' + d.user + '-review-' + d.game + '(-([2-9]|[1-9][0-9]{1,2}))?$')
+        : !d.keys().hasAny(['stars', 'game']);
+    }
+
     match /posts/{postId} {
       allow read: if true;
       allow create, update: if owns(request.resource.data.user) && !removed(request.resource.data.user) && !banned(request.resource.data.user)
         && ownId(postId, request.resource.data.user) && !listed(request.resource.data.user, 'posts', idOf(postId, request.resource.data.user))
-        && request.resource.data.keys().hasOnly(['user', 'text', 'at', 'ts', 'app', 'kind', 'title', 'detail'])
+        && request.resource.data.keys().hasOnly(['user', 'text', 'at', 'ts', 'app', 'kind', 'title', 'detail', 'stars', 'game'])
         && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 1000
         && request.resource.data.at is int
         && appId(request.resource.data)
-        && (!('kind' in request.resource.data) || request.resource.data.kind in ['play', 'achievements', 'trophy'])
+        && (!('kind' in request.resource.data) || request.resource.data.kind in ['play', 'achievements', 'trophy', 'review'])
         && (!('title' in request.resource.data) || (request.resource.data.title is string && request.resource.data.title.size() <= 200))
         && (!('detail' in request.resource.data) || (request.resource.data.detail is string && request.resource.data.detail.size() <= 100))
+        && reviewOk(request.resource.data, postId)
         && request.resource.data.ts == request.time;
       allow delete: if request.auth != null && (resource == null || owns(resource.data.user) || (removed(resource.data.user) && owns('haptic')) || goneNow(resource.data.user, 'posts', postId));
     }

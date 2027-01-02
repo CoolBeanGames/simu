@@ -298,10 +298,13 @@ object Psp {
         return read(f.first * 2048L, f.second.coerceIn(20, 65536))
     }
 
-    private fun sfo(b: ByteArray): String? {
+    /** What the game calls its save, from the PARAM.SFO in the save's folder. */
+    fun saveTitle(folder: File): String? = runCatching { File(folder, "PARAM.SFO").takeIf { it.length() in 20..65536 }?.readBytes()?.let { sfo(it, "TITLE") } }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+
+    private fun sfo(b: ByteArray, key: String = "DISC_ID"): String? {
         val x = le(b)
         if (x.getInt(0) != 0x46535000) return null
         fun text(o: Int) = String(b, o, b.size - o, Charsets.UTF_8).substringBefore('\u0000')
-        return (0 until x.getInt(16)).map { 20 + it * 16 }.firstOrNull { text(x.getInt(8) + x.getShort(it)) == "DISC_ID" }?.let { text(x.getInt(12) + x.getInt(it + 12)) }
+        return (0 until x.getInt(16)).map { 20 + it * 16 }.firstOrNull { text(x.getInt(8) + x.getShort(it)) == key }?.let { text(x.getInt(12) + x.getInt(it + 12)) }
     }
 }

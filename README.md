@@ -14,7 +14,8 @@ Your games on Android, styled after the Xbox 360's NXE dashboard. It lists the g
 - **File names** below the titles, so you see region and version. Can be turned off.
 - **Batteries:** the device, a wireless gamepad and Bluetooth headphones, in the corner of every screen.
 - **Your own touch:** a song per game that plays while it is in front, and a picture per system.
-- **Optional:** save sync with Google Drive, an FTP server for copying games, use as home screen.
+- **Backup of your saves:** of all games, by itself while you play, in files you choose once, for example in your Google Drive. With older versions, for a new phone, and between two devices: a newer save is offered before the game starts and never replaces yours silently.
+- **Optional:** an FTP server for copying games, use as home screen.
 - A start video plays when Simu is opened fresh; any button or a tap skips it.
 - Everything works with a gamepad or by touch. Always in landscape.
 

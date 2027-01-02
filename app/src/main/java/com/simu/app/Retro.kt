@@ -151,6 +151,7 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
 
     fun system() = folder("system_directory", "system")
     fun saves() = folder("savefile_directory", "saves")
+    fun states() = folder("savestate_directory", "states")
     /** Where it keeps the settings of its cores. */
     fun options() = folder("rgui_config_directory", "config")
     private fun folder(key: String, name: String) = File(read(runCatching { config.readLines() }.getOrDefault(emptyList()), key).takeIf { it.startsWith("/") } ?: @Suppress("DEPRECATION") "${Environment.getExternalStorageDirectory()}/RetroArch/$name")
