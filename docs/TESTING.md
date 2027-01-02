@@ -1,6 +1,6 @@
-# Testing 0.11.0 to 0.25.0
+# Testing 0.11.0 to 0.26.0
 
-Simu updates itself: Settings, About and updates, Check for updates. It should say 0.25.0.
+Simu updates itself: Settings, About and updates, Check for updates. It should say 0.26.0.
 
 The database rules are published already. Don't publish `accounts.rules` from an older Simu: it would switch off posting for every Sink app.
 
@@ -28,6 +28,13 @@ The database rules are published already. Don't publish `accounts.rules` from an
 - The first start downloads the core and its files (about 12 MB).
 - Your phone is on the low side for GameCube. If a game is slow: RetroArch's menu, Core options, Graphics, Internal Resolution 1x, and Shader Compilation "Async (Skip Rendering)".
 - A Wii disc gives a message instead of starting.
+
+## Screenshots in Google Photos (0.26.0)
+Never tried with the Google Photos app.
+- Settings, Display and controls, Google Photos, Turn on. Take a screenshot in a game and close the game.
+- In Google Photos: your picture at the top, Photos settings, Backup, Back up device folders. Is “Simu” there? Turn it on. The names of these menus change from time to time: are they still right in Simu's text?
+- Does the screenshot arrive at photos.google.com?
+- Delete a screenshot in Simu: its copy in Pictures/Simu goes too, and the one in Google Photos stays.
 
 ## Memory cards (0.25.0)
 Never tried on a phone: the cards themselves (only cards made in the tests), RetroArch with a card in a slot, and the backup in Google Drive.

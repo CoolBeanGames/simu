@@ -180,6 +180,7 @@ open class App : Application() {
     lateinit var posts: Posts
     lateinit var pictures: Pictures
     lateinit var shots: Screenshots
+    lateinit var photos: PhotoCopies
     lateinit var wins: Wins
     lateinit var updater: Updater
     lateinit var music: Music
@@ -230,7 +231,8 @@ open class App : Application() {
         playing = NowPlaying(store, account, a, ::entry)
         posts = Posts(this, store, account, o, a)
         pictures = Pictures(this, store, account, posts, http, pictureServer())
-        shots = Screenshots(store, RetroFiles.screenshots(), art::nameOf)
+        photos = PhotoCopies(this, store, RetroFiles.screenshots())
+        shots = Screenshots(store, RetroFiles.screenshots(), photos::deleted, art::nameOf)
         wins = Wins(this, store, posts, pictures)
         emulators.onOutside = wins::outside
         diamonds.onNew = posts::diamond
@@ -304,7 +306,7 @@ open class App : Application() {
         if (emulators.running() != null) return      // its game goes on
         emulators.retro.adopt()
         val played = emulators.ended()
-        store.scope.launch { if (hasFiles(this@App)) { cards.played(); cardBackup.run() } }
+        store.scope.launch { if (hasFiles(this@App)) { photos.run(); cards.played(); cardBackup.run() } }
         val now = System.currentTimeMillis()
         if (!played && now - refreshed < 10 * 60_000) return
         refreshed = now

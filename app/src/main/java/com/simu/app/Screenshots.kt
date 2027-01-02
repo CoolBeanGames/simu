@@ -77,7 +77,7 @@ fun chooseShotButtons(a: MainActivity) {
 class Shot(val file: File, val system: String, val title: String, val draft: String? = null) { val at = file.lastModified() }
 
 /** What the person took in games. The pictures lie on the shared storage, in Simu/screenshots, a folder for each console: RetroArch writes them there (RetroFiles.configure). */
-class Screenshots(private val store: Store, private val dir: File, private val name: (Game) -> String) {
+class Screenshots(private val store: Store, private val dir: File, private val gone: (File) -> Unit, private val name: (Game) -> String) {
     private val _all = MutableStateFlow<List<Shot>>(emptyList())
     val all: StateFlow<List<Shot>> = _all
     /** Not on the main thread. */
@@ -90,7 +90,7 @@ class Screenshots(private val store: Store, private val dir: File, private val n
         val stem = f.nameWithoutExtension.replace(DATE, "").replace(CHEEVO, "")
         return Shot(f, system, if (Systems[system] != null) name(Game(system, "", "$stem.x")) else titleOf(stem))
     }
-    fun delete(s: Shot): Boolean = (s.file.delete() || !s.file.exists()).also { look() }
+    fun delete(s: Shot): Boolean = (s.file.delete() || !s.file.exists()).also { if (it) gone(s.file); look() }
 
     companion object {
         /** What RetroArch puts behind the name of the game. */
@@ -175,9 +175,10 @@ private fun status(k: Kept, s: Shot) = s.draft?.let { k.drafts[it] }?.let { if (
 private fun shotMenu(a: MainActivity, s: Shot) {
     a.nav.ask = Choose(s.title, listOf(Systems[s.system]?.name.orEmpty(), moment(s.at)).filter(String::isNotEmpty).joinToString(" · "), Icons.Default.PhotoCamera, listOfNotNull(
         Item(if (s.draft != null) "Its post" else "Post", "To your feed, for everyone to see") { post(a, s) },
-        if (s.system.isEmpty() && s.draft != null) null else Item("Delete", "Removes the screenshot from this device") { a.nav.ask = Choose("Delete this screenshot?", "It can't be undone. A post with it stays.", Icons.Default.Warning, listOf(Item("Cancel") {}, Item("Delete") { a.app.store.scope.launch { if (!a.app.shots.delete(s)) a.app.store.say("The screenshot couldn't be deleted.") } })) },
+        if (s.system.isEmpty() && s.draft != null) null else Item("Delete", "Removes the screenshot from this device") { a.nav.ask = Choose("Delete this screenshot?", "It can't be undone. A post with it stays." + if (a.app.photos.on) " What Google Photos has uploaded stays there too." else "", Icons.Default.Warning, listOf(Item("Cancel") {}, Item("Delete") { a.app.store.scope.launch { if (!a.app.shots.delete(s)) a.app.store.say("The screenshot couldn't be deleted.") } })) },
         head("In games"),
         shotItem(a, a.app.store.settings[ShotButtons.KEY]),
+        photosItem(a),
     ))
 }
 
