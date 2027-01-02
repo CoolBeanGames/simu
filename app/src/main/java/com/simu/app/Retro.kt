@@ -35,6 +35,14 @@ object Retro {
     external fun shot(mask: Int)
     /** Where a picture of every achievement goes; before it starts. Without it none are taken. */
     external fun won(dir: ByteArray)
+    /** The buttons that start and stop a recording; before it starts. */
+    external fun rec(mask: Int)
+    /** For Recorder, on its thread: waits for 1 a picture, 2 sound, 3 both; -1 when it is over. */
+    external fun recWait(number: Int, ms: Int): Int
+    external fun recSize(): IntArray
+    external fun recSound(to: java.nio.ByteBuffer, room: Int): Int
+    external fun recPicture(y: java.nio.ByteBuffer, u: java.nio.ByteBuffer, v: java.nio.ByteBuffer, w: Int, h: Int, line: Int, colorLine: Int, colorStep: Int): Long
+    external fun recStop(number: Int)
     /** Memory cards (Cards.Slots); before it starts, blank for what stays as it is: the file of the save, the folder the core gets for saves, and one core setting with its value. */
     external fun cards(save: ByteArray, folder: ByteArray, key: ByteArray, value: ByteArray)
 
@@ -51,6 +59,8 @@ object RetroLink {
     /** Files: the button setup of the game and that of its console, there or not, and where the core's names of the buttons go. */
     const val BUTTONS = "simu.buttons"
     const val CARDS = "simu.cards"
+    /** For a recording: the folder of all videos, the console, the name of the game's file. */
+    const val VIDEO = "simu.video"
     const val CLOSE = "com.simu.app.CLOSE"
 
     /** There while RetroArch is open, with the name of the game in it; blank for its settings. */
@@ -77,6 +87,8 @@ data class RetroPage(
     val diamond: Int = 0, val diamondId: Int = 0, val diamondTitle: String = "",
     /** The achievements earned since then. How many screenshots were taken, and the file of the newest; blank when it couldn't be saved. */
     val won: List<Win> = emptyList(), val shots: Int = 0, val shot: String = "",
+    /** The number of the recording that runs, or 0; how often one couldn't start. */
+    val rec: Int = 0, val recFails: Int = 0,
 ) {
     companion object {
         fun of(json: String): RetroPage {
@@ -90,7 +102,7 @@ data class RetroPage(
                 o.optString("states"), if (o.has("slot")) o.getInt("slot") else null, on("slots"),
                 o.optJSONArray("pad")?.let { p -> List(p.length()) { p.getString(it) } }.orEmpty(),
                 o.optInt("diamond"), o.optInt("diamondId"), o.optString("diamondTitle"),
-                o.optJSONArray("won")?.objects()?.map(Win::of).orEmpty(), o.optInt("shots"), o.optString("shot"),
+                o.optJSONArray("won")?.objects()?.map(Win::of).orEmpty(), o.optInt("shots"), o.optString("shot"), o.optInt("rec"), o.optInt("recFails"),
             )
         }
     }
@@ -305,7 +317,7 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
             .putExtra("EXTERNAL", (ctx.getExternalFilesDir(null) ?: ctx.filesDir).path)
             .putExtra(RetroLink.TITLE, title)
             .putExtra(RetroLink.WAY, way)
-            .apply { if (rom != null) putExtra("ROM", rom) }
+            .apply { if (rom != null) { putExtra("ROM", rom); putExtra(RetroLink.VIDEO, arrayOf(videos().path, system.ifEmpty { "other" }, File(rom).nameWithoutExtension)) } }
     }
 
     companion object {
@@ -314,6 +326,7 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
         const val PSP = "ppsspp"
         /** On the shared storage: the pictures are the person's, and stay when Simu goes. */
         @Suppress("DEPRECATION") fun screenshots() = File(Environment.getExternalStorageDirectory(), "Simu/screenshots")
+        @Suppress("DEPRECATION") fun videos() = File(Environment.getExternalStorageDirectory(), "Simu/videos")
         private const val SHOTS = "states.pictures"
         const val DOLPHIN = "dolphin"
         /** Files some cores want in RetroArch's system folder: fonts, and what they know about single games. last is unpacked at the end, so it tells that all are there. */

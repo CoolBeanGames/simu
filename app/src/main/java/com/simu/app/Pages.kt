@@ -587,6 +587,7 @@ private fun apps(a: MainActivity, sys: GameSystem): List<Item> = a.app.run {
             flip("Swap A and B", "In Simu's menus. Also X and Y. For controllers with the Nintendo layout", "swap", false),
             Item("Controls in games", "Which button does what, for each console. Single games have their own in their options") { a.nav.open(ListPage("controls")) },
             shotItem(a, settings[ShotButtons.KEY].orEmpty()),
+            recItem(a),
             photosItem(a),
             flip("Music", "Plays while Simu is open, and stops for games and other music", "music", true).let { x -> Item(x.title, x.detail, x.value) { x.onClick!!(); app.music.update(asked = true) } },
             Item("Music volume", value = (Music.LEVELS[settings["music.level"].orEmpty()] ?: Music.LEVELS.getValue("")).first) {

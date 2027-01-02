@@ -75,6 +75,12 @@ static won_t *wins;                  /* achievements earned since the start */
 static int win_count;
 static uint32_t shot_mask;           /* the buttons that take a screenshot together, by RetroPad's numbers; 0: none */
 static bool shot_done;               /* this press has taken one already */
+static uint32_t rec_mask;            /* the same for starting and stopping a video (simu_rec.c) */
+static bool rec_done;
+static int rec_fails;                /* how often that didn't work */
+extern bool simu_rec_on(void), simu_rec_toggle(void);
+extern int simu_rec_session(void);
+extern void simu_rec_look(void);
 static char won_dir[PATH_MAX_LENGTH];/* where pictures of achievements go; empty: none are taken */
 
 /* ---- Writing JSON ---- */
@@ -239,6 +245,10 @@ static void build(buf_t *b, retro_time_t now)
       num(b, "diamondId", (long)diamond_id);
       str(b, "diamondTitle", diamond_title);
    }
+   if (simu_rec_on())
+      num(b, "rec", simu_rec_session());
+   if (rec_fails)
+      num(b, "recFails", rec_fails);
    if (win_count)
    {
       int i;
@@ -377,20 +387,32 @@ void simu_won(unsigned id, const char *title, const char *game)
 }
 
 /* The person's buttons for a screenshot, held together. */
-static void look_for_shot(const input_bits_t *held)
+static bool pressed(uint32_t mask, bool *done, const input_bits_t *held)
 {
    unsigned i;
-   if (!shot_mask)
-      return;
+   if (!mask)
+      return false;
    for (i = 0; i <= RETRO_DEVICE_ID_JOYPAD_R3; i++)
-      if ((shot_mask >> i & 1) && !BIT256_GET_PTR(held, i))
+      if ((mask >> i & 1) && !BIT256_GET_PTR(held, i))
       {
-         shot_done = false;
-         return;
+         *done = false;
+         return false;
       }
-   if (shot_done)
+   if (*done)
+      return false;
+   *done = true;
+   return true;
+}
+static void look_for_shot(const input_bits_t *held)
+{
+   if (pressed(rec_mask, &rec_done, held) && !alive() && playing())
+   {
+      if (!simu_rec_toggle())
+         rec_fails++;
+      dirty = true;
+   }
+   if (!pressed(shot_mask, &shot_done, held))
       return;
-   shot_done = true;
    if (!alive() && playing() && !command_event(CMD_EVENT_TAKE_SCREENSHOT, NULL))
       simu_shot("");
 }
@@ -471,6 +493,7 @@ bool simu_remap(int which)
 /* Once per frame, before anything else. */
 void simu_pump(void)
 {
+   simu_rec_look();
    if (!alive())
       pending = MENU_ACTION_NOOP;          /* it came too late */
    if (back && !*way)
@@ -687,6 +710,7 @@ JNIEXPORT void JNICALL Java_com_simu_app_Retro_remap(JNIEnv *env, jobject self, 
 
 /* Before RetroArch starts: the buttons that take a screenshot, and where pictures of achievements go. */
 JNIEXPORT void JNICALL Java_com_simu_app_Retro_shot(JNIEnv *env, jobject self, jint mask) { shot_mask = (uint32_t)mask; }
+JNIEXPORT void JNICALL Java_com_simu_app_Retro_rec(JNIEnv *env, jobject self, jint mask) { rec_mask = (uint32_t)mask; }
 JNIEXPORT void JNICALL Java_com_simu_app_Retro_won(JNIEnv *env, jobject self, jbyteArray path)
 {
    jsize n = (*env)->GetArrayLength(env, path);

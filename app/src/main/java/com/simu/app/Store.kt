@@ -181,6 +181,7 @@ open class App : Application() {
     lateinit var pictures: Pictures
     lateinit var shots: Screenshots
     lateinit var photos: PhotoCopies
+    lateinit var videos: Videos
     lateinit var wins: Wins
     lateinit var updater: Updater
     lateinit var music: Music
@@ -221,6 +222,7 @@ open class App : Application() {
         buttons = ButtonSetups(this)
         emulators = Emulators(this, store, RetroFiles(this, store, ::download), buttons)
         psp = PspSaves(this, store, emulators.retro)
+        videos = Videos(this, store, RetroFiles.videos(), emulators::busy)
         cards = Cards(this, store, emulators.retro, emulators::busy)
         cardBackup = CardBackup(this, store, cards, ::backupPlace)
         drive = DriveSync(this, store, http)
@@ -232,7 +234,7 @@ open class App : Application() {
         posts = Posts(this, store, account, o, a)
         pictures = Pictures(this, store, account, posts, http, pictureServer())
         photos = PhotoCopies(this, store, RetroFiles.screenshots())
-        shots = Screenshots(store, RetroFiles.screenshots(), photos::deleted, art::nameOf)
+        shots = Screenshots(store, RetroFiles.screenshots(), RetroFiles.videos(), photos::deleted, art::nameOf)
         wins = Wins(this, store, posts, pictures)
         emulators.onOutside = wins::outside
         diamonds.onNew = posts::diamond
@@ -306,7 +308,7 @@ open class App : Application() {
         if (emulators.running() != null) return      // its game goes on
         emulators.retro.adopt()
         val played = emulators.ended()
-        store.scope.launch { if (hasFiles(this@App)) { photos.run(); cards.played(); cardBackup.run() } }
+        store.scope.launch { if (hasFiles(this@App)) { photos.run(); cards.played(); videos.finish(); cardBackup.run() } }
         val now = System.currentTimeMillis()
         if (!played && now - refreshed < 10 * 60_000) return
         refreshed = now

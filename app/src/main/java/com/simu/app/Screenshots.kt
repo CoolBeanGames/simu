@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
@@ -23,6 +24,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,19 +56,26 @@ object ShotButtons {
 
 fun shotItem(a: MainActivity, now: String) = Item("Screenshot button", "In games. The pictures are in Screenshots on the home tab", ShotButtons.names(ShotButtons.of(now), a.pad.value.names)) { chooseShotButtons(a) }
 
-fun chooseShotButtons(a: MainActivity) {
+fun chooseShotButtons(a: MainActivity) = chooseButtons(a, false)
+/** rec: those for videos. */
+fun chooseButtons(a: MainActivity, rec: Boolean) {
     a.lookAtPad()
     val store = a.app.store
+    val normal = if (rec) RecButtons.NORMAL else ShotButtons.NORMAL
+    val what = if (rec) "videos" else "screenshots"
     fun set(b: Set<Int>) {
         ShotButtons.problem(b)?.let { return store.say(it) }
-        store.settings[ShotButtons.KEY] = ShotButtons.text(b)
-        store.say(if (b.isEmpty()) "No button takes screenshots now." else "${ShotButtons.names(b, a.pad.value.names)} takes screenshots, from the next game you start.")
+        if (RecButtons.clash(b, if (rec) ShotButtons.of(store.settings[ShotButtons.KEY]) else RecButtons.of(store.settings))) return store.say(if (rec) "These take screenshots already. Choose others." else "These record videos already. Choose others.")
+        // The normal video buttons depend on those for screenshots: what they are now stays.
+        if (!rec && store.settings[RecButtons.KEY].isEmpty()) store.settings[RecButtons.KEY] = ShotButtons.text(RecButtons.of(store.settings))
+        store.settings[if (rec) RecButtons.KEY else ShotButtons.KEY] = ShotButtons.text(b)
+        store.say(if (b.isEmpty()) "No button ${if (rec) "records" else "takes"} $what now." else "${ShotButtons.names(b, a.pad.value.names)} ${if (rec) "records" else "takes"} $what, from the next game you start.")
     }
     fun press(title: String, then: (Int) -> Unit) { if (PadMap.connected()) a.nav.ask = Press(title, "On your gamepad.", heard = then) else store.say("Connect a gamepad first.") }
-    a.nav.ask = Choose("Screenshot button", "The game hears these buttons too, so choose some it doesn't need.", Icons.Default.PhotoCamera, listOf(
+    a.nav.ask = Choose(if (rec) "Video button" else "Screenshot button", "The game hears these buttons too, so choose some it doesn't need.", Icons.Default.PhotoCamera, listOf(
         Item("Two buttons together", "Hold the first and press the second") { press("Press the first button") { x -> press("Now the second one") { y -> set(setOf(x, y)) } } },
         Item("One button") { press("Press the button") { set(setOf(it)) } },
-        Item(ShotButtons.names(ShotButtons.NORMAL, a.pad.value.names), "As normal") { set(ShotButtons.NORMAL) },
+        Item(ShotButtons.names(normal, a.pad.value.names), "As normal") { set(normal) },
         Item("Off") { set(emptySet()) },
     ))
 }
@@ -74,23 +83,24 @@ fun chooseShotButtons(a: MainActivity) {
 // ---- The folder ----
 
 /** A screenshot. draft: its post, when it waits; then the picture may be the only thing left. */
-class Shot(val file: File, val system: String, val title: String, val draft: String? = null) { val at = file.lastModified() }
+class Shot(val file: File, val system: String, val title: String, val draft: String? = null) { val at = file.lastModified(); val video get() = file.extension == "mp4"; val picture get() = if (video) RecFile.picture(file) else file }
 
 /** What the person took in games. The pictures lie on the shared storage, in Simu/screenshots, a folder for each console: RetroArch writes them there (RetroFiles.configure). */
-class Screenshots(private val store: Store, private val dir: File, private val gone: (File) -> Unit, private val name: (Game) -> String) {
+class Screenshots(private val store: Store, private val dir: File, private val videos: File, private val gone: (File) -> Unit, private val name: (Game) -> String) {
     private val _all = MutableStateFlow<List<Shot>>(emptyList())
     val all: StateFlow<List<Shot>> = _all
     /** Not on the main thread. */
     fun look() {
         val ends = setOf("png", "jpg", "jpeg")
-        _all.value = dir.walkTopDown().maxDepth(3).onEnter { !it.name.startsWith(".") }.filter { it.isFile && it.extension.lowercase() in ends && it.length() > 0 }.map(::shot).sortedByDescending { it.at }.toList()
+        _all.value = dir.walkTopDown().maxDepth(3).onEnter { !it.name.startsWith(".") }.filter { it.isFile && it.extension.lowercase() in ends && it.length() > 0 }.map { shot(it, dir) }.toList().plus(
+            videos.walkTopDown().maxDepth(3).onEnter { !it.name.startsWith(".") }.filter { it.isFile && it.extension == "mp4" && it.length() > 0 }.onEach(RecFile::thumb).map { shot(it, videos) }).sortedByDescending { it.at }
     }
-    private fun shot(f: File): Shot {
+    private fun shot(f: File, dir: File): Shot {
         val system = f.relativeTo(dir).invariantSeparatorsPath.substringBefore('/', "")
         val stem = f.nameWithoutExtension.replace(DATE, "").replace(CHEEVO, "")
         return Shot(f, system, if (Systems[system] != null) name(Game(system, "", "$stem.x")) else titleOf(stem))
     }
-    fun delete(s: Shot): Boolean = (s.file.delete() || !s.file.exists()).also { if (it) gone(s.file); look() }
+    fun delete(s: Shot): Boolean = (s.file.delete() || !s.file.exists()).also { if (it) { if (s.video) s.picture.delete() else gone(s.file) }; look() }
 
     companion object {
         /** What RetroArch puts behind the name of the game. */
@@ -103,13 +113,15 @@ data object ShotsPage : Page { override val key get() = "shots" }
 /** One of them, large. Which one is the page's own selection. */
 data object ShotPage : Page { override val key get() = "shot" }
 
+private fun counted(all: List<Shot>) = all.count { it.video }.let { v -> listOfNotNull(if (v < all.size) plural(all.size - v, "picture") else null, if (v > 0) plural(v, "video") else null).joinToString(", ") }
+
 @Composable fun shotsTile(a: MainActivity): Tile {
     val all by a.app.shots.all.collectAsStateWithLifecycle()
     val settings by a.app.store.settings.all.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { a.app.shots.look() } }
     val buttons = ShotButtons.of(settings[ShotButtons.KEY].orEmpty())
     val how = if (buttons.isEmpty()) "Take one from the menu in a game" else "Press ${ShotButtons.names(buttons, a.pad.value.names)} in a game"
-    return Tile("Screenshots", if (all.isEmpty()) how else plural(all.size, "picture"), Color(0xFF16697A), Icons.Default.PhotoCamera, all.firstOrNull()?.file, more = if (all.isEmpty()) "" else "Newest: ${all[0].title}") { a.nav.open(ShotsPage) }
+    return Tile("Screenshots", if (all.isEmpty()) how else counted(all), Color(0xFF16697A), Icons.Default.PhotoCamera, all.firstOrNull()?.picture, more = if (all.isEmpty()) "" else "Newest: ${all[0].title}") { a.nav.open(ShotsPage) }
 }
 
 /** The screenshots, and the posts that wait although their screenshot was deleted. */
@@ -141,8 +153,8 @@ private fun status(k: Kept, s: Shot) = s.draft?.let { k.drafts[it] }?.let { if (
             Pad.RIGHT -> sel.intValue = (sel.intValue + 1).coerceIn(0, maxOf(0, all.lastIndex))
             Pad.L -> sel.intValue = maxOf(0, sel.intValue - 5)
             Pad.R -> sel.intValue = (sel.intValue + 5).coerceIn(0, maxOf(0, all.lastIndex))
-            Pad.A -> if (!large && at != null) a.nav.open(ShotPage)
-            Pad.X -> at?.let { post(a, it) }
+            Pad.A -> if (at?.video == true && large) playVideo(a, at) else if (!large && at != null) a.nav.open(ShotPage)
+            Pad.X -> at?.let { if (it.video) youtube(a, it) else post(a, it) }
             Pad.START -> if (at != null) shotMenu(a, at) else chooseShotButtons(a)
             Pad.B -> a.nav.back()
             else -> Unit
@@ -159,25 +171,28 @@ private fun status(k: Kept, s: Shot) = s.draft?.let { k.drafts[it] }?.let { if (
             }
         } else {
             if (!large) T(at.title, 18.sp, weight = FontWeight.Medium)
-            T(listOf(Systems[at.system]?.name.orEmpty(), moment(at.at), status(kept, at)).filter(String::isNotEmpty).joinToString(" · "), 13.sp, look.dim)
-            if (large) Picture(at.file, Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black).testTag("large"), true)
+            T(listOf(Systems[at.system]?.name.orEmpty(), moment(at.at), if (at.video) "Video" else "", status(kept, at)).filter(String::isNotEmpty).joinToString(" · "), 13.sp, look.dim)
+            if (large) Picture(at.picture, Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black).testTag("large"), true)
             else Deck(all.size, sel, 16 / 9f, Modifier.weight(1f).fillMaxWidth().padding(top = 8.dp), { a.nav.open(ShotPage) }, { all.getOrNull(it)?.title.orEmpty() }, { all.getOrNull(it)?.let { s -> shotMenu(a, s) } }) { i ->
                 all.getOrNull(i)?.let { s -> Glass(Color(0xFF15191A)) {
-                    Picture(s.file, Modifier.matchParentSize().padding(3.dp).clip(RoundedCornerShape(4.dp)))
+                    if (s.video) Icon(Icons.Default.Videocam, "Video", Modifier.align(Alignment.TopStart).padding(10.dp).size(26.dp).clip(CircleShape).background(Color.Black.copy(alpha = .6f)).padding(5.dp).zIndex(1f), Color.White)
+                    Picture(s.picture, Modifier.matchParentSize().padding(3.dp).clip(RoundedCornerShape(4.dp)))
                     status(kept, s).let { if (it.isNotEmpty()) T(it, 12.sp, Color.White, FontWeight.SemiBold, modifier = Modifier.align(Alignment.TopEnd).padding(10.dp).clip(CircleShape).background(if (it == "Posted") Color(0xFF4F9410) else if (it == "Not posted") Color(0xFFB4541A) else Color(0xFF1F72C4)).padding(horizontal = 10.dp, vertical = 3.dp)) }
                 } }
             }
         }
-        Hints(*listOfNotNull(if (at != null && !large) Pad.A to "View" else null, Pad.B to "Back", if (at != null) Pad.X to if (!open) "Posting is off" else if (at.draft != null) "Its post" else "Post" else null, Pad.START to if (at != null) "Options" else "Screenshot button").toTypedArray())
+        Hints(*listOfNotNull(if (at != null && !large) Pad.A to "View" else if (at?.video == true) Pad.A to "Play" else null, Pad.B to "Back", if (at != null) Pad.X to if (at.video) "Upload to YouTube" else if (!open) "Posting is off" else if (at.draft != null) "Its post" else "Post" else null, Pad.START to if (at != null) "Options" else "Screenshot button").toTypedArray())
     }
 }
 
 private fun shotMenu(a: MainActivity, s: Shot) {
+    if (s.video) return videoMenu(a, s)
     a.nav.ask = Choose(s.title, listOf(Systems[s.system]?.name.orEmpty(), moment(s.at)).filter(String::isNotEmpty).joinToString(" · "), Icons.Default.PhotoCamera, listOfNotNull(
         Item(if (s.draft != null) "Its post" else "Post", "To your feed, for everyone to see") { post(a, s) },
         if (s.system.isEmpty() && s.draft != null) null else Item("Delete", "Removes the screenshot from this device") { a.nav.ask = Choose("Delete this screenshot?", "It can't be undone. A post with it stays." + if (a.app.photos.on) " What Google Photos has uploaded stays there too." else "", Icons.Default.Warning, listOf(Item("Cancel") {}, Item("Delete") { a.app.store.scope.launch { if (!a.app.shots.delete(s)) a.app.store.say("The screenshot couldn't be deleted.") } })) },
         head("In games"),
         shotItem(a, a.app.store.settings[ShotButtons.KEY]),
+        recItem(a),
         photosItem(a),
     ))
 }
@@ -228,11 +243,11 @@ private fun waiting(a: MainActivity, d: Draft) {
 }
 
 /** Over a game for a moment. file: empty when it couldn't be saved. */
-@Composable fun BoxScope.ShotNote(file: String) {
+@Composable fun BoxScope.ShotNote(file: String, text: String = "") {
     val show = remember(file) { Animatable(0f) }
     LaunchedEffect(file) { show.animateTo(1f, spring(dampingRatio = .8f, stiffness = Spring.StiffnessMedium)) }
     Row(Modifier.align(Alignment.BottomEnd).padding(20.dp).graphicsLayer { alpha = show.value.coerceIn(0f, 1f); translationX = (1 - show.value) * 60 * density }.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = .78f)).border(2.dp, Color.White.copy(alpha = .6f), RoundedCornerShape(8.dp)).padding(8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         if (file.isNotEmpty()) Picture(File(file), Modifier.size(96.dp, 54.dp).clip(RoundedCornerShape(4.dp))) else Icon(Icons.Default.SportsEsports, null, Modifier.size(28.dp), Color.White)
-        T(if (file.isNotEmpty()) "Screenshot saved" else "No screenshot could be taken", 14.sp, Color.White, FontWeight.SemiBold, modifier = Modifier.padding(end = 6.dp))
+        T(text.ifEmpty { if (file.isNotEmpty()) "Screenshot saved" else "No screenshot could be taken" }, 14.sp, Color.White, FontWeight.SemiBold, modifier = Modifier.padding(end = 6.dp))
     }
 }

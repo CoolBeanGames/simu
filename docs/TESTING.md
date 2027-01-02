@@ -1,6 +1,6 @@
-# Testing 0.11.0 to 0.26.0
+# Testing 0.11.0 to 0.27.0
 
-Simu updates itself: Settings, About and updates, Check for updates. It should say 0.26.0.
+Simu updates itself: Settings, About and updates, Check for updates. It should say 0.27.0.
 
 The database rules are published already. Don't publish `accounts.rules` from an older Simu: it would switch off posting for every Sink app.
 
@@ -28,6 +28,16 @@ The database rules are published already. Don't publish `accounts.rules` from an
 - The first start downloads the core and its files (about 12 MB).
 - Your phone is on the low side for GameCube. If a game is slow: RetroArch's menu, Core options, Graphics, Internal Resolution 1x, and Shader Compilation "Async (Skip Rendering)".
 - A Wii disc gives a message instead of starting.
+
+## Videos of games (0.27.0)
+Never tried on a phone at all: neither the encoders nor the speed. Only games that run inside Simu can be recorded, not NetherSX2, PPSSPP or Android games.
+- In a Super Nintendo game press Select and L: a small red sign with the time shows up at the top right. Press them again: “Video saved”.
+- Home, Screenshots: the video is there. Play it. Are picture and sound right and together, also after 10 minutes? Are the colors and the shape of the picture right?
+- The same with a PS1, a PSP, a GameCube and a PS2 game. Does the game get slower while it records? Does the phone get hot?
+- Open the menu while it records, wait, go on: the pause isn't in the video.
+- Close the game while it records: the video shows up in Simu a moment later. Also swipe Simu away in the middle and open it again.
+- Press X on a video: YouTube opens with it. Nothing is uploaded until you finish it there. Does YouTube take the file?
+- Settings, Display and controls, Video button: choose others. Those of the screenshot button aren't taken.
 
 ## Screenshots in Google Photos (0.26.0)
 Never tried with the Google Photos app.

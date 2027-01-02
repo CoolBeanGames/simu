@@ -33,12 +33,32 @@ EDITS = [
     ("runloop.c", "      enum message_queue_icon icon,\n      enum message_queue_category category)\n{\n", "      enum message_queue_icon icon,\n      enum message_queue_category category)\n{\n   SIMU_NOTE(msg);\n"),
     ("runloop.c", "void runloop_task_msg_queue_push(retro_task_t *task, const char *msg,\n      unsigned prio, unsigned duration, bool flush)\n{\n",
                   "void runloop_task_msg_queue_push(retro_task_t *task, const char *msg,\n      unsigned prio, unsigned duration, bool flush)\n{\n   SIMU_NOTE(msg);\n"),
+    # Videos of games (simu_rec.c): instead of RetroArch's recorder for sound alone. A picture that isn't needed isn't read back from the graphics chip.
+    ("record/record_driver.c", "   &record_wav,\n", "   &record_simu,\n"),
+    ("record/record_driver.c", "const record_driver_t *record_drivers[] = {\n", "extern const record_driver_t record_simu;\nconst record_driver_t *record_drivers[] = {\n"),
+    ("gfx/video_driver.c", "   ffemu_data.is_dupe  = false;\n\n   if (video_st->record_gpu_buffer)\n", "   ffemu_data.is_dupe  = false;\n\n   if (video_st->record_gpu_buffer && !simu_rec_wants())\n      return;\n   if (video_st->record_gpu_buffer)\n"),
+    ("gfx/video_driver.c", "void recording_dump_frame(\n", "extern bool simu_rec_wants(void);\nvoid recording_dump_frame(\n"),
+    ("gfx/drivers/gl3.c", "static bool gl3_init_pbo_readback(gl3_t *gl)\n{", "extern bool simu_rec_chip(void), simu_rec_fresh(void);\nstatic bool gl3_init_pbo_readback(gl3_t *gl)\n{"),
+    ("gfx/drivers/gl3.c", "   num_pixels = gl->vp.width * gl->vp.height;\n\n   if (gl->flags & GL3_FLAG_PBO_READBACK_ENABLE)\n", "   num_pixels = gl->vp.width * gl->vp.height;\n\n   if (simu_rec_fresh())\n   {\n      gl3_deinit_pbo_readback(gl);\n      memset(gl->pbo_readback_valid, 0, sizeof(gl->pbo_readback_valid));\n      gl->flags |= GL3_FLAG_PBO_READBACK_ENABLE;\n      if (gl3_init_pbo_readback(gl))\n         goto error;\n   }\n\n   if ((gl->flags & GL3_FLAG_PBO_READBACK_ENABLE) && simu_rec_chip())\n"),
+    ("gfx/drivers/gl3.c", "   else if (gl->flags & GL3_FLAG_PBO_READBACK_ENABLE)\n", "   else if ((gl->flags & GL3_FLAG_PBO_READBACK_ENABLE) && simu_rec_chip())\n"),
+    ("gfx/drivers/gl2.c", "static bool gl2_renderchain_read_viewport(\n", "extern bool simu_rec_chip(void), simu_rec_fresh(void);\nstatic bool gl2_init_pbo_readback(gl2_t *gl);\nstatic bool gl2_renderchain_read_viewport(\n"),
+    ("gfx/drivers/gl2.c", "#ifdef HAVE_GL_ASYNC_READBACK\n   if (gl->flags & GL2_FLAG_PBO_READBACK_ENABLE)\n", "#ifdef HAVE_GL_ASYNC_READBACK\n   if (simu_rec_fresh())\n   {\n      if (gl->flags & GL2_FLAG_PBO_READBACK_ENABLE)\n         glDeleteBuffers(4, gl->pbo_readback);\n      memset(gl->pbo_readback_valid, 0, sizeof(gl->pbo_readback_valid));\n      gl->flags |= GL2_FLAG_PBO_READBACK_ENABLE;\n      if (gl2_init_pbo_readback(gl))\n         goto error;\n      gl->flags &= ~GL2_FLAG_PBO_READBACK_ENABLE;\n   }\n   if ((gl->flags & GL2_FLAG_PBO_READBACK_ENABLE) && simu_rec_chip())\n"),
+    # Every line went to the same place.
+    ("gfx/drivers/gl2.c", "                  (const void*)ptr,\n                  buffer,\n                  gl->vp.width);", "                  (const void*)(ptr + (size_t)y * gl->vp.width * 4),\n                  buffer + (size_t)y * gl->vp.width * 3,\n                  gl->vp.width);"),
+    ("gfx/drivers/gl2.c", "   else if (gl->flags & GL2_FLAG_PBO_READBACK_ENABLE)\n", "   else if ((gl->flags & GL2_FLAG_PBO_READBACK_ENABLE) && simu_rec_chip())\n"),
+    ("gfx/drivers/vulkan.c", "static bool vulkan_read_viewport(void *data, uint8_t *buffer, bool is_idle)\n{", "extern bool simu_rec_fresh(void);\nstatic bool vulkan_read_viewport(void *data, uint8_t *buffer, bool is_idle)\n{"),
+    ("gfx/drivers/vulkan.c", "   if (vk->flags & VK_FLAG_READBACK_STREAMED)\n   {\n      const uint8_t *src     = NULL;", "   if (simu_rec_fresh())\n   {\n      scaler_ctx_gen_reset(&vk->readback.scaler_bgr);\n      scaler_ctx_gen_reset(&vk->readback.scaler_rgb);\n      vulkan_init_readback(vk, true);\n      return false;\n   }\n   if ((vk->flags & VK_FLAG_READBACK_STREAMED) && simu_rec_chip())\n   {\n      const uint8_t *src     = NULL;"),
+    # A screenshot leaves the memory mapped, and it must not be mapped twice.
+    ("gfx/drivers/vulkan.c", "         vkMapMemory(vk->context->device, staging->memory,\n               staging->offset, staging->size, 0, (void**)&src);\n", "         if (!staging->mapped)\n         {\n            VK_MAP_PERSISTENT_TEXTURE(vk->context->device, staging);\n         }\n         if (!(src = (const uint8_t*)staging->mapped))\n            return false;\n"),
+    ("gfx/drivers/vulkan.c", "         scaler_ctx_scale_direct(ctx, buffer, src);\n\n         vkUnmapMemory(vk->context->device, staging->memory);\n", "         scaler_ctx_scale_direct(ctx, buffer, src);\n"),
+    ("gfx/drivers/vulkan.c", "            || (vk->flags & VK_FLAG_READBACK_STREAMED))\n", "            || ((vk->flags & VK_FLAG_READBACK_STREAMED) && simu_rec_chip()))\n"),
+    ("gfx/drivers/vulkan.c", "static void vulkan_init_readback(vk_t *vk, bool video_gpu_record)\n{", "extern bool simu_rec_chip(void);\nstatic void vulkan_init_readback(vk_t *vk, bool video_gpu_record)\n{"),
     # A memory card in slot 1 or 2 of a PS1 (Cards.kt).
     ("runloop.c", "static void runloop_path_init_savefile_internal(runloop_state_t *runloop_st)\n{\n", "extern void simu_savefile(char *path, size_t size);\nstatic void runloop_path_init_savefile_internal(runloop_state_t *runloop_st)\n{\n   simu_savefile(runloop_st->name.savefile, sizeof(runloop_st->name.savefile));\n"),
     ("runloop.c", "         *(const char**)data = runloop_st->savefile_dir;\n", "         *(const char**)data = simu_save_dir(runloop_st->savefile_dir);\n"),
     ("runloop.c", "               var->value = core_option_manager_get_val(\n                     runloop_st->core_options, opt_idx);\n", "               var->value = simu_option(var->key, core_option_manager_get_val(\n                     runloop_st->core_options, opt_idx));\n"),
     ("runloop.c", "\nbool runloop_environment_cb(unsigned cmd, void *data)\n{", "\nextern const char *simu_save_dir(const char *dir);\nextern const char *simu_option(const char *key, const char *value);\nbool runloop_environment_cb(unsigned cmd, void *data)\n{"),
-    ("pkg/android/phoenix-common/jni/Android.mk", "$(RARCH_DIR)/griffin/griffin_cpp.cpp\n", "$(RARCH_DIR)/griffin/griffin_cpp.cpp \\\n\t\t\t\t\t\t\t$(RARCH_DIR)/simu.c\n"),
+    ("pkg/android/phoenix-common/jni/Android.mk", "$(RARCH_DIR)/griffin/griffin_cpp.cpp\n", "$(RARCH_DIR)/griffin/griffin_cpp.cpp \\\n\t\t\t\t\t\t\t$(RARCH_DIR)/simu.c \\\n\t\t\t\t\t\t\t$(RARCH_DIR)/simu_rec.c\n"),
     ("pkg/android/phoenix-common/jni/Android.mk", "LOCAL_C_INCLUDES := \\\n", "LOCAL_C_INCLUDES := $(LOCAL_PATH)/$(RARCH_DIR) \\\n"),
     # RetroAchievements wants every emulator to go by its own name, and counts hardcore only for those it has approved. So Simu has no hardcore mode yet.
     ("cheevos/cheevos_client.c", "void rcheevos_get_user_agent(rcheevos_locals_t *locals,", "extern const char *simu_agent(void);\nvoid rcheevos_get_user_agent(rcheevos_locals_t *locals,"),
@@ -89,8 +109,8 @@ def stamp(*parts):
 
 
 def retroarch(abis):
-    src, own = SRC / "retroarch", ROOT / "native/retroarch/simu.c"
-    want = stamp(RETROARCH, EDITS, own)
+    src, own = SRC / "retroarch", sorted((ROOT / "native/retroarch").glob("*.c"))
+    want = stamp(RETROARCH, EDITS, *own)
     todo = [a for a in abis if not (f := LIBS / a / "retroarch.stamp").exists() or f.read_text() != want or not (LIBS / a / "libretroarch-activity.so").exists()]
     if not todo: return print("RetroArch: up to date")
     if not (src / ".git").exists():
@@ -105,7 +125,7 @@ def retroarch(abis):
         if t.count(old) != 1: sys.exit(f"{name}: expected once, found {t.count(old)} times:\n{old}")
         texts[name] = t.replace(old, new)
     texts["runloop.c"] = "extern void simu_note(const char *text);\n#define SIMU_NOTE(msg) simu_note(msg)\n" + texts["runloop.c"]
-    texts["simu.c"] = own.read_text(encoding="utf-8")
+    for f in own: texts[f.name] = f.read_text(encoding="utf-8")
     for name, t in texts.items():
         f = src / name
         if not f.exists() or f.read_bytes() != t.encode(): f.write_bytes(t.encode())

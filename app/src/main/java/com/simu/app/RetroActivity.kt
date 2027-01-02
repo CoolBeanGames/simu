@@ -68,6 +68,7 @@ class RetroActivity : RetroActivityCamera() {
         intent.getStringArrayExtra(RetroLink.BUTTONS)?.let { f -> runCatching { for (i in 0..1) Retro.remap(i, f[i].encodeToByteArray()) } }
         runCatching {
             Retro.shot(ShotButtons.mask(settings[ShotButtons.KEY]))
+            Retro.rec(ShotButtons.mask(ShotButtons.text(RecButtons.of(settings))))
             // Pictures only for who posts what they earn, and didn't say no to pictures.
             if (settings.on(Posts.KEY) && settings.on(Wins.PICTURES, true)) Retro.won(RetroLink.won(this).apply { mkdirs() }.path.encodeToByteArray())
         }
@@ -134,11 +135,46 @@ class RetroActivity : RetroActivityCamera() {
         runCatching { RetroLink.won(this).run { mkdirs(); File(this, Wins.LOG).appendText(new.joinToString("") { "${it.copy(at = now).toJson()}\n" }) } }.onFailure { Log.w("RetroActivity", it) }
     }
 
-    private fun taken(file: String) {
+    /** Videos: the one that is recorded now, and the sign for it. */
+    private var recorder: Recorder? = null
+    private var sign: android.widget.Chronometer? = null
+    private var ending = false
+    private fun record(number: Int) {
+        val v = intent.getStringArrayExtra(RetroLink.VIDEO) ?: return Retro.recStop(number)
+        val part = RecFile.part(File(v[0]), v[1], "${v[2]}-${java.text.SimpleDateFormat("yyMMdd-HHmmss", java.util.Locale.ROOT).format(Date())}")
+        recorder = Recorder(this, number, part) { why -> recorded(part, why) }.also { it.start() }
+        sounds.play(Sound.SELECT)
+        sign(true)
+    }
+    /** On the recorder's thread. When the game is closing, Simu makes the video. */
+    private fun recorded(part: File, why: String?) {
+        val video = if (ending || !part.exists()) null else runCatching { RecFile.finish(part)?.also { Videos.scan(this, it) } }.onFailure { Log.w("RetroActivity", it) }.getOrNull()
+        runOnUiThread { if (!ending) tell(why?.let { if (video != null) "$it The video is saved." else it } ?: if (video != null) "Video saved" else "The video couldn't be saved yet. Simu tries again when you close the game.", video?.let { RecFile.picture(it).path }.orEmpty()) }
+    }
+    /** A window of its own and as small as the sign: one over the whole game would make the game slower. */
+    private fun sign(on: Boolean) {
+        sign?.let { runCatching { it.stop(); windowManager.removeView(it) } }; sign = null
+        if (!on) return
+        val d = resources.displayMetrics.density
+        sign = android.widget.Chronometer(this).apply {
+            format = "\u25CF %s"; setTextColor(0xFFFF5A4D.toInt()); textSize = 13f; setPadding((8 * d).toInt(), (2 * d).toInt(), (8 * d).toInt(), (3 * d).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply { setColor(0x99000000.toInt()); cornerRadius = 20 * d }
+            base = android.os.SystemClock.elapsedRealtime(); start()
+            runCatching { windowManager.addView(this, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, LayoutParams.TYPE_APPLICATION, LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCHABLE or LayoutParams.FLAG_LAYOUT_IN_SCREEN, android.graphics.PixelFormat.TRANSLUCENT).apply { gravity = android.view.Gravity.TOP or android.view.Gravity.END; x = (10 * d).toInt(); y = (8 * d).toInt() }) }.onFailure { Log.w("RetroActivity", it) }
+        }
+    }
+    /** What was recorded has to be in its file before this process ends. */
+    private fun last() { ending = true; runCatching { if (page.value.rec > 0) Retro.recStop(page.value.rec); recorder?.join(3000) } }
+
+    private var words = ""
+    private fun tell(text: String, picture: String = "") { words = text; taken(picture, text) }
+
+    private fun taken(file: String, text: String = "") {
+        words = text
         shot.value = file
         if (file.isNotEmpty()) sounds.play(Sound.SELECT)
         shown?.cancel()
-        shown = CoroutineScope(Dispatchers.Main).launch { delay(2200); shot.value = null; if (!isFinishing) show(page.value) }
+        shown = CoroutineScope(Dispatchers.Main).launch { delay(if (text.length > 30) 4500 else 2200); shot.value = null; if (!isFinishing) show(page.value) }
     }
 
     /** The controls page in Simu calls the buttons what the core calls them. */
@@ -158,6 +194,8 @@ class RetroActivity : RetroActivityCamera() {
         }
         if (p.won.size > old.won.size) keep(p.won.drop(old.won.size))
         if (p.shots > old.shots) taken(p.shot)
+        if (p.rec != old.rec) { if (p.rec > 0) record(p.rec) else sign(false) }
+        if (p.recFails > old.recFails) tell("This game can't be recorded")
         // Without a game there is always something of Simu to see, also while RetroArch starts.
         val on = p.alive || (!p.game && intent.getStringExtra("ROM") == null)
         if (on && old.alive && p.alive) when {
@@ -178,14 +216,17 @@ class RetroActivity : RetroActivityCamera() {
     @Suppress("unused") fun inputGrabMouse(on: Boolean) = runOnUiThread { if (on) window.decorView.requestPointerCapture() else window.decorView.releasePointerCapture() }
 
     /** RetroArch has saved and is done. The process goes too: another game needs a new one. */
-    override fun onRetroArchExit() = runOnUiThread { finish(); window.decorView.postDelayed({ exitProcess(0) }, 200) }
+    override fun onRetroArchExit() = runOnUiThread { ending = true; sign(false); finish(); Thread { last(); Thread.sleep(200); exitProcess(0) }.start() }
 
     override fun finish() { RetroLink.running(this).delete(); super.finish() }
 
     override fun onDestroy() {
         menu?.dismiss()
         RetroLink.running(this).delete()
+        ending = true
+        sign(false)
         super.onDestroy()      // waits until RetroArch has saved and ended
+        last()
         exitProcess(0)
     }
 
@@ -205,7 +246,7 @@ class RetroActivity : RetroActivityCamera() {
             setContentView(ComposeView(ctx).apply { setContent { CompositionLocalProvider(LocalPads provides pads) {
                 val p = page.value
                 if (p.alive || !p.game) RetroMenu(p, settings)
-                shot.value?.let { f -> Box(Modifier.fillMaxSize()) { ShotNote(f) } }
+                shot.value?.let { f -> Box(Modifier.fillMaxSize()) { ShotNote(f, words) } }
                 diamond.value?.let { t -> DiamondShow(t) { diamond.value = null; show(page.value) } }
             } } })
         }

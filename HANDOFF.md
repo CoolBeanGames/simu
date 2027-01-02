@@ -3,11 +3,11 @@
 Start here. This section says where things stand; the rest says what was decided and how it works. Everything is committed and pushed; nothing is half done.
 
 ## Where things stand (2027-01-01)
-Released: 0.26.0 (versionCode 30): screenshots can go to Google Photos (a setting, off at first). Before it 0.25.0: memory cards for PS1 and PS2 (Memory cards in the options of a PS1 or PS2 game or console, and under Emulation), with a backup file. Before it 0.24.0: PS2 games inside Simu with the ARMSX2 core, where NetherSX2 isn't installed or the core is picked. Before it 0.23.0: a screenshot button, the Screenshots panel, posts with pictures.
+Released: 0.27.0 (versionCode 31): videos of games that run inside Simu, and a quick way to YouTube. Before it 0.26.0: screenshots can go to Google Photos (a setting, off at first). Before it 0.25.0: memory cards for PS1 and PS2 (Memory cards in the options of a PS1 or PS2 game or console, and under Emulation), with a backup file. Before it 0.24.0: PS2 games inside Simu with the ARMSX2 core, where NetherSX2 isn't installed or the core is picked. Before it 0.23.0: a screenshot button, the Screenshots panel, posts with pictures.
 
-The owner asked for four things on 2027-01-01, released one by one: A. PS2 inside Simu (0.24.0), B. memory cards for PS1 and PS2 with a backup in Google Drive (0.25.0), C. screenshots to Google Photos (0.26.0), D. recording videos of games. What isn't named in the line above isn't done yet.
+The owner asked for four things on 2027-01-01, released one by one: A. PS2 inside Simu (0.24.0), B. memory cards for PS1 and PS2 with a backup in Google Drive (0.25.0), C. screenshots to Google Photos (0.26.0), D. recording videos of games (0.27.0). All four are released, and none was tried on a phone.
 
-**Never tried on a real device** (an Android emulator doesn't run on this PC): all of 0.21.0 to 0.26.0. What to watch, in this order:
+**Never tried on a real device** (an Android emulator doesn't run on this PC): all of 0.21.0 to 0.27.0. What to watch, in this order:
 0. A PS2 game inside Simu: whether ARMSX2 starts at all, how fast it is, its buttons, a save state.
 1. The screenshot button in a game, and "Screenshot saved" at the bottom right.
 2. The pictures taken at the moment of an achievement, and the one post with the grid after leaving the game.
@@ -99,6 +99,9 @@ From `PROMPT-IMAGES-ANY-SINK-APP.md` (same folder), for pictures in posts:
 | `CardBackup.kt` | All cards in one zip, in a file the person chose once (for example in Google Drive) |
 | `CardPages.kt` | The pages for it |
 | `GooglePhotos.kt` | Copies of screenshots in Pictures/Simu, for Google Photos |
+| `native/retroarch/simu_rec.c` | RetroArch hands the picture and sound of a game over to `Recorder.kt` |
+| `Recorder.kt` | Encodes them, keeps them in a file that survives a crash, makes the MP4 |
+| `Videos.kt` | The video button, leftovers of crashed games, play, share, YouTube |
 | `PspSaves.kt` | Saves and save states from the PPSSPP app to RetroArch's PPSSPP core; which game a PSP disc is |
 | `RaOffline.kt` | RetroAchievements for emulators, online and offline: the lists, the unlocks that wait, and the local server they ask |
 | `Checksums.kt`, `Genres.kt`, `Diamond.kt`, `Side.kt` | Checksums of games by RetroArch's code; genres by title; the diamond trophy and its animation; the favorites at the side |
@@ -163,6 +166,9 @@ From `PROMPT-IMAGES-ANY-SINK-APP.md` (same folder), for pictures in posts:
 - A card is copied to `Simu/card-backups` before a game and after it when it changed: the newest 10, and the newest one that has saves. Nothing touches a card while RetroArch's process lives.
 - The save sync (`Drive.kt`) needs the Drive API in the Google project behind Simu's sign-in. Nobody has switched that on, and it takes the Cloud Console, which the owner doesn't want: so that sync most likely doesn't work (never seen working). The cards are in it all the same (`ps2-cards`). What does work without it is `CardBackup`: Android's file picker once, and the lasting permission to write to that file. Sink used the same way for its own file in Drive. It was never tried here with Google Drive, nor offline. It counts as written only when reading it back gives the same bytes, and the page says that the Drive app does the uploading.
 - Google Photos (`GooglePhotos.kt`): its API needs the Cloud Console and a review, so Simu doesn't use it. Google Photos backs up folders of the device that the person switches on in it ("Back up device folders"). With the setting on, each screenshot is copied once to `Pictures/Simu` and shown to Android's media list. Copies, because Google Photos can delete what it has uploaded to free up space. Simu can't see whether a picture was uploaded, and says so.
+- Recording (`simu_rec.c`, `Recorder.kt`): RetroArch has a place for a recorder, but its own needs FFmpeg, which isn't in the Android build. Simu's takes the core's pictures before they are scaled (cheap), or reads them back from the graphics chip for cores that draw with it and for turned screens (30 in a second; costs the most). Sound comes from the core. So nothing else of the phone is in the video and Android asks no question, which a recording of the screen would do every time. The time in the video is the game's: a pause isn't in it.
+- Android's encoders (H.264, AAC) write to `Simu/videos/.parts/<console>~<game>.rec` piece by piece; `RecFile.finish` makes the MP4 from it without encoding again. After a crash `Videos.finish` does that when Simu is back. The MP4 needs as much space again, so a recording stops when the free space gets close to its size, at 3.5 GB, and when Android reports critical heat.
+- Videos go to other apps only when the person chooses that, and never to sinkme.app (owner's decision: no videos there).
 - `Entry` is a game file or an Android app; art and songs only need that. Pictures: `Kind`, one file each, named by the hash of the id and `Kind.key` (a cover only by the id). An empty file means asked and not found, or removed by the person. System pictures have ids that start with "panel:".
 - No image search inside Simu: Google forbids apps on its search page and ends its API on 2027-01-01, Wikimedia refuses anonymous apps. The browser does it, and the picture comes back through `ACTION_SEND` (`ArtStore.expect` and `shared`).
 - Pages say which game is in front with `Over(nav, entry)`; `Behind` in `MainActivity.kt` does the background and the song.
