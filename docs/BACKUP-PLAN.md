@@ -16,12 +16,17 @@ Task from the boss (owner's wish: "backup / restore as your play"): every save S
 - The memory card backup of 0.25.0 goes on until the new one is turned on; its file is never touched after that and can still be brought back. Older copies of cards come into the new history.
 - Drive.kt: show its page only where it worked before (drive.at > 0). Delete nothing of it.
 
-## Done (drafts on this branch, never compiled)
-- SaveHistory.kt (versions, who is ahead, restore), SaveBackup.kt (places, two files, other devices), SavePages.kt (pages, job, question before a game), SavesTest.kt.
+## Where it stands (2027-01-01, stopped because the usage limit was reached)
+- Written and connected to the app; it compiles. On top of 0.29.0.
+- Tests: `SavesTest` 3 of 6 pass (finding every save and bringing all back, damaged saves, card backups from before). `CardsTest` passes. The full test run was NOT done on this branch.
+- Still failing, causes not looked into yet, can be the test or the app:
+  - `onTwoDevices` (SavesTest.kt:82): no offer where one is expected.
+  - `twoFilesInTurns...` (line 63): a check after the first write is false.
+  - `thePagesAndTheQuestionBeforeAGame` (line 136): a text doesn't show up within 10 seconds (the first page).
 
 ## Next
-1. Put it on top of 0.29.0 (main).
-2. Wire it up: App.backups (after cards, cardBackup, net), RetroFiles.states(), Psp.saveTitle(folder) from PARAM.SFO, ListPage ids "backup", "saves", "save:<key>", MainActivity.makeBackup(x, n, both) and openBackups() (several files; if none is a new backup, try CardBackup.bring), newerSaves() before started(g), BackupJob in the manifest and planned at a game's start and after a failure, Backups.run() in resumed(), cardBackup.run() only while the new one is off.
-3. Hide the old Drive page; the backup item of the memory card page leads to the new page.
-4. Mend a folder left as ".simu-old-x" after a crash in the middle of restoring.
-5. Compile, tests, screens, docs/TESTING.md, README, HANDOFF.md. Release only when all of it is done.
+1. Fix these three. Then all tests (`python tools/test.py`), and look at the screens b1 to b6 in app/build/screens.
+2. Check that the pages, the two pickers in a row and the question before a game read well. Nothing of this was ever seen.
+3. docs/TESTING.md (what to try on the phone: Drive offline, two phones, a new install), README, HANDOFF.md, version 0.30.0. Delete this file's "where it stands" part then.
+4. Release only when all of it is done. Never tried on a phone: whether Google Drive lets Simu write the same file again and read it back right away.
+5. Apart from this: new rules for `progress` and `playing` are online (refused once `removed/{user}` exists); renew the test copy `tools/firebase/accounts.rules` from the SinkMe repo.

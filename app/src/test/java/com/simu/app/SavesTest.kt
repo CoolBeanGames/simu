@@ -55,7 +55,7 @@ class SavesTest : UiTest() {
     }
 
     @Before fun begin() { Cloud.reset(); clear() }
-    @After fun clear() { for (n in listOf("RetroArch", "Simu", "PSP")) File(shared, n).deleteRecursively(); root.parentFile!!.listFiles { f -> f.name.endsWith("-${root.name}") }.orEmpty().forEach { it.deleteRecursively() } }
+    @After fun clear() { for (n in listOf("RetroArch", "Simu", "PSP")) File(shared, n).deleteRecursively(); root.parentFile!!.listFiles().orEmpty().filter { it.name.endsWith("-${root.name}") }.forEach { it.deleteRecursively() } }
 
     @Test fun twoFilesInTurnsAndNothingIsCalledDoneBeforeItIs() {
         val d = Device("one").own(); val s = d.save("first 1"); assertTrue(d.box.run()); assertTrue(d.box.at > 0); assertEquals(setOf("content://cloud/oneA"), Cloud.files.keys)

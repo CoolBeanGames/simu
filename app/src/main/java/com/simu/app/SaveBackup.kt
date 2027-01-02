@@ -41,7 +41,7 @@ class SavePlaces(private val store: Store, private val retro: RetroFiles, privat
             val s = system(way, f.nameWithoutExtension)
             add(Save("$SAVES/${way.joinToString("/")}", f.nameWithoutExtension, s, f, listOf("" to f)))
         }
-        root.listFiles().orEmpty().plus(root).forEach { folders(File(it, "PSP/SAVEDATA"), "$SAVES/${if (it == root) "" else it.name + "/"}PSP/SAVEDATA") }
+        (root.listFiles().orEmpty().toList() + listOf(root)).forEach { folders(File(it, "PSP/SAVEDATA"), "$SAVES/${if (it == root) "" else it.name + "/"}PSP/SAVEDATA") }
         for (f in memcards.listFiles().orEmpty()) if (!f.name.startsWith(".") && f.extension.equals("ps2", true)) add(Save("$CARDS/${f.name}", f.nameWithoutExtension, "ps2", f, all(f)))
         if (psp.canonicalPath != root.canonicalPath) folders(psp, PPSSPP)
     }
@@ -49,7 +49,7 @@ class SavePlaces(private val store: Store, private val retro: RetroFiles, privat
     /** PSP: a folder for each save, which only belongs together. */
     private fun ArrayList<Save>.folders(from: File, key: String) {
         // Simu was closed in the middle of putting a save back: the one of before returns.
-        for (d in from.listFiles { f -> f.name.startsWith(OLD) }.orEmpty()) File(from, d.name.removePrefix(OLD)).let { if (!it.exists()) d.renameTo(it) }
+        for (d in from.listFiles().orEmpty().filter { it.name.startsWith(OLD) }) File(from, d.name.removePrefix(OLD)).let { if (!it.exists()) d.renameTo(it) }
         for (d in from.listFiles().orEmpty()) if (d.isDirectory && !d.name.startsWith(".")) all(d).takeIf { it.isNotEmpty() }?.let { add(Save("$key/${d.name}", Psp.saveTitle(d) ?: d.name, "psp", d, it)) }
     }
     private fun all(f: File) = if (f.isFile) listOf("" to f) else f.walkTopDown().filter { it.isFile && it.length() <= MAX }.map { it.relativeTo(f).invariantSeparatorsPath to it }.toList()
