@@ -1,6 +1,6 @@
-# Testing 0.11.0 to 0.31.0
+# Testing 0.11.0 to 0.32.0
 
-Simu updates itself: Settings, About and updates, Check for updates. It should say 0.31.0.
+Simu updates itself: Settings, About and updates, Check for updates. It should say 0.32.0.
 
 The database rules are published already. Don't publish `accounts.rules` from an older Simu: it would switch off posting for every Sink app.
 
@@ -28,6 +28,11 @@ The database rules are published already. Don't publish `accounts.rules` from an
 - The first start downloads the core and its files (about 12 MB).
 - Your phone is on the low side for GameCube. If a game is slow: RetroArch's menu, Core options, Graphics, Internal Resolution 1x, and Shader Compilation "Async (Skip Rendering)".
 - A Wii disc gives a message instead of starting.
+
+## Hints for the other apps (0.32.0)
+Tested with a pretend server. Never tried on a phone or with the real one.
+- Keep sinkme.app open on the PC while signed in. Write a review or start a game in Simu: it should appear there within a few seconds instead of up to two minutes.
+- Alerts about people aren't there yet: they wait for the key, and there is nothing about them in the settings.
 
 ## Reviews with stars (0.31.0)
 Tested with a local copy of the database and the published rules. Never tried on a phone.

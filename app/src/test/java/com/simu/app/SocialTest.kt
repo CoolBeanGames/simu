@@ -138,7 +138,10 @@ class SocialTest : UiTest() {
         has("demo-accounts", "playing/bob$id", JSONObject().put("user", "bob$id").put("app", "simu").put("title", "Final Fantasy VII").put("detail", "PlayStation").put("at", System.currentTimeMillis() - 20 * 60_000).put("on", true)); social.open(true); waitText("Playing Final Fantasy VII"); assertEquals("bob$id", social.state.value.friends!![0].handle); assertEquals(2, a.nav.spot("tab$FRIENDS").intValue); ui.runOnUiThread { a.nav.spot("tab$FRIENDS").intValue = 1 }; shot("116-friend-plays")
         press(A); waitText("started 20 min ago"); shot("117-person-plays")
         // Turned off, it is gone.
-        ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(ListPage("account")) }; waitText("Show what I play"); shot("118-account"); a.app.playing.share(false); ui.waitUntil(10_000) { doc() == null }
+        ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(ListPage("account")) }; waitText("Show what I play"); shot("118-account"); runBlocking { a.app.playing.share(false).join() }; assertNull(doc())
+        // While a game runs: others look for changes, and a deleted one is none. So it's off first, and gone the next time.
+        store.settings["session"] = "${System.currentTimeMillis()} ${g.id}"; runBlocking { a.app.playing.share(true).join() }; assertEquals(true, doc()?.optBoolean("on")); runBlocking { a.app.playing.share(false).join() }; assertEquals(false, doc()?.optBoolean("on")); assertEquals("$h off", store.settings[NowPlaying.SENT])
+        runBlocking { a.app.playing.sync().join() }; assertNull(doc()); assertEquals("", store.settings[NowPlaying.SENT]); store.settings["session"] = ""
     }
 
     @Test fun whatFriendsListenToInSinkAndPodSink() {

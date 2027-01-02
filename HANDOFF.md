@@ -3,11 +3,11 @@
 Start here. This section says where things stand; the rest says what was decided and how it works. Everything is committed and pushed; nothing is half done.
 
 ## Where things stand (2027-01-01)
-Released: 0.31.0 (versionCode 35): reviews of games with 1 to 5 stars. Before it 0.30.0: backup of the saves of all games, by itself while playing, also between two devices. Before it 0.29.0: Simu signs out when the account was deleted, and posts refused for good aren't tried again at every start. Before it 0.28.0: banned and blocked people, and posts deleted by staff, stay hidden in Simu. Before it 0.27.0: videos of games that run inside Simu, and a quick way to YouTube. Before it 0.26.0: screenshots can go to Google Photos (a setting, off at first). Before it 0.25.0: memory cards for PS1 and PS2 (Memory cards in the options of a PS1 or PS2 game or console, and under Emulation), with a backup file. Before it 0.24.0: PS2 games inside Simu with the ARMSX2 core, where NetherSX2 isn't installed or the core is picked. Before it 0.23.0: a screenshot button, the Screenshots panel, posts with pictures.
+Released: 0.32.0 (versionCode 36): hints, so other Sink apps see changes sooner, and push alerts about people, built in but switched off. Before it 0.31.0: reviews of games with 1 to 5 stars. Before it 0.30.0: backup of the saves of all games, by itself while playing, also between two devices. Before it 0.29.0: Simu signs out when the account was deleted, and posts refused for good aren't tried again at every start. Before it 0.28.0: banned and blocked people, and posts deleted by staff, stay hidden in Simu. Before it 0.27.0: videos of games that run inside Simu, and a quick way to YouTube. Before it 0.26.0: screenshots can go to Google Photos (a setting, off at first). Before it 0.25.0: memory cards for PS1 and PS2 (Memory cards in the options of a PS1 or PS2 game or console, and under Emulation), with a backup file. Before it 0.24.0: PS2 games inside Simu with the ARMSX2 core, where NetherSX2 isn't installed or the core is picked. Before it 0.23.0: a screenshot button, the Screenshots panel, posts with pictures.
 
 The owner asked for four things on 2027-01-01, released one by one: A. PS2 inside Simu (0.24.0), B. memory cards for PS1 and PS2 with a backup in Google Drive (0.25.0), C. screenshots to Google Photos (0.26.0), D. recording videos of games (0.27.0). All four are released, and none was tried on a phone.
 
-**Never tried on a real device** (an Android emulator doesn't run on this PC): all of 0.21.0 to 0.31.0. What to watch, in this order:
+**Never tried on a real device** (an Android emulator doesn't run on this PC): all of 0.21.0 to 0.32.0. What to watch, in this order:
 0. A PS2 game inside Simu: whether ARMSX2 starts at all, how fast it is, its buttons, a save state.
 1. The screenshot button in a game, and "Screenshot saved" at the bottom right.
 2. The pictures taken at the moment of an achievement, and the one post with the grid after leaving the game.
@@ -31,7 +31,7 @@ The owner asked for four things on 2027-01-01, released one by one: A. PS2 insid
 The move of the posts (0.22.0) is done for the owner's account: both posts of `simu-sink` are in Sink Accounts with the same text and time, and both are still in the old place. To look again, reading only: `https://firestore.googleapis.com/v1/projects/<simu-sink or sink-accounts>/databases/(default)/documents/posts?pageSize=300`.
 
 **What the owner was told last (2027-01-01), and has to do:**
-- Simu 0.31.0 is online, with everything new since 0.24.0, and comes to the phone by itself, or with Settings, About and updates, Check for updates. Everything is pushed, nothing was left running.
+- Simu 0.32.0 is online, with everything new since 0.24.0, and comes to the phone by itself, or with Settings, About and updates, Check for updates. Everything is pushed, nothing was left running.
 - New to try on the phone; Sink Boss passes this list on, and `docs/TESTING.md` has all of it. No answers yet:
   - PS2: start a game with the ARMSX2 core and pick the BIOS file when Simu asks. NetherSX2 stays the default where it is installed.
   - Settings, Connections, Backup of your saves: turn on "Saves" and choose Google Drive twice (two files, A and B). After a new install or on a second device: "Use a backup that is there already". NetherSX2's own cards can't be reached.
@@ -102,6 +102,7 @@ From `PROMPT-IMAGES-ANY-SINK-APP.md` (same folder), for pictures in posts:
 | `CardFormats.kt` | Reads PS1 and PS2 memory cards, and makes an empty PS1 one |
 | `Cards.kt` | The cards on the device: list, slots, older copies, what happens around a game |
 | `CardBackup.kt` | The backup of 0.25.0: all cards in one zip. Goes on until the backup of all saves is turned on; its file can still be brought back |
+| `Alerts.kt` | Push alerts about people (off until `Push` has its values) and hints to sinkme.app |
 | `Reviews.kt` | Reviews with stars: the key of a game, writing, sending, the page, the question after a game |
 | `SaveHistory.kt`, `SaveBackup.kt`, `SavePages.kt` | Backup of the saves of all games: versions on the device and who is ahead; the files, where saves are, other devices; pages, job, question before a game |
 | `CardPages.kt` | The pages for it |
@@ -173,6 +174,12 @@ From `PROMPT-IMAGES-ANY-SINK-APP.md` (same folder), for pictures in posts:
 - So: a card in slot 1 of a PS1 is RetroArch's save file for that game (`simu_savefile`). One in slot 2 is copied to `Simu/slot2` before the game and copied back after it (`Cards.put`, `settle`); `card.json` there says what is on the way, also after a crash. When card and copy both changed, both stay. The core's setting for slot 2 is only answered differently while the game runs (`simu_option`), never written. Beetle cores get no slot 2 from Simu. With nothing in the slots nothing is different from before.
 - A card is copied to `Simu/card-backups` before a game and after it when it changed: the newest 10, and the newest one that has saves. Nothing touches a card while RetroArch's process lives.
 - The save sync (`Drive.kt`) needs the Drive API in the Google project behind Simu's sign-in. Nobody has switched that on, and it takes the Cloud Console, which the owner doesn't want: so that sync most likely doesn't work (never seen working). The cards are in it all the same (`ps2-cards`). What does work without it is `CardBackup`: Android's file picker once, and the lasting permission to write to that file. Sink used the same way for its own file in Drive. It was never tried here with Google Drive, nor offline. It counts as written only when reading it back gives the same bytes, and the page says that the Drive app does the uploading.
+- **Hints and alerts** (0.32.0), agreed with the other Sink apps (the Website agent leads; `agreement-live-updates.md`):
+  - **To switch push on:** wait until `https://sinkme.app/api/alerts` says `"fcm":true` and `SinkMe/live/alerts-public.json` is there. Fill in the four values in `Push` (public names, no secrets) and turn on the `app.sinkme.push` mark in the manifest, both in the same version. The owner makes the key; no agent opens it.
+  - Until then no device is registered, nothing is asked of Google, and the page "Alerts" isn't shown.
+  - A hint is the name of a table and nothing else, after a write to Sink Accounts that worked. Said once, never repeated, and not when old posts are only moved.
+  - Who stops sharing what they play: `on: false` is written first and the document goes at the next sync. Others look for changes, and a deleted document is none.
+  - Only one Sink app on a phone alerts: SinkMe, Sink, Pod-Sink, then Simu. Signing out is written down first and finished later if there was no internet. `alerts.json` is in `noBackupFilesDir`, or a new phone would take back the old one's address.
 - **Reviews** (0.31.0), agreed with the other Sink apps (the Website agent leads the agreement):
   - A review is a post of the kind `review` in Sink Accounts, id `{user}-review-{key}`; after deleting it `-2` and so on, because a deleted id stays hidden for good. Never copied to `simu-sink`.
   - `reviewKey` makes the key from the title alone. **It must never change**, or stored reviews lose their game. `game-keys.json` in the tests is the same table the website tests with. `matchKey` is for artwork and achievements and is something else.

@@ -135,7 +135,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(saved)
         // Something saved means Android brings Simu back, for example after a game that needed the memory. That is no fresh start.
         boot.value = saved == null && app.boots && intent?.action != Intent.ACTION_SEND
-        if (saved == null) shared(intent)
+        if (saved == null) { shared(intent); alerted(intent) }
         app.music.waits = boot.value
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         enableEdgeToEdge()
@@ -243,10 +243,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** From an alert: someone follows the person. */
+    private fun alerted(i: Intent?) { AlertMessage.person(i?.getStringExtra(Alerts.PERSON))?.let { h -> i?.removeExtra(Alerts.PERSON); nav.open(PersonPage(h)) } }
+
     /** The home button while Simu is the home screen. */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         shared(intent)
+        alerted(intent)
         if (intent.hasCategory(Intent.CATEGORY_HOME)) { nav.ask = null; nav.side = false; nav.pages.clear(); nav.tab = 0 }
     }
 
@@ -304,6 +308,9 @@ class MainActivity : ComponentActivity() {
                 .recoverCatching { startActivity(Intent(ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
         } else oldFiles.launch(arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE, android.Manifest.permission.WRITE_EXTERNAL_STORAGE))
     }
+
+    fun askNotify() { if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) alertsAllowed.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+    private val alertsAllowed = registerForActivityResult(ActivityResultContracts.RequestPermission()) { app.alerts.sync() }
 
     fun startFtp() {
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) notify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
