@@ -246,9 +246,10 @@ class SocialTest : UiTest() {
     /** Only games count, and what isn't there isn't shown as a 0. */
     @Test fun theLevelCountsGamesOnly() {
         val h = "lv$id"; store.settings[NowPlaying.KEY] = "0"; store.settings[Posts.KEY] = "0"; signIn(h); fun page() { ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(ListPage("level")) }; waitText("Next level") }
-        fun other(app: String, xp: Int) = has("demo-accounts", "progress/$h", JSONObject().put("apps", JSONObject().put(app, JSONObject().put("xp", xp).put("unlocked", JSONObject().put("explorer", 1)))))
-        other("sink", 9000); runBlocking { account.sync() }; assertEquals(0, store.elsewhere.value); page(); ui.onAllNodesWithText("Game Tracker", substring = true).assertCountEquals(0); ui.onAllNodesWithText("Other Sink apps").assertCountEquals(0); shot("128-level")
-        other("gametracker", 250); runBlocking { account.sync() }; assertEquals(250, store.elsewhere.value); page(); waitText("Game Tracker"); waitText("250 XP"); shot("129-level-tracker")
+        fun other(app: String, xp: Int) = accounts.merge(Session("", "", "owner"), "progress/$h", JSONObject().put("apps", JSONObject().put(app, JSONObject().put("xp", xp).put("unlocked", JSONObject().put("explorer", 1)))), listOf("apps.$app"))
+        fun sync() { runBlocking { account.sync() }; assertNull(account.state.value.error); assertEquals(setOf("simu", "sink"), accounts.get(Session("", "", "owner"), "progress/$h")!!.fields.getJSONObject("apps").keys().asSequence().toSet() - "gametracker") }
+        other("sink", 9000); sync(); assertEquals(0, store.elsewhere.value); page(); ui.onAllNodesWithText("Game Tracker", substring = true).assertCountEquals(0); ui.onAllNodesWithText("Other Sink apps").assertCountEquals(0); shot("128-level")
+        other("gametracker", 250); sync(); assertEquals(250, store.elsewhere.value); page(); waitText("Game Tracker"); waitText("250 XP"); shot("129-level-tracker")
     }
 
     /** A Google account whose address isn't verified gets the same answer as everybody new when it's full, and disturbs no other test. */
