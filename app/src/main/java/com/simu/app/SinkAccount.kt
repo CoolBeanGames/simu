@@ -102,9 +102,9 @@ class SinkAccount(private val accounts: Firebase, private val own: Firebase, pri
             accounts.write("seats/$uid", JSONObject().put("user", handle), listOf("user"), times = listOf("ts")),
             accounts.write("signup/state", JSONObject().put("last", handle), listOf("last"), times = listOf("ts"), more = "n"),
         )
-        for (attempt in 1..4) try { accounts.commit(i.google, all); break } catch (e: CloudError) {
-            // 409 is a name that is there, or someone else signing up at the same moment.
-            if (e.status == 409 && attempt < 4 && accounts.get(null, "profiles/$handle") == null) { Thread.sleep(400L * attempt); continue }
+        for (attempt in 1..6) try { accounts.commit(i.google, all); break } catch (e: CloudError) {
+            // Someone else signed up at the same moment. It says nothing about the name.
+            if (e.status == 409 && e.code == "ABORTED") { if (attempt == 6) throw e; Thread.sleep(300L * attempt); continue }
             if (e.status != 403 && e.status != 409) throw e
             throw if (room(i)) NameTaken() else Full()
         }

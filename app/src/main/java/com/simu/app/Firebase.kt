@@ -8,8 +8,8 @@ import java.net.URL
 import java.net.URLEncoder
 import java.time.Instant
 
-/** The server said no: 403 is the rules refusing. */
-class CloudError(val status: Int, val reason: String) : IOException("$reason ($status)")
+/** The server said no: 403 is the rules refusing. code: its word for it, such as ABORTED. */
+class CloudError(val status: Int, val reason: String, val code: String = "") : IOException("$reason ($status)")
 
 /** A sign-in to one project. refresh lasts; token is good for an hour. */
 data class Session(val uid: String, val refresh: String, val token: String = "", val until: Long = 0, val email: String = "")
@@ -119,7 +119,8 @@ class Firebase(val project: String, private val apiKey: String, emulator: Boolea
             }
             if (c.responseCode in 200..299) return c.inputStream.bufferedReader().use { it.readText() }
             val text = c.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            throw CloudError(c.responseCode, runCatching { JSONObject(text).getJSONObject("error").getString("message") }.getOrDefault("server error"))
+            val error = runCatching { JSONObject(text).getJSONObject("error") }.getOrNull()
+            throw CloudError(c.responseCode, error?.optString("message").orEmpty().ifEmpty { "server error" }, error?.optString("status").orEmpty())
         } finally {
             c.disconnect()
         }
