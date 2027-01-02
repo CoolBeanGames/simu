@@ -60,7 +60,7 @@ fun outgrew(a: JSONObject, b: JSONObject): Boolean {
  * What is only in the own project, from before or from an older Simu on another device, is copied over. Nothing is ever taken away there, except what the person deletes here.
  * Only after the person said yes, and only what happens from then on. Everything is written down here first and sent when it can be.
  */
-class Posts(private val ctx: Context, private val store: Store, private val account: AccountStore, private val own: Firebase, private val accounts: Firebase, private val now: () -> Long = System::currentTimeMillis) {
+class Posts(private val ctx: Context, private val store: Store, private val account: AccountStore, private val own: Firebase, private val accounts: Firebase, /** Hears which table was written to. */ private val wrote: (String) -> Unit = {}, private val now: () -> Long = System::currentTimeMillis) {
     private val lock = Mutex()
     /** The rules said no. */
     val refused = MutableStateFlow(false)
@@ -174,6 +174,7 @@ class Posts(private val ctx: Context, private val store: Store, private val acco
         for (some in new.chunked(10)) { still(); accounts.merge(s.google, "deleted/$who", JSONObject().put("user", who), listOf("user"), listOf("ts"), "posts" to some, without = some.map(::path)) }
         val gone = if (new.isEmpty()) there else known()
         check(gone.containsAll(new)) { "deletions didn't arrive" }
+        if (new.isNotEmpty()) this.wrote("deleted")
         val k = change(who) { x -> x.copy(posts = x.posts - gone, gone = x.gone + x.posts.keys.filter { it in gone }.associateWith { true }, told = x.gone.keys.filter { it in gone }.toSet() + x.posts.keys.filter { it in gone }) }
 
         // Then every post that isn't in Sink Accounts yet, from this device and from the own project.
@@ -214,6 +215,7 @@ class Posts(private val ctx: Context, private val store: Store, private val acco
         val back = theirs(wrote.keys)
         for ((id, o) in wrote) if (back[id]?.fields?.let { f -> o.keys().asSequence().all { f.opt(it)?.toString() == o.get(it).toString() } } == true) fine += id else { Log.w("Posts", "$id isn't there as it was sent"); good = false }
         change(who) { x -> x.copy(posts = x.posts.mapValues { (id, p) -> if (id in fine && todo[id] == p) p.copy(there = true) else p }, moved = x.moved + old.filterKeys { it in fine }.mapValues { it.value.updated }, no = no) }
+        if (wrote.keys.any { it in todo }) this.wrote("posts")       // not for old posts that are only moved
         if (staff?.banned == true && no.isNotEmpty()) said += 403
         if (all) Log.i("Posts", "own project: ${old.size}, moved now: ${wrote.keys.count { it in fine }}, deleted: ${gone.size}")
 

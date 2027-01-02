@@ -14,6 +14,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.update
@@ -205,6 +208,9 @@ open class App : Application() {
     open fun download(url: String): InputStream = http.open(url)
     open fun projects() = Firebase(BuildConfig.ACCOUNTS_PROJECT, BuildConfig.ACCOUNTS_KEY) to Firebase(BuildConfig.OWN_PROJECT, BuildConfig.OWN_KEY)
     lateinit var reviews: Reviews; private set
+    lateinit var alerts: Alerts
+    open fun courier(): Courier = Push.also { it.begin(this) }
+    open fun site() = "https://sinkme.app"
     open fun pictureServer() = Pictures.SERVER
     /** Sink first: it also knows whose account was deleted. */
     open fun sinkApps() = listOf(SinkApp("sink", "Sink", Firebase("sink-40cb8", "")), SinkApp("pod", "Pod-Sink", Firebase("pod-sink", "")))
@@ -232,10 +238,13 @@ open class App : Application() {
         val (a, o) = projects()
         account = AccountStore(this, store, a, o)
         social = Social(this, account, a, sinkApps() + SinkApp("simu", "Simu", o), { http.text("${Reviews.SERVER}?game=$it") })
+        alerts = Alerts(this, store, account, social, AlertServer(site(), http, Alerts.token(account)), courier())
+        social.wrote = alerts::hint
+        store.scope.launch { account.state.map { it.me?.takeIf { m -> m.complete }?.handle }.distinctUntilChanged().drop(1).collect { alerts.sync() } }
         fun entry(id: String): Entry? = store.library.value.byId[id] ?: emulators.apps.value.firstOrNull { it.id == id }
-        playing = NowPlaying(store, account, a, ::entry)
-        posts = Posts(this, store, account, o, a)
-        reviews = Reviews(this, store, account, social, posts, a, { e -> if (e is Game && Systems[e.system]!!.isArcade) ArtStore.arcadeTitle(this, e.stem)?.let(::titleOf) else art.nameOf(e) })
+        playing = NowPlaying(store, account, a, ::entry, alerts::hint)
+        posts = Posts(this, store, account, o, a, alerts::hint)
+        reviews = Reviews(this, store, account, social, posts, a, { e -> if (e is Game && Systems[e.system]!!.isArcade) ArtStore.arcadeTitle(this, e.stem)?.let(::titleOf) else art.nameOf(e) }, alerts::hint)
         pictures = Pictures(this, store, account, posts, http, pictureServer())
         photos = PhotoCopies(this, store, RetroFiles.screenshots())
         shots = Screenshots(store, RetroFiles.screenshots(), RetroFiles.videos(), photos::deleted, art::nameOf)
@@ -295,11 +304,12 @@ open class App : Application() {
         pictures.send(online)
         posts.sync().join()
         reviews.sync().join()
+        alerts.sync().join()
         pictures.clean()
         waits()?.let { Later.plan(this@App, it) }
     }
     /** When something has to be tried again, or null. */
-    fun waits(): Long? = listOfNotNull(pictures.waits(), posts.due(), reviews.due()).minOrNull()
+    fun waits(): Long? = listOfNotNull(pictures.waits(), posts.due(), reviews.due(), alerts.due()).minOrNull()
 
     private var refreshed = 0L
 

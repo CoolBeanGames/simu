@@ -155,7 +155,9 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
         return (0 until (list?.length() ?: 0)).map { list!!.optString(it) }.filter(SinkAccount.HANDLE::matches).distinct() to doc
     }
 
-    private fun hides(h: String) = try { hidden.refresh(); hidden.hides(h) } catch (e: Exception) { Log.w("Social", e); true }
+    /** Hears which table was written to. */
+    var wrote: (String) -> Unit = {}
+    fun hides(h: String) = try { hidden.refresh(); hidden.hides(h) } catch (e: Exception) { Log.w("Social", e); true }
 
     /** When person() found nobody: what to say instead of "isn't in Sink any more". As on sinkme.app, only staff are told of a ban, and the banned themselves. */
     fun away(handle: String): Away? {
@@ -212,6 +214,7 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
                 } catch (e: CloudError) { if (e.status !in listOf(400, 409, 412) || attempt == 4) throw e }
             }
             keep(me, (_state.value.friends.orEmpty().filter { it.handle != p.handle } + if (on) listOf(p) else emptyList()))
+            wrote("profiles")
             if (on) "You follow ${p.title}" else "You no longer follow ${p.title}"
         } catch (e: Exception) {
             Log.w("Social", e)

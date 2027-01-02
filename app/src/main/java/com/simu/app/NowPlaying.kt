@@ -19,7 +19,7 @@ data class Now(val app: String, val title: String, val detail: String, val at: L
  * Tells Sink Accounts what is played here, for everyone to see. Only after the person said yes.
  * What was sent last is remembered, so a game that ended without internet is put right at the next chance.
  */
-class NowPlaying(private val store: Store, private val account: AccountStore, private val accounts: Firebase, private val find: (String) -> Entry?) {
+class NowPlaying(private val store: Store, private val account: AccountStore, private val accounts: Firebase, private val find: (String) -> Entry?, /** Hears which table was written to. */ private val wrote: (String) -> Unit = {}) {
     private val lock = Mutex()
     /** The published rules don't know this yet. */
     val refused = MutableStateFlow(false)
@@ -39,6 +39,8 @@ class NowPlaying(private val store: Store, private val account: AccountStore, pr
             try {
                 val s = account.fresh()?.google ?: return@withLock
                 val path = "playing/$me"
+                // Others look for changes, and a deleted one is none. So it's off first, and goes the next time.
+                if (want.isEmpty() && sent.startsWith("$me ") && sent != "$me off") { accounts.merge(s, path, JSONObject().put("on", false), listOf("on"), listOf("ts")); store.settings[SENT] = "$me off"; refused.value = false; wrote("playing"); return@withLock }
                 if (want.isEmpty()) accounts.delete(s, path)
                 else if (want == me) accounts.merge(s, path, JSONObject().put("on", false), listOf("on"), listOf("ts"))
                 else {
@@ -48,6 +50,7 @@ class NowPlaying(private val store: Store, private val account: AccountStore, pr
                     accounts.merge(s, path, o, o.keys().asSequence().toList(), listOf("ts"))
                 }
                 store.settings[SENT] = want
+                if (want.isNotEmpty()) wrote("playing")
                 refused.value = false
             } catch (e: Exception) {
                 Log.w("NowPlaying", e)

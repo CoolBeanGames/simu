@@ -68,7 +68,7 @@ data class MyReview(val game: String, val title: String, val detail: String, val
 }
 
 /** The reviews the person writes: kept on this device first, and sent when that's possible. Nothing is written without them. Deleting goes the way of every post. */
-class Reviews(private val ctx: Context, private val store: Store, private val account: AccountStore, private val social: Social, private val posts: Posts, private val accounts: Firebase, private val name: (Entry) -> String?, private val now: () -> Long = System::currentTimeMillis) {
+class Reviews(private val ctx: Context, private val store: Store, private val account: AccountStore, private val social: Social, private val posts: Posts, private val accounts: Firebase, private val name: (Entry) -> String?, private val wrote: (String) -> Unit = {}, private val now: () -> Long = System::currentTimeMillis) {
     private val lock = Mutex()
     /** Goes up with every change of an own review. */
     val version = MutableStateFlow(0)
@@ -139,6 +139,7 @@ class Reviews(private val ctx: Context, private val store: Store, private val ac
             val back = accounts.get(s.google, "posts/$who-$id", FIELDS)?.fields ?: throw IOException("it isn't there")
             if (o.keys().asSequence().any { back.opt(it)?.toString() != o.get(it).toString() }) throw IOException("it isn't there as it was sent")
             change(who) { if (it[r.game] == x) it + (r.game to x.copy(at = at, sent = true)) else it }
+            wrote("posts")
         }
         return true
     }

@@ -32,8 +32,8 @@ android {
         applicationId = "com.simu.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 35
-        versionName = "0.31.0"
+        versionCode = 36
+        versionName = "0.32.0"
         // RetroArch is native code. x86_64 only for the Android emulator on a PC: -Ppc
         ndk { abiFilters += if (project.hasProperty("pc")) listOf("x86_64") else listOf("arm64-v8a") }
         buildConfigField("String", "REPO", "\"CoolBeanGames/simu-releases\"")   // public; where Updater looks
@@ -98,6 +98,7 @@ dependencies {
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("com.google.android.gms:play-services-auth:21.1.1")       // permission to use the person's Drive
+    implementation("com.google.firebase:firebase-messaging:24.1.0")       // alerts about people; off until Push has its values
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("com.github.luben:zstd-jni:1.5.7-6@aar")       // reads PPSSPP's save states
     testImplementation("junit:junit:4.13.2")

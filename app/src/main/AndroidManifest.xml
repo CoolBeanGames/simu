@@ -23,6 +23,10 @@
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
     <queries>
+        <!-- Only one Sink app on a phone alerts about people: these go first. -->
+        <package android:name="app.sinkme.mobile" />
+        <package android:name="com.sink.mobile" />
+        <package android:name="com.sink.pod" />
         <package android:name="com.google.android.apps.photos" />
         <package android:name="com.google.android.youtube" />
         <package android:name="org.ppsspp.ppsspp" />
@@ -96,6 +100,15 @@
         <!-- Sends posts that waited for the internet, also when Simu is closed. -->
         <service android:name=".Later" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".BackupJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
+        <!-- Alerts about people (Alerts.kt). Off until Push has its values. Turn this mark on together with them, never before: it tells the other Sink apps that this one alerts.
+             <meta-data android:name="app.sinkme.push" android:value="1" /> -->
+        <service android:name=".PushService" android:exported="false">
+            <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
+        </service>
+        <!-- Nothing is asked of Google before someone has alerts on, and nothing is counted. -->
+        <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" />
+        <meta-data android:name="firebase_analytics_collection_enabled" android:value="false" />
+        <meta-data android:name="delivery_metrics_exported_to_big_query_enabled" android:value="false" />
         <receiver android:name=".InstallReceiver" android:exported="false" />
         <!-- Checksums of games, by RetroArch's code: a broken file can only end this process. -->
         <provider

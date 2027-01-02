@@ -583,12 +583,15 @@ private fun apps(a: MainActivity, sys: GameSystem): List<Item> = a.app.run {
                         add(toggle("Post what I play and earn", if (posts && noPosts) "Sink Accounts doesn't take your posts right now. They wait on this device" else if (late) "Some of your posts couldn't move to Sink Accounts for days. Nothing is lost, and Simu keeps trying" else "Games, achievements and Simu's trophies go to your feed, for everyone to see", posts) { app.posts.share(it) })
                         if (posts) add(toggle("Pictures of achievements", "A screenshot of each moment, all in one picture, in the post about them", settings[Wins.PICTURES] == "1") { app.wins.choose(it); app.share() })
                         add(toggle("Offer a review after a game", "Once for each game, after you have played it for an hour", settings[Reviews.ASK] != "0") { app.store.settings[Reviews.ASK] = if (it) "1" else "0" })
+                        if (app.alerts.there) add(Item("Alerts", "Comments, likes and new followers, also while Simu is closed") { a.nav.open(ListPage("alerts")) })
                         add(Item("Your feed", "What others see. You can delete Simu's posts there") { a.nav.open(PersonPage(me.handle)) })
                         add(Item("Sign out") { confirm("Sign out?", "Your games and history stay on this device.", "Sign out") { app.account.signOut() } })
                     }
                 }
             })
         }
+
+        p.id == "alerts" -> { app.alerts.elsewhere.collectAsStateWithLifecycle().value; Listing(a, p, "Alerts", "", remember(settings, app.alerts.elsewhere.value) { alertItems(a) }) }
 
         p.id == "display" -> { LaunchedEffect(Unit) { a.lookAtPad() }; Listing(a, p, "Display and controls", "", listOfNotNull(
             Item("Theme", value = (LOOKS.firstOrNull { it.id == settings["look"] } ?: LOOKS[0]).title) { a.nav.ask = Choose("Theme", items = LOOKS.map { l -> Item(l.title) { store.settings["look"] = l.id } }) },
