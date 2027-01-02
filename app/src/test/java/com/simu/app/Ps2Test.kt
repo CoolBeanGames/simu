@@ -66,7 +66,7 @@ class Ps2Test : UiTest() {
         @Suppress("DEPRECATION") val near = File(Environment.getExternalStorageDirectory(), "bios/scph.bin").apply { parentFile!!.mkdirs(); writeBytes(FakeBios.make()) }
         ui.runOnUiThread { a.play(g) }; waitText("Use scph.bin"); press(A); waitText("BIOS is ready")
         assertTrue(near.exists()); assertArrayEquals(near.readBytes(), File(Ps2.bios(system), "scph.bin").readBytes())
-        press(A); val i = started(); assertEquals(g.path, i.getStringExtra("ROM")); assertTrue(i.getStringExtra("LIBRETRO")!!.endsWith("armsx2_libretro_android.so"))
+        press(A); ui.waitUntil(10_000) { org.robolectric.Shadows.shadowOf(a).peekNextStartedActivity() != null }; val i = started(); assertEquals(g.path, i.getStringExtra("ROM")); assertTrue(i.getStringExtra("LIBRETRO")!!.endsWith("armsx2_libretro_android.so"))
         ui.runOnUiThread { a.nav.ask = null; a.play(g) }; ui.waitUntil(5000) { org.robolectric.Shadows.shadowOf(a).peekNextStartedActivity() != null }
         ui.runOnUiThread { a.nav.ask = null; a.nav.open(ListPage("core:ps2")) }; ui.waitForIdle(); see("PS2 BIOS"); shot("ps2-emulators")
         near.parentFile!!.deleteRecursively(); system.deleteRecursively()

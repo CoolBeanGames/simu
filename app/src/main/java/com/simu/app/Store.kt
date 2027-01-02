@@ -189,11 +189,14 @@ open class App : Application() {
     lateinit var net: Online
     lateinit var converter: Converter
     lateinit var psp: PspSaves
+    lateinit var cards: Cards
+    lateinit var cardBackup: CardBackup
     val accountsReady get() = BuildConfig.GOOGLE_CLIENT.isNotEmpty() && BuildConfig.OWN_KEY.isNotEmpty()
 
     /** Tests replace these. */
     open val http: Http = Http()
     open val boots = true
+    open fun backupPlace(u: android.net.Uri): BackupPlace = CardBackup.Document(this, u)
     open fun filesAllowed() = mayUseFiles(this)
     open fun checksum(g: Game): String? = Checksums.ask(this, g.path, Systems[g.system]!!.ra)
     open fun download(url: String): InputStream = http.open(url)
@@ -217,6 +220,8 @@ open class App : Application() {
         buttons = ButtonSetups(this)
         emulators = Emulators(this, store, RetroFiles(this, store, ::download), buttons)
         psp = PspSaves(this, store, emulators.retro)
+        cards = Cards(this, store, emulators.retro, emulators::busy)
+        cardBackup = CardBackup(this, store, cards, ::backupPlace)
         drive = DriveSync(this, store, http)
         val (a, o) = projects()
         account = AccountStore(this, store, a, o)
@@ -299,6 +304,7 @@ open class App : Application() {
         if (emulators.running() != null) return      // its game goes on
         emulators.retro.adopt()
         val played = emulators.ended()
+        store.scope.launch { if (hasFiles(this@App)) { cards.played(); cardBackup.run() } }
         val now = System.currentTimeMillis()
         if (!played && now - refreshed < 10 * 60_000) return
         refreshed = now

@@ -1,6 +1,6 @@
 # Simu
 
-Your games on Android, styled after the Xbox 360's NXE dashboard. It lists the games in your folders and plays them with RetroArch, which is built in. This includes PSP, GameCube and PlayStation 2. PS2 games need the BIOS of your own console. PSP saves and save states from the PPSSPP app come along. PSP games can also start in PPSSPP and PS2 games in NetherSX2, when those are installed. It contains no games. Needs a 64-bit device with Android 8 or newer.
+Your games on Android, styled after the Xbox 360's NXE dashboard. It lists the games in your folders and plays them with RetroArch, which is built in. This includes PSP, GameCube and PlayStation 2. PS2 games need the BIOS of your own console. Simu shows what is on your PS1 and PS2 memory cards, lets you make cards and put them in, and can back them up to a file in your Google Drive. PSP saves and save states from the PPSSPP app come along. PSP games can also start in PPSSPP and PS2 games in NetherSX2, when those are installed. It contains no games. Needs a 64-bit device with Android 8 or newer.
 
 - **Games:** choose one folder with a folder per system inside (`snes`, `psx`, `psp`...). An `.m3u` playlist stands for its discs; `.cue` and `.gdi` hide their tracks. Android apps have a section of their own.
 - **RetroArch inside:** its quick menu, settings, core options, controls, cheats and shaders, all in Simu's look. Start and Select together open the menu during a game. Cores are downloaded when a game first needs them. Saves lie in `RetroArch/`, where the separate app has them too.

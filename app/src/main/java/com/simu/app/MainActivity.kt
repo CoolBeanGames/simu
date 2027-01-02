@@ -164,6 +164,8 @@ class MainActivity : ComponentActivity() {
     fun pickSong(e: Entry) = pick("audio/*") { uri ->
         app.store.say(if (!app.songs.choose(e, uri)) "Android can't play that file." else if (app.store.settings.on("music", true)) "Song set for ${e.title}" else "Song set. Turn on Music in Display and controls to hear it.")
     }
+    private val backupPlace = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri -> if (uri != null) app.store.scope.launch { app.cardBackup.choose(uri) } }
+    fun makeBackup() { runCatching { backupPlace.launch(CardBackup.TITLE) }.onFailure { app.store.say("This device has no file picker.") } }
     /** Any file: its name, and how to read it. */
     fun pickFile(use: (String, () -> java.io.InputStream) -> Unit) = pick("*/*") { uri ->
         val name = runCatching { contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }.getOrNull() ?: uri.lastPathSegment.orEmpty()
@@ -332,9 +334,18 @@ class MainActivity : ComponentActivity() {
     }
     /** Before the first PSP game: what was played in the PPSSPP app goes on here. */
     private fun saves(g: Game) { if (app.emulators.chosen(g) != RetroFiles.PSP || app.store.settings.on(PspSaves.DONE)) started(g) else bringSaves(this, null, g) { started(g) } }
+    /** The memory cards are put in before a PS1 or PS2 game, and copied. */
     private fun started(g: Game) {
+        val with = app.emulators.chosen(g)
+        if (g.system !in Cards.SYSTEMS || Emulators.ALONE.any { it.id == with }) return go(g, null)
+        app.store.scope.launch {
+            val slots = runCatching { app.cards.put(with, g.system) }
+            runOnUiThread { slots.fold({ go(g, it) }) { e -> nav.ask = Choose("Couldn't start ${g.title}", e.message ?: "The memory cards couldn't be copied.", Icons.Default.Warning, listOf(Item("OK") {}, Item("Memory cards") { nav.open(ListPage("cards")) })) } }
+        }
+    }
+    private fun go(g: Game, cards: Cards.Slots?) {
         app.store.scope.launch { app.ra.prepare(g) }
-        app.emulators.launch(this, g)?.let { why -> nav.ask = Choose("Couldn't start ${g.title}", why, Icons.Default.Warning, listOf(Item("OK") {}, Item("Choose another emulator") { nav.open(ListPage("core:${g.system}")) })) }
+        app.emulators.launch(this, g, cards)?.let { why -> nav.ask = Choose("Couldn't start ${g.title}", why, Icons.Default.Warning, listOf(Item("OK") {}, Item("Choose another emulator") { nav.open(ListPage("core:${g.system}")) })) }
     }
     private val leaving = ArrayDeque<AndroidApp>()
     private val uninstalled = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { uninstallNext() }

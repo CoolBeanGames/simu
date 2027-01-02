@@ -200,6 +200,7 @@ private val icons = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
         ra?.takeIf { it.fits && app.emulators.chosen(g) == Ps2.CORE }?.let { Item("No achievements with ARMSX2 yet", "It doesn't show Simu the game's memory. ${if (app.emulators.find(Emulators.NETHERSX2) != null) "NetherSX2 and LRPS2 can" else "LRPS2 can"}: choose one under “Play with”", "!") { a.nav.open(ListPage("core:${g.id}")) } },
         Item("Play with", if (settings["core:${g.id}"] == null) "Same as the other ${sys.name} games" else "Only for this game", coreName(app.emulators.chosen(g))) { a.nav.open(ListPage("core:${g.id}")) },
         remember(settings, buttons) { buttonsItem(a, sys, g) },
+        if (g.system in Cards.SYSTEMS) Item("Memory cards", "What is saved on them, slots and backup") { a.nav.open(ListPage("cards")) } else null,
         Item("Artwork", "Cover, screenshot, logo and square picture") { changeArt(a, g) },
         remember(g.id, songs) { app.songs.of(g) != null }.let { has -> Item("Song", "Plays while this game is in front", if (has) "✓" else "None") { a.pickSong(g) } },
         Item("File", g.path),
@@ -413,10 +414,14 @@ private fun apps(a: MainActivity, sys: GameSystem): List<Item> = a.app.run {
             Listing(a, p, "Controls in games", "", remember(v, settings, lib) { list.map { x -> buttonsItem(a, x, null).let { Item(x.name, value = it.value.ifEmpty { "Its own app" }, onClick = it.onClick) } } }.ifEmpty { listOf(Item("No games yet")) })
         }
 
+        p.id == "cards" -> CardsView(a, p)
+        p.id.startsWith("card:") -> CardView(a, p)
+
         p.id == "emulation" -> Listing(a, p, "Emulation", "RetroArch, part of Simu", buildList {
             fun page(title: String, detail: String, way: String) = add(Item(title, detail) { app.emulators.openRetroArch(a, way) })
             add(Item("Emulator of a console", "In the games tab, press Start on the console and choose Emulator. Select to go there") { a.nav.pages.clear(); a.nav.tab = 1 })
             add(Item("Controls in games", "Which button does what, for each console. Single games have their own in their options") { a.nav.open(ListPage("controls")) })
+            add(Item("Memory cards", "PlayStation 1 and 2: what is saved on them, slots and backup") { a.nav.open(ListPage("cards")) })
             add(head("While playing"))
             page("Video", "Size, filters, sync, fullscreen", "settings/video_settings")
             page("Audio", "Volume, delay, sync", "settings/audio_settings")

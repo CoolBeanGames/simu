@@ -98,6 +98,8 @@ class Emulators(private val ctx: Context, private val store: Store, val retro: R
     }
     private fun alive() = ctx.getSystemService(ActivityManager::class.java).runningAppProcesses.orEmpty().any { it.processName.endsWith(PROCESS) }
     /** RetroArch has closed its window, but its process is still going away. It must not get the next game. */
+    /** A game can still write its saves. */
+    fun busy() = alive()
     fun leaving() = alive() && !RetroLink.running(ctx).exists()
     /** Waits for that. It has saved already, so one that hangs is ended. */
     suspend fun gone() {
@@ -114,8 +116,9 @@ class Emulators(private val ctx: Context, private val store: Store, val retro: R
         runCatching { from.startActivity(retro.intent(null, null, "", way)) }.onFailure { store.say("RetroArch couldn't be opened.") }
     }
 
-    fun launch(from: Context, g: Game): String? {
+    fun launch(from: Context, g: Game, cards: Cards.Slots? = null): String? {
         val i = intent(g).getOrElse { return it.message }
+        if (cards != null) i.putExtra(RetroLink.CARDS, cards.list)
         return start(from, i, g.id)
     }
 

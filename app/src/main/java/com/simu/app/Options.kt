@@ -7,7 +7,7 @@ import java.io.File
 
 /** The menus behind Start, a long press or a right click. */
 
-private fun MainActivity.ui(op: () -> Unit) = runOnUiThread(op)
+fun MainActivity.ui(op: () -> Unit) = runOnUiThread(op)
 
 /** Artwork and song: the same for a game file and an Android app. */
 private fun artwork(a: MainActivity, e: Entry) = listOfNotNull(
@@ -84,6 +84,7 @@ fun systemMenu(a: MainActivity, id: String, title: String, all: List<Entry>) {
         system?.let { Item("Emulator", "What ${it.name} games are played with", value = coreName(app.emulators.chosen(it))) { a.nav.open(ListPage("core:${it.id}")) } },
         system?.let { buttonsItem(a, it, null) },
         if (sets.isNotEmpty() || id in DISCS) allPlaylists(a, sets) else null,
+        if (id in Cards.SYSTEMS) Item("Memory cards", "What is saved on them, slots and backup") { a.nav.open(ListPage("cards")) } else null,
         if (system != null && "chd" in system.exts) Item("Convert all to CHD", "Every .cue, .iso and .bin in this folder") { convert(a, games, title) } else null,
         if (system != null && games.isNotEmpty()) Item("Delete games by tag", "Only in $title") { byTag(a, setOf(id)) } else null,
         head("Artwork"),

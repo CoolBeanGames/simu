@@ -3,11 +3,11 @@
 Start here. This section says where things stand; the rest says what was decided and how it works. Everything is committed and pushed; nothing is half done.
 
 ## Where things stand (2027-01-01)
-Released: 0.24.0 (versionCode 28): PS2 games inside Simu with the ARMSX2 core, where NetherSX2 isn't installed or the core is picked. Before it 0.23.0: a screenshot button, the Screenshots panel, posts with pictures.
+Released: 0.25.0 (versionCode 29): memory cards for PS1 and PS2 (Memory cards in the options of a PS1 or PS2 game or console, and under Emulation), with a backup file. Before it 0.24.0: PS2 games inside Simu with the ARMSX2 core, where NetherSX2 isn't installed or the core is picked. Before it 0.23.0: a screenshot button, the Screenshots panel, posts with pictures.
 
-The owner asked for four things on 2027-01-01, released one by one: A. PS2 inside Simu (0.24.0), B. memory cards for PS1 and PS2 with a backup in Google Drive, C. screenshots to Google Photos, D. recording videos of games. What isn't named in the line above isn't done yet.
+The owner asked for four things on 2027-01-01, released one by one: A. PS2 inside Simu (0.24.0), B. memory cards for PS1 and PS2 with a backup in Google Drive (0.25.0), C. screenshots to Google Photos, D. recording videos of games. What isn't named in the line above isn't done yet.
 
-**Never tried on a real device** (an Android emulator doesn't run on this PC): all of 0.21.0 to 0.24.0. What to watch, in this order:
+**Never tried on a real device** (an Android emulator doesn't run on this PC): all of 0.21.0 to 0.25.0. What to watch, in this order:
 0. A PS2 game inside Simu: whether ARMSX2 starts at all, how fast it is, its buttons, a save state.
 1. The screenshot button in a game, and "Screenshot saved" at the bottom right.
 2. The pictures taken at the moment of an achievement, and the one post with the grid after leaving the game.
@@ -94,6 +94,10 @@ From `PROMPT-IMAGES-ANY-SINK-APP.md` (same folder), for pictures in posts:
 | `Emulators.kt`, `GameProvider.kt` | Starting games and apps (`Standalone` = an emulator besides RetroArch); handing a file to PPSSPP |
 | `Buttons.kt` | Controls per console and per game: the setup files, what the gamepad's buttons are to RetroArch, the page |
 | `Ps2.kt` | PS2 inside Simu: the BIOS, cue sheets for ARMSX2, what to know about each core |
+| `CardFormats.kt` | Reads PS1 and PS2 memory cards, and makes an empty PS1 one |
+| `Cards.kt` | The cards on the device: list, slots, older copies, what happens around a game |
+| `CardBackup.kt` | All cards in one zip, in a file the person chose once (for example in Google Drive) |
+| `CardPages.kt` | The pages for it |
 | `PspSaves.kt` | Saves and save states from the PPSSPP app to RetroArch's PPSSPP core; which game a PSP disc is |
 | `RaOffline.kt` | RetroAchievements for emulators, online and offline: the lists, the unlocks that wait, and the local server they ask |
 | `Checksums.kt`, `Genres.kt`, `Diamond.kt`, `Side.kt` | Checksums of games by RetroArch's code; genres by title; the diamond trophy and its animation; the favorites at the side |
@@ -153,6 +157,10 @@ From `PROMPT-IMAGES-ANY-SINK-APP.md` (same folder), for pictures in posts:
 - NetherSX2 (`xyz.aethersx2.*`) takes only `bootPath` with a document address under the tree of the folder it was given, which has to be the ps2 folder itself. Same as ES-DE does it. Simu can't check whether it was given, so it explains that once (`nether.told`). It gets the first disc of a playlist. Its saves are in its own Android/data folder: no Drive sync.
 - PS2 cores on RetroArch's server, looked at on 2027-01-01 (source, build files and the `.so`; nothing ran on a device). **ARMSX2** (`armsx2`, GPL-3.0, source `ARMSX2/ARMSX2`, folder `pcsx2-libretro`): PCSX2 for ARM64, built daily, Vulkan or OpenGL ES 3.2, 16 KB pages, built for Android 9. Its core info file says it needs a `resources` folder; on Android shaders, game database and patches are inside the `.so` (`ARMSX2_EMBED_RESOURCES`), so it only needs a BIOS. `retro_get_memory_data` gives nothing, so no RetroAchievements. Looks at no `.cue` (`Ps2.disc` gives it the `.bin`). **LRPS2** (`pcsx2`, GPL-3.0, source `libretro/parallel-ps2`): has ARM code of its own since 2026, by its README not finished, but it gives its memory, so achievements can work. **Play!**: needs no BIOS, plays far fewer games.
 - ARMSX2 keeps everything in `RetroArch/system/pcsx2`: `bios`, `memcards` (Mcd001.ps2 and Mcd002.ps2 by default), `inis/armsx2-libretro.ini`, `memcard-backups` (its own snapshots at each start). A PS2 BIOS is never shipped or linked to: `Ps2.read` checks a file the way the core does.
+- Memory cards (`Cards.kt`), how the cores keep them, read in their source on 2027-01-01. **PS1**: slot 1 is RetroArch's own save, `saves/<core>/<game>.srm`, a raw 128 KB card, for swanstation, both Beetle cores and pcsx_rearmed alike. Slot 2 is a file the core writes itself, with a fixed name in the save folder. swanstation writes a card beside it and renames it, so a link to another file would be lost. **PS2**: ARMSX2's settings name a file in `memcards` for each slot; it writes them at its first start, before that the slots can't be changed.
+- So: a card in slot 1 of a PS1 is RetroArch's save file for that game (`simu_savefile`). One in slot 2 is copied to `Simu/slot2` before the game and copied back after it (`Cards.put`, `settle`); `card.json` there says what is on the way, also after a crash. When card and copy both changed, both stay. The core's setting for slot 2 is only answered differently while the game runs (`simu_option`), never written. Beetle cores get no slot 2 from Simu. With nothing in the slots nothing is different from before.
+- A card is copied to `Simu/card-backups` before a game and after it when it changed: the newest 10, and the newest one that has saves. Nothing touches a card while RetroArch's process lives.
+- The save sync (`Drive.kt`) needs the Drive API in the Google project behind Simu's sign-in. Nobody has switched that on, and it takes the Cloud Console, which the owner doesn't want: so that sync most likely doesn't work (never seen working). The cards are in it all the same (`ps2-cards`). What does work without it is `CardBackup`: Android's file picker once, and the lasting permission to write to that file. Sink used the same way for its own file in Drive. It was never tried here with Google Drive, nor offline. It counts as written only when reading it back gives the same bytes, and the page says that the Drive app does the uploading.
 - `Entry` is a game file or an Android app; art and songs only need that. Pictures: `Kind`, one file each, named by the hash of the id and `Kind.key` (a cover only by the id). An empty file means asked and not found, or removed by the person. System pictures have ids that start with "panel:".
 - No image search inside Simu: Google forbids apps on its search page and ends its API on 2027-01-01, Wikimedia refuses anonymous apps. The browser does it, and the picture comes back through `ACTION_SEND` (`ArtStore.expect` and `shared`).
 - Pages say which game is in front with `Over(nav, entry)`; `Behind` in `MainActivity.kt` does the background and the song.

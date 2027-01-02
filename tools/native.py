@@ -33,6 +33,11 @@ EDITS = [
     ("runloop.c", "      enum message_queue_icon icon,\n      enum message_queue_category category)\n{\n", "      enum message_queue_icon icon,\n      enum message_queue_category category)\n{\n   SIMU_NOTE(msg);\n"),
     ("runloop.c", "void runloop_task_msg_queue_push(retro_task_t *task, const char *msg,\n      unsigned prio, unsigned duration, bool flush)\n{\n",
                   "void runloop_task_msg_queue_push(retro_task_t *task, const char *msg,\n      unsigned prio, unsigned duration, bool flush)\n{\n   SIMU_NOTE(msg);\n"),
+    # A memory card in slot 1 or 2 of a PS1 (Cards.kt).
+    ("runloop.c", "static void runloop_path_init_savefile_internal(runloop_state_t *runloop_st)\n{\n", "extern void simu_savefile(char *path, size_t size);\nstatic void runloop_path_init_savefile_internal(runloop_state_t *runloop_st)\n{\n   simu_savefile(runloop_st->name.savefile, sizeof(runloop_st->name.savefile));\n"),
+    ("runloop.c", "         *(const char**)data = runloop_st->savefile_dir;\n", "         *(const char**)data = simu_save_dir(runloop_st->savefile_dir);\n"),
+    ("runloop.c", "               var->value = core_option_manager_get_val(\n                     runloop_st->core_options, opt_idx);\n", "               var->value = simu_option(var->key, core_option_manager_get_val(\n                     runloop_st->core_options, opt_idx));\n"),
+    ("runloop.c", "\nbool runloop_environment_cb(unsigned cmd, void *data)\n{", "\nextern const char *simu_save_dir(const char *dir);\nextern const char *simu_option(const char *key, const char *value);\nbool runloop_environment_cb(unsigned cmd, void *data)\n{"),
     ("pkg/android/phoenix-common/jni/Android.mk", "$(RARCH_DIR)/griffin/griffin_cpp.cpp\n", "$(RARCH_DIR)/griffin/griffin_cpp.cpp \\\n\t\t\t\t\t\t\t$(RARCH_DIR)/simu.c\n"),
     ("pkg/android/phoenix-common/jni/Android.mk", "LOCAL_C_INCLUDES := \\\n", "LOCAL_C_INCLUDES := $(LOCAL_PATH)/$(RARCH_DIR) \\\n"),
     # RetroAchievements wants every emulator to go by its own name, and counts hardcore only for those it has approved. So Simu has no hardcore mode yet.

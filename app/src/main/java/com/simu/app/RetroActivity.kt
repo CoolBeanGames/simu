@@ -71,6 +71,8 @@ class RetroActivity : RetroActivityCamera() {
             // Pictures only for who posts what they earn, and didn't say no to pictures.
             if (settings.on(Posts.KEY) && settings.on(Wins.PICTURES, true)) Retro.won(RetroLink.won(this).apply { mkdirs() }.path.encodeToByteArray())
         }
+        // Without them it must not start: the game would save somewhere else than it seems.
+        intent.getStringArrayExtra(RetroLink.CARDS)?.map { it.encodeToByteArray() }?.let { (one, folder, key, value) -> Retro.cards(one, folder, key, value) }
         super.onCreate(saved)
         window.addFlags(LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }

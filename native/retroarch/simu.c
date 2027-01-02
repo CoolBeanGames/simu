@@ -696,6 +696,30 @@ JNIEXPORT void JNICALL Java_com_simu_app_Retro_won(JNIEnv *env, jobject self, jb
    won_dir[n] = '\0';
 }
 
+/* Memory cards, set before RetroArch starts. All blank for most games. */
+static char card_save[PATH_MAX_LENGTH], card_dir[PATH_MAX_LENGTH], card_key[128], card_value[64];
+static void take(JNIEnv *env, jbyteArray from, char *to, size_t size)
+{
+   jsize n = (*env)->GetArrayLength(env, from);
+   if ((size_t)n >= size)
+      n = 0;
+   (*env)->GetByteArrayRegion(env, from, 0, n, (jbyte*)to);
+   to[n] = '\0';
+}
+JNIEXPORT void JNICALL Java_com_simu_app_Retro_cards(JNIEnv *env, jobject self, jbyteArray save, jbyteArray dir, jbyteArray key, jbyteArray value)
+{
+   take(env, save,  card_save,  sizeof(card_save));
+   take(env, dir,   card_dir,   sizeof(card_dir));
+   take(env, key,   card_key,   sizeof(card_key));
+   take(env, value, card_value, sizeof(card_value));
+}
+/* RetroArch keeps the save of the game in this file. */
+void simu_savefile(char *path, size_t size) { if (*card_save) strlcpy(path, card_save, size); }
+/* The core looks for its other cards in this folder. */
+const char *simu_save_dir(const char *dir) { return *card_dir ? card_dir : dir; }
+/* One setting of the core, for this game only: it isn't written down. */
+const char *simu_option(const char *key, const char *value) { return *card_key && key && !strcmp(key, card_key) ? card_value : value; }
+
 JNIEXPORT void JNICALL Java_com_simu_app_Retro_hold(JNIEnv *env, jobject self, jboolean on)
 {
    pthread_mutex_lock(&lock);

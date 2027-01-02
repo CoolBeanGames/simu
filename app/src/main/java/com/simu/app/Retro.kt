@@ -35,6 +35,8 @@ object Retro {
     external fun shot(mask: Int)
     /** Where a picture of every achievement goes; before it starts. Without it none are taken. */
     external fun won(dir: ByteArray)
+    /** Memory cards (Cards.Slots); before it starts, blank for what stays as it is: the file of the save, the folder the core gets for saves, and one core setting with its value. */
+    external fun cards(save: ByteArray, folder: ByteArray, key: ByteArray, value: ByteArray)
 
     const val ACTION = 0; const val SELECT = 1; const val TEXT = 2; const val CANCEL_TEXT = 3; const val TOGGLE = 4; const val OPEN = 5; const val QUIT = 6
 
@@ -48,6 +50,7 @@ object RetroLink {
     const val WAY = "simu.way"
     /** Files: the button setup of the game and that of its console, there or not, and where the core's names of the buttons go. */
     const val BUTTONS = "simu.buttons"
+    const val CARDS = "simu.cards"
     const val CLOSE = "com.simu.app.CLOSE"
 
     /** There while RetroArch is open, with the name of the game in it; blank for its settings. */
@@ -134,7 +137,11 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
     private var job: Job? = null
     fun stop() { job?.cancel() }
 
-    fun system() = File(read(runCatching { config.readLines() }.getOrDefault(emptyList()), "system_directory").takeIf { it.startsWith("/") } ?: @Suppress("DEPRECATION") "${Environment.getExternalStorageDirectory()}/RetroArch/system")
+    fun system() = folder("system_directory", "system")
+    fun saves() = folder("savefile_directory", "saves")
+    /** Where it keeps the settings of its cores. */
+    fun options() = folder("rgui_config_directory", "config")
+    private fun folder(key: String, name: String) = File(read(runCatching { config.readLines() }.getOrDefault(emptyList()), key).takeIf { it.startsWith("/") } ?: @Suppress("DEPRECATION") "${Environment.getExternalStorageDirectory()}/RetroArch/$name")
     fun lacksFiles(core: String) = FILES[core]?.let { !File(system(), it.last).exists() } ?: false
     private fun unpack(zip: File, x: CoreFiles, step: (Int) -> Unit) {
         val to = File(system(), x.last.substringBefore('/'))

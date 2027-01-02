@@ -159,6 +159,7 @@ class DriveSync(private val ctx: Context, private val store: Store, private val 
         val FOLDERS = listOf(
             Folder("retroarch-saves", "RetroArch saves", "/storage/emulated/0/RetroArch/saves"),
             Folder("retroarch-states", "RetroArch save states", "/storage/emulated/0/RetroArch/states", false),
+            Folder("ps2-cards", "PS2 memory cards", "/storage/emulated/0/RetroArch/system/pcsx2/memcards"),
             Folder("ppsspp-saves", "PPSSPP saves", "/storage/emulated/0/PSP/SAVEDATA"),
             Folder("ppsspp-states", "PPSSPP save states", "/storage/emulated/0/PSP/PPSSPP_STATE", false),
         )

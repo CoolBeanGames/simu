@@ -1,6 +1,6 @@
-# Testing 0.11.0 to 0.24.0
+# Testing 0.11.0 to 0.25.0
 
-Simu updates itself: Settings, About and updates, Check for updates. It should say 0.24.0.
+Simu updates itself: Settings, About and updates, Check for updates. It should say 0.25.0.
 
 The database rules are published already. Don't publish `accounts.rules` from an older Simu: it would switch off posting for every Sink app.
 
@@ -28,6 +28,16 @@ The database rules are published already. Don't publish `accounts.rules` from an
 - The first start downloads the core and its files (about 12 MB).
 - Your phone is on the low side for GameCube. If a game is slow: RetroArch's menu, Core options, Graphics, Internal Resolution 1x, and Shader Compilation "Async (Skip Rendering)".
 - A Wii disc gives a message instead of starting.
+
+## Memory cards (0.25.0)
+Never tried on a phone: the cards themselves (only cards made in the tests), RetroArch with a card in a slot, and the backup in Google Drive.
+- Press Start on PlayStation in the games tab, Memory cards. Are your PS1 games there, each with its card? Open one: are the names, icons and sizes of the saves right?
+- Copy the card of a game you don't mind (Make a copy). Put the copy in slot 1, start the game: does it see the save? Save in the game, close it: is the new save on the copy, and is the game's own card as it was?
+- Make a card, put it in slot 2, start a game with swanstation, and copy a save to it in the game. Close the game: is it on the card?
+- Take both cards out. The game has its own card again.
+- PS2: after the first game with ARMSX2 there are Mcd001 and Mcd002. Are the saves on them shown, with their dates? Make a card, put it in slot 2; the game should offer to format it.
+- Backup: Memory cards, Backup, Choose the place, Google Drive, Save. It should say when it was written. Is “Simu memory cards.zip” in the Drive app, and newer after the next game? Also try it offline: Simu has to say that it didn't work, or the file has to arrive later.
+- Bring cards back from a backup: choose that file. It should say that every card is here already.
 
 ## PS2 inside Simu (0.24.0)
 Never tried on a phone. NetherSX2 stays as it is and stays the default while it is installed.
