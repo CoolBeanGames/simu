@@ -209,6 +209,7 @@ open class App : Application() {
     open fun projects() = Firebase(BuildConfig.ACCOUNTS_PROJECT, BuildConfig.ACCOUNTS_KEY) to Firebase(BuildConfig.OWN_PROJECT, BuildConfig.OWN_KEY)
     lateinit var reviews: Reviews; private set
     lateinit var alerts: Alerts
+    val covers by lazy { ListenCovers(File(cacheDir, "covers.json"), http) }
     open fun courier(): Courier = Push.also { it.begin(this) }
     open fun site() = "https://sinkme.app"
     open fun pictureServer() = Pictures.SERVER

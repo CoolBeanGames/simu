@@ -24,26 +24,7 @@ data class Person(val handle: String, val name: String = "", val photo: String =
 }
 
 /** One entry of someone's feed. from: the app it was made in; what comes from the website counts as Sink's. pictures: addresses on sinkme.app. */
-data class Post(val id: String, val user: String, val text: String, val at: Long, val from: String, val pictures: List<String> = emptyList(), /** The console of a review. */ val on: String = "")
-
-/** A song or an episode, as Sink and Pod-Sink show it to everyone in users/{user name}.listening. artist is the show of an episode. */
-data class Listen(val title: String, val artist: String, val album: String, val podcast: Boolean, val at: Long, val app: String) {
-    val from get() = if (artist.isEmpty()) "" else if (podcast) " from $artist" else " by $artist"
-    companion object { fun of(o: JSONObject, app: String) = Listen(o.optString("title"), o.optString("artist"), o.optString("album"), o.optBoolean("podcast"), o.optLong("at"), app).takeIf { it.title.isNotBlank() } }
-}
-
-/** What plays now. As in Sink itself: a phone that died in the middle of a song stops counting after 45 minutes. */
-fun listensNow(o: JSONObject?, app: String, now: Long): Listen? = o?.takeIf { it.optBoolean("playing") }?.optJSONObject("now")?.let { Listen.of(it, app) }?.takeIf { now - it.at < 45 * 60_000 }
-
-/** The last plays as entries of a feed. Songs of one album after another, within 3 hours, are one entry. */
-fun listened(o: JSONObject?, app: String, user: String): List<Post> {
-    val groups = ArrayList<MutableList<Listen>>()
-    for (l in o?.optJSONArray("recent")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let { x -> Listen.of(x, app) } } }.orEmpty().sortedByDescending { it.at }) {
-        val last = groups.lastOrNull()?.last()
-        if (last != null && !l.podcast && !last.podcast && l.album.isNotBlank() && l.album.equals(last.album, true) && last.at - l.at < 3 * 3600_000L) groups.last() += l else groups += mutableListOf(l)
-    }
-    return groups.map { g -> g.first().let { l -> Post("$user-listen-${l.at}", user, "Listened to " + (if (g.size == 1) l.title + l.from else "${g.size} songs of ${l.album}${l.from}"), l.at, app) } }
-}
+data class Post(val id: String, val user: String, val text: String, val at: Long, val from: String, val pictures: List<String> = emptyList(), /** The console of a review. */ val on: String = "", /** An hour of listening. */ val heard: Heard? = null)
 
 /**
  * The projects of the Sink apps. What people show of themselves there is open to everyone, so Simu reads it without signing in. It never writes to another app's.
@@ -132,9 +113,16 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
         if (this.me?.handle == me.handle) _state.update { s -> s.copy(playing = playing ?: s.playing.filterValues { it.live(now()) }, listening = listening).run { copy(friends = order(friends.orEmpty(), this)) } }
     }
     private fun order(people: List<Person>, s: SocialState) = people.sortedWith(compareBy({ if (it.handle in s.playing) 0 else if (it.handle in s.listening) 1 else 2 }, { it.title.lowercase() }))
+    /** What people listened to as it was last read, by app and person: the feed shows that, and reads nothing for it. */
+    private val heard = java.util.concurrent.ConcurrentHashMap<String, Pair<List<Listen>, Listen?>>()
+    private fun heard(app: String, who: String, o: JSONObject?) { heard["$app/$who"] = plays(o, app) to listensNow(o, app, Long.MIN_VALUE / 2) }
+    private fun listened(who: String): List<Post> {
+        val all = apps.filter { it.listens }.mapNotNull { heard["${it.id}/$who"] }
+        return groupListens(all.flatMap { it.first }, all.mapNotNull { it.second }.filter { now() - it.at < 45 * 60_000 }.maxByOrNull { it.at }).map { it.post(who) }
+    }
     /** In Sink or Pod-Sink; the newer one when both say so. */
     private fun listening(handles: List<String>): Map<String, Listen> = apps.filter { it.listens }.flatMap { x ->
-        runCatching { handles.chunked(100).flatMap { some -> x.project.getAll(null, some.map { "users/$it" }, listOf("listening")).values }.mapNotNull { d -> listensNow(d.fields.optJSONObject("listening"), x.id, now())?.let { d.id to it } } }
+        runCatching { handles.chunked(100).flatMap { some -> x.project.getAll(null, some.map { "users/$it" }, listOf("listening")).values }.mapNotNull { d -> d.fields.optJSONObject("listening").let { o -> heard(x.id, d.id, o); listensNow(o, x.id, now())?.let { d.id to it } } } }
             .onFailure { Log.w("Social", it) }.getOrDefault(emptyList())
     }.sortedBy { it.second.at }.toMap()
     fun listening(handle: String): Listen? = if (hides(handle)) null else listening(listOf(handle))[handle]
@@ -239,6 +227,7 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
     private fun sorted(all: List<Post>) = all.filter { it.text.isNotBlank() || it.pictures.isNotEmpty() }.sortedByDescending { it.at }
 
     /** The latest posts of the friends and the person themselves, in every app. Everyone's newest are read and the others left out: the database can't pick by person and date at once. */
+    /* What the person listened to themselves is on their own page only: nothing else reads it, and here it would cost two reads more each time. */
     fun latest(): List<Post> {
         hidden.refresh()
         val who = _state.value.friends.orEmpty().map { it.handle }.toSet().plus(listOfNotNull(me?.handle)).filter { !hidden.hides(it) }.toSet()
@@ -248,7 +237,7 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
         val old = apps.flatMap { x ->
             runCatching {
                 val posts = x.project.newest(null, "posts", "at", NEWEST, Posts.FIELDS).map { found(it, x.id) }.filter { it.user in who }
-                posts.map { it.user }.distinct().chunked(100).forEach { some -> x.project.getAll(null, some.map { "users/$it" }, listOf("deletedPosts")).values.forEach { gone += deleted(it, "deletedPosts") } }
+                posts.map { it.user }.distinct().chunked(100).forEach { some -> x.project.getAll(null, some.map { "users/$it" }, listOf("deletedPosts", "listening")).values.forEach { gone += deleted(it, "deletedPosts"); if (x.listens) heard(x.id, it.id, it.fields.optJSONObject("listening")) } }
                 posts
             }.onFailure { Log.w("Social", it) }.getOrDefault(emptyList())
         }
@@ -260,7 +249,7 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
         people.chunked(100).forEach { some -> accounts.getAll(null, some.map { "deleted/$it" }, listOf("posts")).values.forEach { gone += deleted(it, "posts") } }
         people.forEach { gone += hidden.posts(it) }
         val out = removed(people)
-        return sorted(all.filter { it.id !in gone && it.user !in out }.map { it.post() })
+        return sorted(all.filter { it.id !in gone && it.user !in out }.map { it.post() } + (who - out - me?.handle).filterNotNull().flatMap(::listened))
     }
 
     /** What someone posted and listened to, in every app, newest first. An old place that can't be reached is left out. */
@@ -269,16 +258,15 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
         if (hidden.hides(handle) || handle in removed(listOf(handle))) return emptyList()
         val new = accounts.where(null, "posts", "user", handle, inAccounts, 2000).map(::inAccounts)
         val gone = deleted(accounts.get(null, "deleted/$handle", listOf("posts")), "posts").toHashSet().apply { addAll(hidden.posts(handle)) }
-        val heard = ArrayList<Post>()
         val old = apps.flatMap { x ->
             runCatching {
                 val user = x.project.get(null, "users/$handle", listOf("deletedPosts", "listening"))
                 gone += deleted(user, "deletedPosts")
-                heard += listened(user?.fields?.optJSONObject("listening"), x.id, handle)
+                if (x.listens) heard(x.id, handle, user?.fields?.optJSONObject("listening"))
                 x.project.where(null, "posts", "user", handle, Posts.FIELDS, 2000).map { found(it, x.id) }
             }.onFailure { Log.w("Social", it) }.getOrDefault(emptyList())
         }
-        return sorted(both(new, old).filter { it.id !in gone }.map { it.post() } + heard)
+        return sorted(both(new, old).filter { it.id !in gone }.map { it.post() } + listened(handle))
     }
 
     /** What people wrote about a game. The website's answer is shared by everyone who looks; without it, the posts themselves. */

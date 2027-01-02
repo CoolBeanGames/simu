@@ -147,15 +147,26 @@ class SocialTest : UiTest() {
     @Test fun whatFriendsListenToInSinkAndPodSink() {
         val h = "ear$id"; store.settings[NowPlaying.KEY] = "0"; store.settings[Posts.KEY] = "0"; signIn(h); has("demo-accounts", "profiles/$h", JSONObject().put("friends", JSONArray().put("ann$id").put("bob$id")).put("friendsAt", 5L)); val now = System.currentTimeMillis()
         fun song(t: String, min: Int, album: String = "Discovery", podcast: Boolean = false) = JSONObject().put("title", t).put("artist", if (podcast) "The Show" else "Daft Punk").put("album", album).put("podcast", podcast).put("at", now - min * 60_000L)
+        val hour = now - now % 3600_000L; fun at(t: String, hours: Int, min: Int, album: String = "Discovery", podcast: Boolean = false) = song(t, 0, album, podcast).put("at", hour - hours * 3600_000L + min * 60_000L)
         fun user(p: String, who: String, playing: Boolean, n: JSONObject, vararg recent: JSONObject) = has(p, "users/$who$id", JSONObject().put("user", who + id).put("listening", JSONObject().put("playing", playing).put("now", n).put("recent", JSONArray(recent.toList()))))
-        user("demo-sink", "bob", true, song("Digital Love", 2), song("Digital Love", 2), song("Aerodynamic", 6), song("Voyager", 9), song("Thriller", 200, "Thriller")); user("demo-pod", "bob", true, song("Episode 12", 30, "", true), song("Episode 12", 30, "", true))
+        user("demo-sink", "bob", true, song("Digital Love", 2), at("Digital Love", 2, 50), at("Aerodynamic", 2, 46), at("Voyager", 2, 42), at("Thriller", 4, 5, "Thriller").put("liked", true)); user("demo-pod", "bob", true, song("Episode 12", 30, "", true), at("Episode 12", 2, 30, "", true))
         user("demo-pod", "ann", true, song("Too long ago", 50, "", true))
         social.open(true); ui.waitUntil(10_000) { social.state.value.run { !busy && listening.isNotEmpty() } }
         assertEquals("the newer of both, and nobody whose phone went silent", mapOf("bob$id" to "Digital Love"), social.state.value.listening.mapValues { it.value.title }); assertEquals(listOf("bob$id", "ann$id"), social.state.value.friends!!.map { it.handle })
         tab(); ui.runOnUiThread { a.nav.spot("tab$FRIENDS").intValue = 1 }; waitText("Listening to Digital Love by Daft Punk"); waitText("in Sink"); shot("120-friend-listens")
         has("demo-accounts", "playing/bob$id", JSONObject().put("user", "bob$id").put("app", "simu").put("title", "Final Fantasy VII").put("detail", "PlayStation").put("at", now).put("on", true)); social.open(true); waitText("Playing Final Fantasy VII"); waitText("PlayStation · Listening to Digital Love"); shot("121-plays-and-listens")
-        press(A); waitText("Listened to 3 songs of Discovery by Daft Punk"); waitText("Listened to Episode 12 from The Show"); shot("122-person-listens")
-        assertEquals(listOf("not hers", "Listened to 3 songs of Discovery by Daft Punk", "Listened to Episode 12 from The Show", "Listened to Thriller by Daft Punk"), social.feed("bob$id").map { it.text }.let { it.sortedBy { t -> if (t == "not hers") 0 else 1 } })
+        press(A); waitText("Listened to 3 songs from Discovery and 1 podcast episode"); shot("122-person-listens"); see("Listened to Thriller"); waitText("Listened to Thriller")
+        assertEquals(setOf("not hers", "Listened to 3 songs from Discovery and 1 podcast episode", "Listened to Thriller"), social.feed("bob$id").map { it.text }.toSet())
+        // The feed of everyone: the same posts under the same keys, from what was read for the friends, so nothing more is read. Covers: as many as there are albums.
+        val apple = (1..11).map { "https://is1-ssl.mzstatic.com/$it.jpg" }
+        coil.Coil.setImageLoader(coil.ImageLoader.Builder(a).components { add(coil.intercept.Interceptor { c -> coil.request.SuccessResult(android.graphics.drawable.ColorDrawable(android.graphics.Color.HSVToColor(floatArrayOf(c.request.data.toString().hashCode().mod(360).toFloat(), .5f, .7f))), c.request, coil.decode.DataSource.MEMORY) }) }.build())
+        try {
+            has("demo-sink", "users/ann$id", JSONObject().put("user", "ann$id").put("listening", JSONObject().put("playing", false).put("recent", JSONArray((1..11).map { at("Song $it", 1, it, "Album $it").put("art", apple[it - 1]) })).put("more", JSONArray((1..4).map { at("Early $it", 3, it, "Record $it").apply { if (it != 2) put("art", apple[it]) } }))))
+            social.open(true); ui.waitUntil(10_000) { !social.state.value.busy }; val all = social.latest().filter { it.heard != null }
+            assertEquals(listOf("listen:ann$id-${hour - 3600_000}" to "Listened to 11 songs from 11 albums", "listen:bob$id-${hour - 2 * 3600_000}" to "Listened to 3 songs from Discovery and 1 podcast episode", "listen:ann$id-${hour - 3 * 3600_000}" to "Listened to 4 songs from 4 albums", "listen:bob$id-${hour - 4 * 3600_000}" to "Listened to Thriller"), all.map { it.id to it.text })
+            ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(FeedPage) }; waitText("Listened to 11 songs from 11 albums"); waitText("+3"); ui.waitForIdle(); shot("161-feed-listens"); fun pick(t: String) { val n = social.latest().indexOfFirst { it.text == t }; ui.runOnUiThread { a.nav.spot("feed").intValue = n }; waitText(t); ui.waitForIdle() }; pick("Listened to 11 songs from 11 albums"); shot("162-feed-listens-2")
+            press(A); waitText("Song 11"); waitText("Daft Punk · Album 11"); shot("163-listens"); press(X); waitText("Their page"); press(B, B); waitText("Latest"); pick("Listened to 4 songs from 4 albums"); press(A); waitText("Early 4"); shot("164-listens-4")
+        } finally { coil.Coil.reset() }
         assertNull(listensNow(JSONObject().put("playing", false).put("now", song("x", 1)), "sink", now)); assertNull(listensNow(null, "sink", now))
     }
 

@@ -120,7 +120,8 @@ private fun personMenu(a: MainActivity, p: Person) {
             else -> { add(head("Feed")); posts.forEach { t ->
                 val name = x?.title ?: "@${p.handle}"
                 val seen = t.pictures - hidden
-                if (t.text.isNotEmpty() || seen.isNotEmpty()) add(Item(t.text.ifEmpty { "A picture" }, "${ago(t.at)} · ${if (t.on.isEmpty()) "" else "${t.on} · "}from ${social.title(t.from)}", shots = seen) { if (seen.isNotEmpty()) a.nav.open(PostPage(t, name)) else showPost(a, name, t, mine?.handle == t.user && t.from == "simu") { turn++ } })
+                if (t.heard != null) add(listenItem(a, t, name, ""))
+                else if (t.text.isNotEmpty() || seen.isNotEmpty()) add(Item(t.text.ifEmpty { "A picture" }, "${ago(t.at)} · ${if (t.on.isEmpty()) "" else "${t.on} · "}from ${social.title(t.from)}", shots = seen) { if (seen.isNotEmpty()) a.nav.open(PostPage(t, name)) else showPost(a, name, t, mine?.handle == t.user && t.from == "simu") { turn++ } })
             } }
         }
     }
@@ -212,7 +213,7 @@ private fun report(a: MainActivity, url: String) {
     Listing(a, p, "Latest", "", when {
         found == null -> listOf(Item("Loading"))
         all == null -> listOf(Item("Couldn't load the feed", "Are you online? Select to try again") { turn++ })
-        all.isEmpty() -> listOf(Item("Nothing yet", "What you and the people you follow post, play and earn comes here"))
-        else -> all.filter { it.text.isNotEmpty() || (it.pictures - hidden).isNotEmpty() }.map { t -> Item(t.text.ifEmpty { "A picture" }, "${people[t.user]?.title ?: if (t.user == me?.handle) "You" else "@${t.user}"} · ${ago(t.at)} · ${if (t.on.isEmpty()) "" else "${t.on} · "}from ${social.title(t.from)}", image = people[t.user]?.picture, shots = t.pictures - hidden) { a.nav.open(if ((t.pictures - hidden).isNotEmpty()) PostPage(t, people[t.user]?.title ?: if (t.user == me?.handle) "You" else "@${t.user}") else PersonPage(t.user)) } }
+        all.isEmpty() -> listOf(Item("Nothing yet", "What you and the people you follow post, play and earn comes here, and what they listen to"))
+        else -> all.filter { it.text.isNotEmpty() || (it.pictures - hidden).isNotEmpty() }.map { t -> if (t.heard != null) (people[t.user]?.title ?: if (t.user == me?.handle) "You" else "@${t.user}").let { listenItem(a, t, it, it) } else Item(t.text.ifEmpty { "A picture" }, "${people[t.user]?.title ?: if (t.user == me?.handle) "You" else "@${t.user}"} · ${ago(t.at)} · ${if (t.on.isEmpty()) "" else "${t.on} · "}from ${social.title(t.from)}", image = people[t.user]?.picture, shots = t.pictures - hidden) { a.nav.open(if ((t.pictures - hidden).isNotEmpty()) PostPage(t, people[t.user]?.title ?: if (t.user == me?.handle) "You" else "@${t.user}") else PersonPage(t.user)) } }
     }, "Refresh" to { turn++; Unit })
 }
