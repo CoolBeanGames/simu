@@ -181,10 +181,10 @@ class Reviews(private val ctx: Context, private val store: Store, private val ac
 data class ReviewsPage(val of: Entry) : Page { override val key get() = "reviews/${of.id}" }
 
 /** For a game's page and menu. */
-fun reviewItem(a: MainActivity, e: Entry): Item? {
+fun reviewItem(a: MainActivity, e: Entry, all: List<Review> = emptyList()): Item? {
     val key = a.app.reviews.key(e) ?: return null
     val mine = a.app.reviews.mine(key)
-    return Item("Reviews", if (mine == null) "What people think of it, and your stars" else "Yours and everyone else's", mine?.let { stars(it.stars) }.orEmpty()) { a.nav.open(ReviewsPage(e)) }
+    return Item("Reviews", if (mine == null) "What people think of it, and your stars" else "Yours and everyone else's", if (all.isNotEmpty()) "★ ${average(all)} · ${all.size}" else mine?.let { stars(it.stars) }.orEmpty()) { a.nav.open(ReviewsPage(e)) }
 }
 
 /** Stars, then words, then a last look before everyone can read it. */
@@ -194,7 +194,7 @@ fun writeReview(a: MainActivity, e: Entry) {
     val old = r.mine(key)
     fun last(n: Int, words: String) {
         fun type() { a.nav.ask = Type("A few words about it?", "If you like. Leave it empty for stars only. ${Reviews.WORDS} characters at most.", words) { last(n, it.trim().take(Reviews.WORDS)) } }
-        a.nav.ask = Choose(if (old == null) "Post your review?" else "Change your review?", "${stars(n)} $title\n" + (if (words.isEmpty()) "Without words" else "“$words”") + "\nEveryone can read it, in Simu and every other Sink app.", Icons.Default.Star, listOf(
+        a.nav.ask = Choose(if (old == null) "Post your review?" else "Change your review?", "Everyone can read it, in Simu and every other Sink app.\n${stars(n)} $title\n" + if (words.isEmpty()) "Without words" else "“$words”", Icons.Default.Star, listOf(
             Item(if (old == null) "Post it" else "Change it") { r.write(e, n, words); a.app.share(); if (a.app.net.state.value == Link.NONE) a.app.store.say("Saved. It's sent when you're online.") },
             Item(if (words.isEmpty()) "Add words" else "Change the words") { type() },
             Item("Change the stars") { a.nav.ask = Stars(title, n) { last(it, words) } },
@@ -214,6 +214,15 @@ fun offerReview(a: MainActivity) {
     ))
 }
 
+/** For a game's page, where they are asked for when it's opened. Nothing while they can't be loaded. */
+@Composable fun reviewsOf(a: MainActivity, e: Entry): List<Review> {
+    val r = a.app.reviews
+    val key = remember(e.id) { r.key(e) } ?: return emptyList()
+    val v by r.version.collectAsStateWithLifecycle()
+    val found by produceState<List<Review>?>(null, key) { value = withContext(Dispatchers.IO) { runCatching { r.all(key) }.getOrNull() } }
+    return remember(found, v) { found?.let { r.with(key, it) }.orEmpty() }
+}
+
 private fun average(all: List<Review>) = "%.1f".format(all.map { it.stars }.average())
 
 @Composable fun ReviewsView(a: MainActivity, p: ReviewsPage) {
@@ -227,7 +236,7 @@ private fun average(all: List<Review>) = "%.1f".format(all.map { it.stars }.aver
     val mine = remember(v, me) { key?.let(r::mine) }
     val all = remember(found, v, me, refused) { r.with(key.orEmpty(), found?.getOrNull().orEmpty()) }
     val known = found?.isSuccess == true
-    fun whole(x: Review) { a.nav.ask = Choose(if (x.user == me) "Your review" else x.name.ifEmpty { "@${x.user}" }, listOf("${stars(x.stars)} ${x.title}", x.words).filter(String::isNotEmpty).joinToString("\n"), Icons.Default.Star, listOfNotNull(Item("OK", "${x.detail} · ${day(x.at)}") {}, if (x.user != me) Item("Their page", "@${x.user}") { a.nav.open(PersonPage(x.user)) } else null)) }
+    fun whole(x: Review) { a.nav.ask = Choose("${stars(x.stars)}  ${if (x.user == me) "You" else x.name.ifEmpty { "@${x.user}" }}", x.words.ifEmpty { x.title }, Icons.Default.Star, listOfNotNull(Item("OK", "${x.detail} · ${day(x.at)}") {}, if (x.user != me) Item("Their page", "@${x.user}") { a.nav.open(PersonPage(x.user)) } else null)) }
     val items = buildList {
         add(if (mine == null) Item("Write a review", "1 to 5 stars, with words if you like") { writeReview(a, p.of) }
             else Item("Change your review", if (mine.sent) "Everyone can read it" else if (refused) "Sink Accounts doesn't take it right now. It stays on this device" else "It's sent when you're online", stars(mine.stars)) { writeReview(a, p.of) })

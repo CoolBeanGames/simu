@@ -370,6 +370,7 @@ class SocialTest : UiTest() {
         doc("$h-review-$game")!!.fields.let { assertEquals("★★★★☆ Chrono Trigger\n\nA classic", it.getString("text")); assertEquals(4, it.getInt("stars")); assertEquals("Super Nintendo", it.getString("detail")); assertEquals("review", it.getString("kind")); assertEquals(game, it.getString("game")); assertEquals("simu", it.getString("app")) }
         waitText("Change your review"); shot("152-reviews"); assertEquals(listOf("A classic", "Play it", "Too long"), mineOf(r.with(game, r.all(game))).map { it.words })
         assertTrue("in the feed, with its console", social.feed(h).single().let { it.text.startsWith("★★★★☆ Chrono Trigger") && it.on == "Super Nintendo" }); assertTrue("not in Simu's own project", Firebase("demo-own", "fake", emulator = true).get(null, "posts/$h-review-$game") == null)
+        ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(GamePage(g)) }; waitText("★ "); shot("154-game-with-average")
         // Changed: the same post, with its old date.
         val at = doc("$h-review-$game")!!.fields.getLong("at"); runBlocking { r.write(g, 5, "")!!.join() }; doc("$h-review-$game")!!.fields.let { assertEquals("★★★★★ Chrono Trigger", it.getString("text")); assertEquals(at, it.getLong("at")) }
         // Changed on another device.
@@ -396,7 +397,7 @@ class SocialTest : UiTest() {
         fun played(z: Game, s: Long) { store.change { it.played(store.device, z.id, s, System.currentTimeMillis(), started = false) }; r.played(z, s) }
         played(g, 5000); assertNull("has one", r.after); played(e, 1500); assertNull("not long enough", r.after); played(e, 3000); assertEquals(e, r.after)
         ui.runOnUiThread { a.nav.pages.clear(); a.nav.ask = null; offerReview(a) }; waitText("How do you like it?"); shot("153-after-a-game"); press(down, A); assertNull(a.nav.ask); assertNull(r.after)
-        played(e, 9000); assertNull("asked once", r.after); played(m, 9000); assertNull("one a day", r.after); store.settings["review.last"] = ""; played(m, 9000); assertEquals(m, r.after); ui.runOnUiThread { offerReview(a) }; press(down, down, A); assertEquals("0", store.settings[Reviews.ASK])
+        played(e, 9000); assertNull("asked once", r.after); played(m, 9000); assertNull("one a day", r.after); store.settings["review.last"] = ""; played(m, 9000); assertEquals(m, r.after); ui.runOnUiThread { offerReview(a) }; waitText("How do you like it?"); press(down, down, A); assertEquals("0", store.settings[Reviews.ASK])
     }
 }
 private const val KeyEventStart = android.view.KeyEvent.KEYCODE_BUTTON_START

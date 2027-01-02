@@ -496,7 +496,7 @@ private val BAND = listOf(Color(0xFF5D665C), Color(0xFF363D36), Color(0xFF232823
         is Choose -> {
             var y by remember(ask) { mutableStateOf(ask.y?.label?.invoke()) }
             Popup(ask.title, ask.icon, close, listOfNotNull(Pad.A to "Select", Pad.B to "Back", y?.let { Pad.Y to it })) {
-            if (ask.text.isNotEmpty()) T(ask.text, 13.sp, look.dim, lines = 9)
+            if (ask.text.isNotEmpty()) T(ask.text, 13.sp, look.dim, lines = 10)
             val sel = remember(ask) { mutableIntStateOf(0) }
             Menu(ask.items.map { x -> x.doing(x.onClick?.let { { close(); it() } }) }, sel, Modifier.weight(1f, false), true) {
                 if (it == Pad.B || it == Pad.START) close()

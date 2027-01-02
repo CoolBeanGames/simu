@@ -193,6 +193,7 @@ private val icons = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
     val play = s.games[g.id]
     val buttons by app.buttons.version.collectAsStateWithLifecycle()
     val reviews by app.reviews.version.collectAsStateWithLifecycle()
+    val rated = reviewsOf(a, g)
     Over(a.nav, g)
     val songs by app.songs.version.collectAsStateWithLifecycle()
     val items = listOfNotNull(
@@ -200,7 +201,7 @@ private val icons = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
         ra?.let { Item("Achievements", it.title, "${it.have} of ${it.total}") { a.nav.open(RaPage(it.id, g)) } },
         ra?.takeIf { !it.fits }?.let { Item("This version can't earn achievements", "RetroAchievements supports other files of this game. Select to see which", "!") { unfit(a, g, it.id) } },
         ra?.takeIf { it.fits && app.emulators.chosen(g) == Ps2.CORE }?.let { Item("No achievements with ARMSX2 yet", "It doesn't show Simu the game's memory. ${if (app.emulators.find(Emulators.NETHERSX2) != null) "NetherSX2 and LRPS2 can" else "LRPS2 can"}: choose one under “Play with”", "!") { a.nav.open(ListPage("core:${g.id}")) } },
-        remember(g.id, reviews) { reviewItem(a, g) },
+        remember(g.id, reviews, rated) { reviewItem(a, g, rated) },
         Item("Play with", if (settings["core:${g.id}"] == null) "Same as the other ${sys.name} games" else "Only for this game", coreName(app.emulators.chosen(g))) { a.nav.open(ListPage("core:${g.id}")) },
         remember(settings, buttons) { buttonsItem(a, sys, g) },
         if (g.system in Cards.SYSTEMS) Item("Memory cards", "What is saved on them, slots and backup") { a.nav.open(ListPage("cards")) } else null,

@@ -1,6 +1,6 @@
-# Testing 0.11.0 to 0.30.0
+# Testing 0.11.0 to 0.31.0
 
-Simu updates itself: Settings, About and updates, Check for updates. It should say 0.30.0.
+Simu updates itself: Settings, About and updates, Check for updates. It should say 0.31.0.
 
 The database rules are published already. Don't publish `accounts.rules` from an older Simu: it would switch off posting for every Sink app.
 
@@ -28,6 +28,14 @@ The database rules are published already. Don't publish `accounts.rules` from an
 - The first start downloads the core and its files (about 12 MB).
 - Your phone is on the low side for GameCube. If a game is slow: RetroArch's menu, Core options, Graphics, Internal Resolution 1x, and Shader Compilation "Async (Skip Rendering)".
 - A Wii disc gives a message instead of starting.
+
+## Reviews with stars (0.31.0)
+Tested with a local copy of the database and the published rules. Never tried on a phone.
+- A game's options, Reviews, Write a review: choose stars with left and right, then Post it. It should be on the page with the average, in your feed, and on sinkme.app.
+- Change it, then delete it. It should be gone everywhere.
+- In flight mode: write one. Simu says that it's sent when you're online. Turn the internet on again: it should arrive within about 10 minutes.
+- The same game from another region or console should show the same reviews, each with its console.
+- Play a game for over an hour in all, and at least 20 minutes at once, then close it: Simu asks once whether you want to review it. Is that pleasant, or too much?
 
 ## Backup of all saves (0.30.0)
 Tested with a pretend place for files only. Never tried on a phone, and never with Google Drive.
