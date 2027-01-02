@@ -7,6 +7,12 @@ import org.junit.Before
 import org.junit.Test
 import java.util.UUID
 
+/** Room for new accounts, as a developer sets it on sinkme.app. Other tests may be signing up at the same moment, so what is there stays. */
+fun openSignUp(project: String = "demo-accounts", max: Int = 100_000) {
+    val f = Firebase(project, "fake", emulator = true); val root = Session("", "", "owner")
+    try { f.merge(root, "signup/state", JSONObject().put("max", max).put("n", 0), listOf("max", "n"), expect = "") } catch (e: CloudError) { if (e.status !in listOf(400, 409, 412)) throw e }
+}
+
 /** Signing in and syncing against the Firebase emulator with the real rules. Skipped unless tools/firebase/test.py runs it. */
 class AccountTest {
     private val accounts = Firebase("demo-accounts", "fake", emulator = true)
@@ -20,7 +26,7 @@ class AccountTest {
     private fun ticks(vararg k: String, at: Long = 5) = Stats(favs = k.associateWith { Fav(true, at) })
     private fun refused(op: () -> Unit) = assertEquals(403, assertThrows(CloudError::class.java) { op() }.status)
 
-    @Before fun onlyOnTheEmulator() = assumeTrue(System.getenv("FIRESTORE_EMULATOR_HOST") != null)
+    @Before fun onlyOnTheEmulator() = assumeTrue(System.getenv("FIRESTORE_EMULATOR_HOST") != null).also { openSignUp() }
 
     @Test fun newPersonThenSecondDevice() {
         val a = device()
@@ -85,12 +91,49 @@ class AccountTest {
         assertThrows("never offers a second name", NameRefused::class.java) { c.create(saved!!, "eve2$id") }
     }
 
+    private val root = Session("", "", "owner")
+    private fun Firebase.has(path: String, fields: JSONObject) = merge(root, path, fields, fields.keys().asSequence().toList())
+
     @Test fun aStoppedSignUpCanBeFinished() {
         val a = device()
-        val me = a.signIn(google("fay"))
-        val half = me.copy(key = "k".repeat(32))      // claimed the name, then the app died
-        accounts.merge(me.google, "keys/fay$id", JSONObject().put("key", half.key), listOf("key"), union = "uids" to listOf(me.google.uid))
-        assertTrue(a.create(half, "fay$id").complete)
+        val me = a.signIn(google("fay")); a.create(me, "fay$id")
+        accounts.delete(root, "profiles/fay$id")      // the name and the place were taken, then the app died
+        val again = device().signIn(google("fay")); assertTrue(again.complete); assertEquals("fay$id", again.handle); assertEquals("fay$id", accounts.get(null, "profiles/fay$id")!!.fields.getString("name"))
+        // What an older app left behind: an account with a name that belongs to someone else, or to nobody here.
+        val b = device(); val hal = b.signIn(google("hal")); accounts.has("keys/theirs$id", JSONObject().put("key", "t".repeat(32)).put("uids", org.json.JSONArray()))
+        accounts.has("accounts/${hal.google.uid}", JSONObject().put("user", "theirs$id").put("token", "h".repeat(32)).put("email", ""))
+        val fresh = b.signIn(google("hal")); assertFalse("they are new", fresh.complete); assertEquals("hal$id", b.create(fresh, "hal$id").handle); assertEquals("hal$id", accounts.get(root, "accounts/${hal.google.uid}")!!.fields.getString("user"))
+    }
+
+    /** Each in a database of its own, so that the other tests have room. */
+    private fun place(max: Int): Firebase { val p = "demo-full${UUID.randomUUID().toString().take(8)}"; openSignUp(p, max); return Firebase(p, "fake", emulator = true) }
+    private fun Firebase.count() = get(root, "signup/state")!!.fields.getInt("n")
+
+    @Test fun whenItIsFullNothingIsWritten() {
+        val few = place(2); fun app() = SinkAccount(few, own, emptyMap()) { saved = it }
+        val a = app(); val ida = a.signIn(google("ida")); assertTrue(a.room(ida)); a.create(ida, "ida$id"); assertEquals(1, few.count()); assertEquals("ida$id", few.get(root, "seats/${ida.google.uid}")!!.fields.getString("user"))
+        // A name that is taken costs no place, and neither does one that sounds official.
+        val b = app(); val jon = b.signIn(google("jon")); assertThrows(NameTaken::class.java) { b.create(jon, "ida$id") }; assertThrows(NameTaken::class.java) { b.create(jon, "sink_support") }; assertEquals(1, few.count()); assertNull(few.get(root, "accounts/${jon.google.uid}"))
+        // Both saw room; the other one was faster.
+        val c = app(); val kim = c.signIn(google("kim")); assertTrue(c.room(kim)); b.create(jon, "jon$id"); assertEquals(2, few.count())
+        assertFalse(c.room(kim)); assertThrows(Full::class.java) { c.create(kim, "kim$id") }; for (p in listOf("keys/kim$id", "profiles/kim$id", "accounts/${kim.google.uid}", "seats/${kim.google.uid}")) assertNull(p, few.get(root, p)); assertEquals(2, few.count())
+        // Those who have an account always get in.
+        assertEquals("ida$id", app().signIn(google("ida")).handle); assertEquals(2, few.count())
+        few.has("signup/state", JSONObject().put("max", 3)); assertTrue(c.room(kim)); assertTrue(c.create(kim, "kim$id").complete); assertEquals(3, few.count())
+    }
+
+    @Test fun theLastPlaceGoesToOne() {
+        val one = place(1); val people = listOf("lea", "max").map { w -> SinkAccount(one, own, emptyMap()) {}.let { it to it.signIn(google(w)) } }
+        val ends = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        people.mapIndexed { n, (app, me) -> kotlin.concurrent.thread { ends += try { app.create(me, "last$n$id"); "in" } catch (e: Exception) { e.javaClass.simpleName } } }.forEach { it.join() }
+        assertEquals(listOf("Full", "in"), ends.sorted()); assertEquals(1, one.count())
+    }
+
+    @Test fun noAnswerIsNeverFull() {
+        val a = device(); val me = a.signIn(google("ned")); val dead = SinkAccount(Firebase("demo-accounts", "fake", emulator = true, port = 9), own, emptyMap()) {}
+        assertThrows(java.io.IOException::class.java) { dead.room(me) }
+        // Before the number is set on the website everybody new hears that it's full.
+        val none = Firebase("demo-none$id", "fake", emulator = true); assertFalse(SinkAccount(none, own, emptyMap()) {}.room(me))
     }
 
     @Test fun simultaneousSavesLoseNothing() {

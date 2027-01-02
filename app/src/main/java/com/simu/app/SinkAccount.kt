@@ -1,6 +1,7 @@
 package com.simu.app
 
 import android.util.Log
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.security.SecureRandom
@@ -41,6 +42,9 @@ data class Identity(
 
 class NameTaken : Exception()
 
+/** There is no room for new accounts right now. */
+class Full : Exception()
+
 /** The app's own project already has this name with another key, or 20 sign-ins for it. */
 class NameRefused : Exception()
 
@@ -67,8 +71,11 @@ class SinkAccount(private val accounts: Firebase, private val own: Firebase, pri
     private fun existing(me: Identity): Identity? = accounts.get(me.google, "accounts/${me.google.uid}")?.fields
         ?.let { me.copy(handle = it.getString("user"), key = it.getString("token")) }?.let { i ->
             removed(i.handle)?.let { throw it }      // joining would write for them again
-            enter(i)
-        }
+            try { enter(i) } catch (e: CloudError) {
+                // A name that was never theirs, left behind by a sign-up that was refused: they are new.
+                if (e.status == 403 && accounts.get(null, "profiles/${i.handle}") == null) null else throw e
+            }
+        }?.also { if (accounts.get(null, "profiles/${it.handle}", listOf("user")) == null) profile(it.google, it.handle) }      // a sign-up that stopped right after the name
 
     /** That the account with this name was deleted, or null. Only what was really read counts: no internet or an error is never a deletion. Reads only; Simu deletes no account. */
     fun removed(handle: String): Removed? = try {
@@ -78,24 +85,36 @@ class SinkAccount(private val accounts: Firebase, private val own: Firebase, pri
         null
     }
 
-    /** Claims a new user name. The key is saved first: if the app dies half-way, the same name can be claimed again with it. */
+    /** Whether this person can make an account now. The document never exists; the rules say no when there is no room. Any other answer is none, and is thrown. */
+    fun room(me: Identity): Boolean = try { accounts.get(accounts.fresh(me.google), "signup/open"); true } catch (e: CloudError) { if (e.status == 403) false else throw e }
+
+    /** Claims a new user name. The name, the account and the place belong to one step: all of it or nothing (agreement-signup.md, by the Website agent). */
     fun create(me: Identity, handle: String): Identity {
         var i = me.copy(google = accounts.fresh(me.google))
         existing(i)?.let { return it }      // made on another device meanwhile, or by an attempt that stopped later on
+        if (!room(i)) throw Full()
         if (i.key.isEmpty()) i = i.copy(key = ByteArray(24).also(SecureRandom()::nextBytes).let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) })
         keep(i)
-        try {
-            join(accounts, i.google, handle, i.key)
-        } catch (e: CloudError) {
-            if (e.status == 403) throw NameTaken() else throw e
-        }
-        accounts.merge(i.google, "accounts/${i.google.uid}", JSONObject().put("user", handle).put("token", i.key).put("email", i.google.email), listOf("user", "token", "email"))
-        accounts.merge(
-            i.google, "profiles/$handle", JSONObject().put("user", handle).put("name", handle).put("photo", "").put("banner", "").put("bio", ""),
-            listOf("user", "name", "photo", "banner", "bio"), times = listOf("ts"),
+        val uid = i.google.uid
+        val all = listOf(
+            accounts.write("keys/$handle", JSONObject().put("key", i.key).put("uids", JSONArray().put(uid)), listOf("key", "uids"), expect = ""),
+            accounts.write("accounts/$uid", JSONObject().put("user", handle).put("token", i.key).put("email", i.google.email), listOf("user", "token", "email")),
+            accounts.write("seats/$uid", JSONObject().put("user", handle), listOf("user"), times = listOf("ts")),
+            accounts.write("signup/state", JSONObject().put("last", handle), listOf("last"), times = listOf("ts"), more = "n"),
         )
+        for (attempt in 1..4) try { accounts.commit(i.google, all); break } catch (e: CloudError) {
+            // 409 is a name that is there, or someone else signing up at the same moment.
+            if (e.status == 409 && attempt < 4 && accounts.get(null, "profiles/$handle") == null) { Thread.sleep(400L * attempt); continue }
+            if (e.status != 403 && e.status != 409) throw e
+            throw if (room(i)) NameTaken() else Full()
+        }
+        profile(i.google, handle)
         return enter(i.copy(handle = handle))
     }
+    private fun profile(s: Session, handle: String) = accounts.merge(
+        s, "profiles/$handle", JSONObject().put("user", handle).put("name", handle).put("photo", "").put("banner", "").put("bio", ""),
+        listOf("user", "name", "photo", "banner", "bio"), times = listOf("ts"), expect = "",
+    )
 
     private fun join(p: Firebase, s: Session, handle: String, key: String) =
         p.merge(s, "keys/$handle", JSONObject().put("key", key), listOf("key"), union = "uids" to listOf(s.uid))

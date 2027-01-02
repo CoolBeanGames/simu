@@ -32,15 +32,18 @@ class FakeImages {
     /** Happens while a picture arrives. */
     @Volatile var during: () -> Unit = {}
     @Volatile var online = false; @Volatile var open = true; @Volatile var user = ""
-    fun reset(who: String) { asked.clear(); pictures.clear(); answers.clear(); online = true; open = true; user = who; during = {} }
+    /** What /api/limits says; empty: no answer. */
+    @Volatile var limits = ""; @Volatile var limitsAsked = 0
+    fun reset(who: String) { asked.clear(); pictures.clear(); answers.clear(); online = true; open = true; user = who; during = {}; limits = ""; limitsAsked = 0 }
     init { thread(isDaemon = true) { while (true) { val c = s.accept(); thread(isDaemon = true) { runCatching { c.use(::talk) } } } } }
     private fun talk(c: java.net.Socket) {
         if (!online) return
         val i = c.getInputStream()
         fun line() = buildString { while (true) { val b = i.read(); if (b < 0 || b == 10) break; if (b != 13) append(b.toChar()) } }
         val (method, path) = line().split(' '); val head = generateSequence { line().ifEmpty { null } }.associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
-        val body = i.readNBytes(head["content-length"]?.toInt() ?: 0); asked += Asked(method, path, head, body)
+        val body = i.readNBytes(head["content-length"]?.toInt() ?: 0); val about = path == "/api/limits"; if (!about) asked += Asked(method, path, head, body)
         fun say(status: Int, text: String = "") = c.getOutputStream().run { write("HTTP/1.1 $status X\r\nContent-Length: ${text.length}\r\nConnection: close\r\n\r\n$text".encodeToByteArray()); flush() }
+        if (about) { limitsAsked++; assertNull("no sign-in goes there", head["authorization"]); return if (limits.isEmpty()) say(503) else say(200, limits) }
         if (method == "GET") return say(200, """{"usedBytes":1,"limitBytes":2,"pictures":${pictures.size},"open":$open}""")
         if (head["authorization"]?.startsWith("Bearer ey") != true) return say(401)
         if (method == "DELETE") { val id = path.substringAfterLast('/'); return if (path == "/api/images/$user/$id") { pictures.remove(id.substringBefore('.')); say(204) } else say(403) }
@@ -69,7 +72,7 @@ class PictureTest : UiTest() {
 
     @Before fun begin() {
         assumeTrue(System.getenv("FIRESTORE_EMULATOR_HOST") != null)
-        RetroFiles.screenshots().deleteRecursively(); store.settings[NowPlaying.KEY] = "0"; store.settings[Posts.KEY] = "0"; images.reset(h)
+        openSignUp(); RetroFiles.screenshots().deleteRecursively(); store.settings[NowPlaying.KEY] = "0"; store.settings[Posts.KEY] = "0"; images.reset(h)
         // Addresses of pictures show one from this computer.
         val shown = picture(color = Color.rgb(150, 50, 60)).png(File(a.cacheDir, "shown.png"))
         coil.Coil.setImageLoader(coil.ImageLoader.Builder(a).components { add(coil.map.Mapper<String, File> { s, _ -> shown.takeIf { s.startsWith("https://sinkme.app/img/") } }) }.build())
@@ -139,6 +142,21 @@ class PictureTest : UiTest() {
         p.cancel("shot-403"); runBlocking { p.clean() }; assertNull(d("shot-403")); assertEquals("DELETE", images.asked.last().method)
         // What was earned is worth a post without a picture too.
         store.settings[Posts.KEY] = "1"; images.answers += 507; p.add(draft("earned-y", "Earned “A” in X", chosen = false), jpeg); runBlocking { p.send() }; sync(); assertEquals("Earned “A” in X", all().getValue("earned-y").getString("text"))
+    }
+
+    @Test fun whatTheServerTakesRightNow() {
+        signIn(); val p = fresh(); val jpeg = Small.jpeg(picture()); fun says(max: Int = 5_000_000, per: Int = 4, on: Boolean = true) { images.limits = """{"maxBytes":$max,"perPost":$per,"perPersonPerDay":30,"types":["image/jpeg","image/png"],"on":$on}"""; clock += 61_000 }
+        fun sent(id: String): Draft? { p.add(draft(id, "words of $id"), jpeg); runBlocking { p.send() }; return p.state.value.drafts[id] }
+        says(); assertNull(sent("shot-a")); assertNull(sent("shot-b")); assertEquals("once a minute", 1, images.limitsAsked); assertEquals(2, images.pictures.size)
+        // Switched off on the website: nothing is sent, the words stay, and it can be tried again later.
+        says(on = false); val off = sent("shot-off")!!; assertEquals("Pictures can't be added right now.", off.stop); assertEquals("words of shot-off", off.own.words); assertEquals(2, images.pictures.size); says(per = 0); assertTrue(sent("shot-none")!!.stop.isNotEmpty()); assertEquals(2, images.pictures.size)
+        says(); p.again("shot-off"); runBlocking { p.send() }; assertNull(p.state.value.drafts["shot-off"]); assertEquals(3, images.pictures.size)
+        // Too big by the new limit: made smaller first, and never sent when that isn't enough.
+        val big = Small.jpeg(Bitmap.createBitmap(IntArray(2000 * 1000) { Color.rgb((it * 31) and 255, (it / 2000 * 17) and 255, (it * 7 / 13) and 255) }, 2000, 1000, Bitmap.Config.ARGB_8888)); val before = images.asked.size
+        says(max = big.size - 1); p.add(draft("shot-big"), big); runBlocking { p.send() }; assertNull(p.state.value.drafts["shot-big"]); assertEquals("sent once", before + 1, images.asked.size); assertTrue(images.asked.last().body.size < big.size)
+        says(max = 100); assertEquals("The picture is too big.", sent("shot-huge")!!.stop); assertEquals(before + 1, images.asked.size)
+        // No answer: as before.
+        images.limits = ""; clock += 61_000; assertNull(sent("shot-c"))
     }
 
     private fun won(n: Int, game: String = "Chrono Trigger", at: Long = 1767168900000 + n * 60_000, picture: Boolean = true): Win {

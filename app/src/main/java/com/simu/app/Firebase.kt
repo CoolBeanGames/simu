@@ -86,16 +86,22 @@ class Firebase(val project: String, private val apiKey: String, emulator: Boolea
      * times: fields the server fills with its own time. union: list field to (values to add). without: documents that go in the same step.
      * expect: refuse unless the document was last changed then; "" = unless it doesn't exist yet.
      */
-    fun merge(s: Session, path: String, fields: JSONObject, mask: List<String>, times: List<String> = emptyList(), union: Pair<String, List<String>>? = null, expect: String? = null, without: List<String> = emptyList()) {
+    fun merge(s: Session, path: String, fields: JSONObject, mask: List<String>, times: List<String> = emptyList(), union: Pair<String, List<String>>? = null, expect: String? = null, without: List<String> = emptyList()) =
+        commit(s, listOf(write(path, fields, mask, times, union, expect)) + without.map { JSONObject().put("delete", "$root/$it") })
+    /** All of them, or none. */
+    fun commit(s: Session, writes: List<JSONObject>) { http("$store$root:commit", s.token, JSONObject().put("writes", JSONArray(writes)).toString()) }
+    /** One write for [commit], as in [merge]. more: a number field that goes up by one. */
+    fun write(path: String, fields: JSONObject, mask: List<String>, times: List<String> = emptyList(), union: Pair<String, List<String>>? = null, expect: String? = null, more: String? = null): JSONObject {
         val transforms = JSONArray()
         times.forEach { transforms.put(JSONObject().put("fieldPath", it).put("setToServerValue", "REQUEST_TIME")) }
         union?.let { (f, v) -> transforms.put(JSONObject().put("fieldPath", f).put("appendMissingElements", JSONObject().put("values", JSONArray(v.map(::typed))))) }
+        more?.let { transforms.put(JSONObject().put("fieldPath", it).put("increment", typed(1))) }
         val write = JSONObject()
             .put("update", JSONObject().put("name", "$root/$path").put("fields", typed(fields).getJSONObject("mapValue").getJSONObject("fields")))
             .put("updateMask", JSONObject().put("fieldPaths", JSONArray(mask)))
         if (transforms.length() > 0) write.put("updateTransforms", transforms)
         if (expect != null) write.put("currentDocument", if (expect.isEmpty()) JSONObject().put("exists", false) else JSONObject().put("updateTime", expect))
-        http("$store$root:commit", s.token, JSONObject().put("writes", JSONArray().put(write).also { w -> without.forEach { w.put(JSONObject().put("delete", "$root/$it")) } }).toString())
+        return write
     }
 
     fun delete(s: Session, path: String) { http("$store$root:commit", s.token, JSONObject().put("writes", JSONArray().put(JSONObject().put("delete", "$root/$path"))).toString()) }

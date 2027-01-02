@@ -25,7 +25,7 @@ import java.io.File
 import java.io.IOException
 
 /** me without a handle: signed in with Google, but still has to choose a user name. */
-data class AccountState(val me: Identity? = null, val busy: Boolean = false, val error: String? = null, val synced: Long = 0)
+data class AccountState(val me: Identity? = null, val busy: Boolean = false, val error: String? = null, val synced: Long = 0, /** New here, and there is no room for new accounts now. */ val full: Boolean = false)
 
 /** Google's account picker; null when the person closes it. */
 suspend fun googleToken(activity: Activity): String? = try {
@@ -62,7 +62,10 @@ class AccountStore(ctx: Context, private val store: Store, accounts: Firebase, o
         store.elsewhere.value = me.elsewhere
     }
 
-    fun signIn(token: suspend () -> String?): Job = work { token()?.let { settle(cloud.signIn(it)) } }
+    fun signIn(token: suspend () -> String?): Job = work { token()?.let { cloud.signIn(it) }?.let { if (it.complete) settle(it) else look(it) } }
+    private fun look(me: Identity) { val room = cloud.room(me); _state.update { it.copy(full = !room) } }
+    /** Is there room by now? */
+    fun again(): Job = work { _state.value.me?.takeIf { !it.complete }?.let(::look) }
 
     private var lookedFor = ""
     private var lookedAt = 0L
@@ -88,7 +91,7 @@ class AccountStore(ctx: Context, private val store: Store, accounts: Firebase, o
     /** Before anything is sent: is this account still there? */
     suspend fun look() { lock.withLock { _state.value.me?.takeIf { it.complete }?.let { gone(it) } } }
 
-    fun create(handle: String): Job = work { settle(cloud.create(_state.value.me!!, handle)) }
+    fun create(handle: String): Job = work { settle(try { cloud.create(_state.value.me!!, handle) } catch (_: Full) { _state.update { it.copy(full = true) }; return@work }) }
 
     /** Quietly does nothing when signed out. */
     suspend fun sync() { if (_state.value.me?.complete == true) work { settle(_state.value.me!!) }.join() }
@@ -100,7 +103,7 @@ class AccountStore(ctx: Context, private val store: Store, accounts: Firebase, o
 
     private fun forget() {
         file.delete()
-        _state.update { it.copy(me = null, synced = 0) }
+        _state.update { it.copy(me = null, synced = 0, full = false) }
         store.elsewhere.value = 0
     }
 

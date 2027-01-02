@@ -1,6 +1,6 @@
-# Testing 0.11.0 to 0.36.0
+# Testing 0.11.0 to 0.37.0
 
-Simu updates itself: Settings, About and updates, Check for updates. It should say 0.36.0.
+Simu updates itself: Settings, About and updates, Check for updates. It should say 0.37.0.
 
 The database rules are published already. Don't publish `accounts.rules` from an older Simu: it would switch off posting for every Sink app.
 
@@ -28,6 +28,14 @@ The database rules are published already. Don't publish `accounts.rules` from an
 - The first start downloads the core and its files (about 12 MB).
 - Your phone is on the low side for GameCube. If a game is slow: RetroArch's menu, Core options, Graphics, Internal Resolution 1x, and Shader Compilation "Async (Skip Rendering)".
 - A Wii disc gives a message instead of starting.
+
+## Signing up and the waitlist (0.37.0)
+Tested with a local copy of the database and its published rules, with made-up people. Never tried on a phone or with the real database.
+- You stay signed in, and nothing about your account changes. Don't sign out just to try this.
+- With a Google account that never used Sink: Settings, Connections, Sink account, Sign in with Google. While it's full it says "New accounts are full right now", and "Join the waitlist" opens sinkme.app in the browser. Until you have set the limit on the website, it is full for everybody new.
+- "Sign out" there brings you back. Games, saves and achievements work as before without an account.
+- When there is room: "Look again", then choose a user name. This makes a real account.
+- On the website, switch new pictures off, and post a screenshot from Simu: it says that pictures can't be added right now, and your words are kept. Switch them on and try the post again.
 
 ## Only what was made in Simu (0.36.0)
 Tested against the Firebase emulator. Never tried on a phone or with the real posts.
