@@ -7,6 +7,8 @@ Released: 0.29.0 (versionCode 33): Simu signs out when the account was deleted, 
 
 The owner asked for four things on 2027-01-01, released one by one: A. PS2 inside Simu (0.24.0), B. memory cards for PS1 and PS2 with a backup in Google Drive (0.25.0), C. screenshots to Google Photos (0.26.0), D. recording videos of games (0.27.0). All four are released, and none was tried on a phone.
 
+**In progress, not released: backup of the saves of all games.** On the local branch `backup-all-saves` (not pushed); `docs/BACKUP-PLAN.md` there has the whole design, what is done and what comes next. In short: every device writes only its own two files (A and B, in turns, read back before they count), chosen once in Android's file picker, and only reads the files of other devices, so two devices can't overwrite each other. A folder would be simpler, but Google Drive most likely doesn't allow choosing one (uncertain). Who is newer follows from the checksums of all versions, not from clocks; when both sides changed, the person chooses; what is replaced is kept. States have files of their own and wait for Wi-Fi.
+
 **Never tried on a real device** (an Android emulator doesn't run on this PC): all of 0.21.0 to 0.29.0. What to watch, in this order:
 0. A PS2 game inside Simu: whether ARMSX2 starts at all, how fast it is, its buttons, a save state.
 1. The screenshot button in a game, and "Screenshot saved" at the bottom right.
