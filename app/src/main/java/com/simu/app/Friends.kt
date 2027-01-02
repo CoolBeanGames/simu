@@ -48,9 +48,9 @@ private fun colorOf(p: Person) = COLORS[Math.floorMod(p.handle.hashCode(), COLOR
     s.banned?.let { why -> return listOf(Tile("You're banned", why.ifEmpty { "No reason given" }, Color(0xFFB4541A), Icons.Default.Warning, x = menu) { social.open(true) }) }
     return buildList {
         if (friends == null) add(if (s.busy || s.error == null) Tile("Looking for your friends", "The people you follow in Sink", Color(0xFF515B66), Icons.Default.Group, x = menu) {} else Tile("Couldn't load your friends", "${s.error} Select to try again", Color(0xFFB4541A), Icons.Default.CloudOff, x = menu) { social.open(true) })
-        if (friends != null) add(Tile("Latest", "What your friends posted, played and earned", Color(0xFF3B4A5A), Icons.Default.DynamicFeed, x = menu) { a.nav.open(FeedPage) })
-        friends?.forEach { p -> val n = s.playing[p.handle]; val l = s.listening[p.handle]; val hears = l?.let { "Listening to ${it.title}${it.from}" }
-            add(Tile(p.title, n?.let { "Playing ${it.title}" } ?: hears ?: about(p), colorOf(p), Icons.Default.Person, p.picture, more = if (n != null) listOfNotNull(n.detail, hears).joinToString(" · ") else l?.let { "in ${social.title(it.app)}" } ?: p.bio, x = { personMenu(a, p) }) { a.nav.open(PersonPage(p.handle)) }) }
+        if (friends != null) add(Tile("Latest", "What your friends posted, played and earned in Simu", Color(0xFF3B4A5A), Icons.Default.DynamicFeed, x = menu) { a.nav.open(FeedPage) })
+        friends?.forEach { p -> val n = s.playing[p.handle]
+            add(Tile(p.title, n?.let { "Playing ${it.title}" } ?: about(p), colorOf(p), Icons.Default.Person, p.picture, more = n?.detail ?: p.bio, x = { personMenu(a, p) }) { a.nav.open(PersonPage(p.handle)) }) }
         add(Tile("Find people", if (friends?.isEmpty() == true) "You don't follow anyone yet" else "By name or user name", Color(0xFF5B9A10), Icons.Default.PersonSearch, x = menu) { findPeople(a) })
     }
 }
@@ -68,7 +68,7 @@ private fun askToShare(a: MainActivity) {
 }
 
 private fun askToPost(a: MainActivity) {
-    if (!a.app.posts.asked) a.nav.ask = Choose("Post what you play and earn?", "From now on, the games you play for 5 minutes or more, your achievements and your trophies go to your feed. Everyone can read it, in Simu and in Sink. You can change this in Settings, Sink account.", Icons.Default.Group, listOf(
+    if (!a.app.posts.asked) a.nav.ask = Choose("Post what you play and earn?", "From now on, the games you play for 5 minutes or more, your achievements and your trophies go to your feed. Everyone can read it, in Simu and on sinkme.app. You can change this in Settings, Sink account.", Icons.Default.Group, listOf(
         Item("Post them") { a.app.posts.share(true) }, Item("Don't post") { a.app.posts.share(false) },
     ))
 }
@@ -100,7 +100,6 @@ private fun personMenu(a: MainActivity, p: Person) {
     val who by produceState<Result<Pair<Person?, Away?>>?>(null, p.handle, turn) { value = withContext(Dispatchers.IO) { runCatching { social.person(p.handle).let { it to if (it == null) social.away(p.handle) else null } } } }
     val feed by produceState<Result<List<Post>>?>(null, p.handle, turn) { value = null; value = withContext(Dispatchers.IO) { runCatching { social.feed(p.handle) } } }
     val playing by produceState<Now?>(null, p.handle, turn) { value = withContext(Dispatchers.IO) { social.playing(p.handle) } }
-    val hears by produceState<Listen?>(null, p.handle, turn) { value = withContext(Dispatchers.IO) { social.listening(p.handle) } }
     val x = who?.getOrNull()?.first
     val away = who?.getOrNull()?.second
     val mine = a.app.account.state.collectAsStateWithLifecycle().value.me
@@ -110,18 +109,16 @@ private fun personMenu(a: MainActivity, p: Person) {
         // Unfollowing is in the options: not something for one press on the first line.
         if (x != null && mine?.complete == true && mine.handle != x.handle && s.friends != null && !social.follows(x)) add(follow(a, x))
         playing?.let { add(Item("Playing ${it.title}", "${it.detail} · started ${ago(it.at)}")) }
-        hears?.let { add(Item("Listening to ${it.title}", listOf(it.artist, "in ${social.title(it.app)}").filter(String::isNotEmpty).joinToString(" · "))) }
         val posts = feed?.getOrNull()
         when {
             who?.isFailure == true || feed?.isFailure == true -> add(Item("Couldn't load this page", "Are you online? Select to try again", onClick = retry))
             who?.isSuccess == true && x == null -> add(if (away != null) Item(away.title, away.text) else Item("This person isn't in Sink any more"))
             posts == null -> add(Item("Loading"))
-            posts.isEmpty() -> add(Item("Nothing posted yet"))
+            posts.isEmpty() -> add(Item("Nothing posted in Simu yet"))
             else -> { add(head("Feed")); posts.forEach { t ->
                 val name = x?.title ?: "@${p.handle}"
                 val seen = t.pictures - hidden
-                if (t.heard != null) add(listenItem(a, t, name, ""))
-                else if (t.text.isNotEmpty() || seen.isNotEmpty()) add(Item(t.text.ifEmpty { "A picture" }, "${ago(t.at)} · ${if (t.on.isEmpty()) "" else "${t.on} · "}from ${social.title(t.from)}", shots = seen) { if (seen.isNotEmpty()) a.nav.open(PostPage(t, name)) else showPost(a, name, t, mine?.handle == t.user && t.from == "simu") { turn++ } })
+                if (t.text.isNotEmpty() || seen.isNotEmpty()) add(Item(t.text.ifEmpty { "A picture" }, "${ago(t.at)}${if (t.on.isEmpty()) "" else " · ${t.on}"}", shots = seen) { if (seen.isNotEmpty()) a.nav.open(PostPage(t, name)) else showPost(a, name, t, mine?.handle == t.user) { turn++ } })
             } }
         }
     }
@@ -149,9 +146,9 @@ private fun personMenu(a: MainActivity, p: Person) {
     }, "Search again" to { findPeople(a) })
 }
 
-/** One post, whole. Simu can only delete its own. */
+/** One post, whole. */
 private fun showPost(a: MainActivity, who: String, t: Post, mine: Boolean, changed: () -> Unit) {
-    a.nav.ask = Choose(who, t.text, Icons.Default.Person, listOfNotNull(Item("OK", "${day(t.at)} · from ${a.app.social.title(t.from)}") {},
+    a.nav.ask = Choose(who, t.text, Icons.Default.Person, listOfNotNull(Item("OK", day(t.at)) {},
         if (mine) Item("Delete this post", "From your feed, in every app") { a.app.store.scope.launch { remove(a.app, t); changed() } } else null))
 }
 /** Its pictures are deleted once everyone knows that the post is gone. */
@@ -173,7 +170,7 @@ private suspend fun remove(app: App, t: Post) { app.pictures.drop(t.id, t.pictur
         val mine = me?.handle == t.user
         a.nav.ask = Choose(p.who, t.text, Icons.Default.Person, listOfNotNull(
             Item("Their page", "@${t.user}") { a.nav.open(PersonPage(t.user)) },
-            if (mine && t.from == "simu") Item("Delete this post", "From your feed, in every app, with its pictures") { app.store.scope.launch { remove(app, t); a.runOnUiThread { if (a.nav.pages.lastOrNull() == p) a.nav.back() } } } else null,
+            if (mine) Item("Delete this post", "From your feed, in every app, with its pictures") { app.store.scope.launch { remove(app, t); a.runOnUiThread { if (a.nav.pages.lastOrNull() == p) a.nav.back() } } } else null,
             if (!mine && at != null) Item("Report this picture", "You won't see it any more, and those who look after Sink are told") { report(a, at) } else null,
         ))
     }
@@ -190,7 +187,7 @@ private suspend fun remove(app: App, t: Post) { app.pictures.drop(t.id, t.pictur
     Column(Modifier.fillMaxSize()) {
         Title(p.who, if (all.size > 1) "${minOf(sel.intValue, all.lastIndex) + 1} of ${all.size}" else "")
         if (t.text.isNotEmpty()) T(t.text, 14.sp, lines = 3)
-        T("${ago(t.at)} · from ${app.social.title(t.from)}", 12.sp, look.dim)
+        T(ago(t.at), 12.sp, look.dim)
         Box(Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black), Alignment.Center) { if (at != null) LoadingPicture(at, Modifier.fillMaxSize()) }
         Hints(Pad.B to "Back", Pad.START to "Options")
     }
@@ -207,13 +204,16 @@ private fun report(a: MainActivity, url: String) {
     var turn by remember { mutableIntStateOf(0) }
     val found by produceState<Result<List<Post>>?>(null, turn) { value = null; value = withContext(Dispatchers.IO) { runCatching { social.latest() } } }
     val all = found?.getOrNull()
+    // Back from an opened post: "Loading" is one line only, which moves the selection to the top. This puts it back.
+    val spot = a.nav.spot(p.key); val place = remember { spot.intValue }; var placed by remember { mutableStateOf(false) }
+    LaunchedEffect(all) { if (all != null && !placed) { placed = true; if (spot.intValue == 0) spot.intValue = place } }
     val people = s.friends.orEmpty().associateBy { it.handle }
     val me = a.app.account.state.collectAsStateWithLifecycle().value.me
     val hidden = hidden(a)
     Listing(a, p, "Latest", "", when {
         found == null -> listOf(Item("Loading"))
         all == null -> listOf(Item("Couldn't load the feed", "Are you online? Select to try again") { turn++ })
-        all.isEmpty() -> listOf(Item("Nothing yet", "What you and the people you follow post, play and earn comes here, and what they listen to"))
-        else -> all.filter { it.text.isNotEmpty() || (it.pictures - hidden).isNotEmpty() }.map { t -> if (t.heard != null) (people[t.user]?.title ?: if (t.user == me?.handle) "You" else "@${t.user}").let { listenItem(a, t, it, it) } else Item(t.text.ifEmpty { "A picture" }, "${people[t.user]?.title ?: if (t.user == me?.handle) "You" else "@${t.user}"} · ${ago(t.at)} · ${if (t.on.isEmpty()) "" else "${t.on} · "}from ${social.title(t.from)}", image = people[t.user]?.picture, shots = t.pictures - hidden) { a.nav.open(if ((t.pictures - hidden).isNotEmpty()) PostPage(t, people[t.user]?.title ?: if (t.user == me?.handle) "You" else "@${t.user}") else PersonPage(t.user)) } }
+        all.isEmpty() -> listOf(Item("Nothing yet", "What you and the people you follow post, play and earn in Simu comes here"))
+        else -> all.filter { it.text.isNotEmpty() || (it.pictures - hidden).isNotEmpty() }.map { t -> Item(t.text.ifEmpty { "A picture" }, "${people[t.user]?.title ?: if (t.user == me?.handle) "You" else "@${t.user}"} · ${ago(t.at)}${if (t.on.isEmpty()) "" else " · ${t.on}"}", image = people[t.user]?.picture, shots = t.pictures - hidden) { a.nav.open(if ((t.pictures - hidden).isNotEmpty()) PostPage(t, people[t.user]?.title ?: if (t.user == me?.handle) "You" else "@${t.user}") else PersonPage(t.user)) } }
     }, "Refresh" to { turn++; Unit })
 }

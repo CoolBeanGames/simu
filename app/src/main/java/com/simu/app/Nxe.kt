@@ -324,8 +324,8 @@ private fun Modifier.reflected(on: Boolean) = if (!on) this else drawWithContent
 // ---- Lists ----
 
 /** One line of a menu. value sits on the right; without onClick it only informs. big: a large button with this icon. trophy: how far its achievements are. shots: pictures that belong to it, large, below the text. */
-class Item(val title: String, val detail: String = "", val value: String = "", val image: Any? = null, val head: Boolean = false, val big: ImageVector? = null, val trophy: RaMark? = null, val shots: List<Any> = emptyList(), /** Of music, as one large picture beside a larger text. */ val covers: List<AlbumCover> = emptyList(), val onClick: (() -> Unit)? = null) {
-    fun doing(op: (() -> Unit)?) = Item(title, detail, value, image, head, big, trophy, shots, covers, op)
+class Item(val title: String, val detail: String = "", val value: String = "", val image: Any? = null, val head: Boolean = false, val big: ImageVector? = null, val trophy: RaMark? = null, val shots: List<Any> = emptyList(), val onClick: (() -> Unit)? = null) {
+    fun doing(op: (() -> Unit)?) = Item(title, detail, value, image, head, big, trophy, shots, op)
 }
 
 fun head(title: String) = Item(title, head = true)
@@ -358,7 +358,7 @@ fun toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) =
         val cue = if (sel.intValue < items.lastIndex) 26 * density else 0f      // the last bit is under the arrow
         val fits = shown.firstOrNull { it.index == sel.intValue }?.let { it.offset >= 0 && it.offset + it.size + cue <= list.layoutInfo.viewportEndOffset } == true
         // Rows with pictures are tall: two of them above it would push the selected one out of sight.
-        if (!fits) list.animateScrollToItem(if ((sel.intValue - 2..sel.intValue).any { now.getOrNull(it)?.run { shots.isNotEmpty() || covers.isNotEmpty() } == true }) sel.intValue else maxOf(0, sel.intValue - 2))
+        if (!fits) list.animateScrollToItem(if ((sel.intValue - 2..sel.intValue).any { now.getOrNull(it)?.shots?.isNotEmpty() == true }) sel.intValue else maxOf(0, sel.intValue - 2))
     }
     if (pad) OnPad { p ->
         when (p) {
@@ -393,11 +393,9 @@ fun toggle(title: String, detail: String, on: Boolean, set: (Boolean) -> Unit) =
                     Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
                 ) {
                     if (x.image != null) Picture(x.image, Modifier.size(40.dp).clip(RoundedCornerShape(4.dp)))
-                    val large = x.covers.isNotEmpty()
-                    if (large) CoverGrid(x.covers, if (x.covers.size == 1) 96.dp else 150.dp)
                     Column(Modifier.weight(1f)) {
-                        T(x.title, if (large) 20.sp else 15.sp, fg, FontWeight.Medium, 2)
-                        if (x.detail.isNotEmpty()) T(x.detail, if (large) 15.sp else 12.sp, if (on) fg.copy(alpha = .9f) else look.dim, lines = if (on || large) 5 else 2)
+                        T(x.title, 15.sp, fg, FontWeight.Medium, 2)
+                        if (x.detail.isNotEmpty()) T(x.detail, 12.sp, if (on) fg.copy(alpha = .9f) else look.dim, lines = if (on) 5 else 2)
                         if (x.shots.isNotEmpty()) Row(Modifier.padding(top = 6.dp).fillMaxWidth().height(150.dp).testTag("shots"), Arrangement.spacedBy(6.dp)) {
                             // One is whole. Several share the width.
                             x.shots.forEach { s -> Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = .55f))) { if (x.shots.size == 1) LoadingPicture(s, Modifier.fillMaxSize()) else Picture(s, Modifier.fillMaxSize()) } }

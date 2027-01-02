@@ -38,7 +38,7 @@ open class TestApp : App() {
     /** What RetroArch's code would say, by title. */
     override fun checksum(g: Game) = sums[g.title]
     override fun projects() = Firebase("demo-accounts", "fake", emulator = true) to Firebase("demo-own", "fake", emulator = true)
-    override fun sinkApps() = listOf("sink" to "Sink", "pod" to "Pod-Sink").map { (id, t) -> SinkApp(id, t, Firebase("demo-$id", "", emulator = true)) }
+    override fun sink() = Firebase("demo-sink", "", emulator = true)
     companion object { val images by lazy(::FakeImages); val sums = java.util.concurrent.ConcurrentHashMap<String, String>(); @Volatile var web: (String) -> InputStream = { throw IOException("offline") }; @Volatile var fake: Http? = null }
 }
 

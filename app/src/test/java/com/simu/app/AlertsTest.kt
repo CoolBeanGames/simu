@@ -66,10 +66,10 @@ class AlertsTest : UiTest() {
         a.app.alerts = x; ui.runOnUiThread { a.nav.ask = null; a.nav.pages.clear(); a.nav.open(ListPage("account")) }; waitText("Alerts"); ui.runOnUiThread { a.nav.open(ListPage("alerts")) }; waitText("SinkMe can show these"); waitText("New followers"); shot("160-alerts")
         others = "{}"; time += 9 * day; x.now(); assertEquals("", x.elsewhere.value)
         // An alert: once, for this person only, never about someone hidden or a kind that is off.
-        val m = mapOf("v" to "1", "to" to h, "id" to "c:ann-12", "kind" to "comments", "by" to "ann", "name" to "Ann", "what" to "commented on your post", "text" to "Nice", "on" to "post:x", "at" to "5", "url" to "https://sinkme.app/p/1")
+        val m = mapOf("v" to "1", "to" to h, "id" to "c:ann-12", "kind" to "comments", "by" to "ann", "name" to "Ann", "what" to "commented on your post", "text" to "Nice", "on" to "post:$h-shot-1", "at" to "5", "url" to "https://sinkme.app/p/1")
         val shown = a.getSystemService(NotificationManager::class.java)
         assertEquals("Ann commented on your post", x.arrived(m)!!.title); assertNull("once", x.arrived(m)); assertNull("also after a restart", make().arrived(m)); assertEquals(listOf("c:ann-12"), shown.activeNotifications.map { it.tag })
-        for (bad in listOf("v" to "2", "to" to "eve", "kind" to "other", "by" to h, "by" to "A B", "what" to "")) assertNull("$bad", x.arrived(m + ("id" to "c:z") + bad))
+        for (bad in listOf("v" to "2", "to" to "eve", "kind" to "other", "by" to h, "by" to "A B", "what" to "", "on" to "post:$h-web-1", "on" to "listen:$h-1", "on" to "")) assertNull("$bad", x.arrived(m + ("id" to "c:z") + bad))
         assertEquals("https://sinkme.app/", x.arrived(m + ("id" to "c:b") + ("url" to "https://evil.example/"))!!.url)
         runBlocking { x.want(Alert.LIKES, false).join() }; assertNull(x.arrived(m + ("id" to "l:1") + ("kind" to "likes")))
         Firebase("demo-accounts", "fake", emulator = true).merge(Session("", "", "owner"), "moderated/bad$h", JSONObject().put("user", "bad$h").put("banned", true).put("by", "haptic"), listOf("user", "banned", "by"), listOf("ts")); a.app.social.open(true); ui.waitUntil(20_000) { a.app.social.hides("bad$h") }

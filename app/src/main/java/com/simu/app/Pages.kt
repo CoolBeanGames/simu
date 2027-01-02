@@ -50,7 +50,6 @@ import java.util.Date
     is PeoplePage -> PeopleView(a, p)
     is FeedPage -> FeedView(a, p)
     is ReviewsPage -> ReviewsView(a, p)
-    is ListensPage -> ListensView(a, p)
     is PostPage -> PostView(a, p)
     is ShotsPage, is ShotPage -> ShotsView(a, p)
     is ArtPage -> ArtView(a, p)

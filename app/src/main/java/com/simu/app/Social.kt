@@ -23,17 +23,18 @@ data class Person(val handle: String, val name: String = "", val photo: String =
     companion object { fun of(handle: String, o: JSONObject?) = Person(handle, o?.optString("name").orEmpty(), o?.optString("photo").orEmpty(), o?.optString("bio").orEmpty(), o?.optInt("level") ?: 0) }
 }
 
-/** One entry of someone's feed. from: the app it was made in; what comes from the website counts as Sink's. pictures: addresses on sinkme.app. */
-data class Post(val id: String, val user: String, val text: String, val at: Long, val from: String, val pictures: List<String> = emptyList(), /** The console of a review. */ val on: String = "", /** An hour of listening. */ val heard: Heard? = null)
+/** One entry of someone's feed, made in Simu. pictures: addresses on sinkme.app. */
+data class Post(val id: String, val user: String, val text: String, val at: Long, val pictures: List<String> = emptyList(), /** The console of a review. */ val on: String = "")
 
 /**
- * The projects of the Sink apps. What people show of themselves there is open to everyone, so Simu reads it without signing in. It never writes to another app's.
- * Posts are moving from there to Sink Accounts. Only the person's own sign-in can move them, so both places are read until the owner says otherwise.
+ * Simu shows only what was made in Simu: posts, pictures, reviews, and games played in it (the owner, January 2, 2027). Sink Accounts has the posts of every Sink app, and says for each where it was made.
+ * Their names show it too, which is all that an alert has.
  */
-class SinkApp(val id: String, val title: String, val project: Firebase) { val listens get() = id != "simu" }
+private const val SIMU = SinkAccount.APP_ID
+private val MADE_HERE = Regex("post:[a-z0-9_]+-(play|earned|trophy|diamond|shot|review)-.+")
 
 /** null while it wasn't loaded yet. */
-data class SocialState(val friends: List<Person>? = null, val playing: Map<String, Now> = emptyMap(), val listening: Map<String, Listen> = emptyMap(), val busy: Boolean = false, val error: String? = null,
+data class SocialState(val friends: List<Person>? = null, val playing: Map<String, Now> = emptyMap(), val busy: Boolean = false, val error: String? = null,
     /** The reason, when the signed-in person is banned. */
     val banned: String? = null)
 
@@ -41,14 +42,13 @@ data class SocialState(val friends: List<Person>? = null, val playing: Map<Strin
 data class Away(val title: String, val text: String)
 
 /** The people someone follows. The list is part of their Sink account, so it is the same in every Sink app. */
-class Social(ctx: Context, private val account: AccountStore, private val accounts: Firebase, val apps: List<SinkApp>, private val web: (String) -> String = { throw IOException("no website") }, private val now: () -> Long = System::currentTimeMillis) {
+class Social(ctx: Context, private val account: AccountStore, private val accounts: Firebase, private val sink: Firebase, /** Simu's own project, where its posts were before Sink Accounts had them. Only the person's own sign-in can move them, so both places are read. */ private val own: Firebase, private val web: (String) -> String = { throw IOException("no website") }, private val now: () -> Long = System::currentTimeMillis) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** Everyone may see all of this; kept so the tab isn't empty without internet. */
     private val file = File(ctx.noBackupFilesDir, "friends.json")
     private val _state = MutableStateFlow(SocialState())
     val state: StateFlow<SocialState> = _state
     private val me get() = account.state.value.me?.takeIf { it.complete }
-    private val sink get() = apps.first().project
     private var loaded = 0L
     private var looked = 0L
     private var owner = ""
@@ -104,31 +104,17 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
         look(me)
     }
 
-    /** What the friends play and listen to now. Those who do come first. */
+    /** What the friends play now. Those who do come first. */
     private fun look(me: Identity) {
         looked = now()
         val all = _state.value.friends.orEmpty().map { it.handle }
         val playing = playing(all)
-        val listening = listening(all)
-        if (this.me?.handle == me.handle) _state.update { s -> s.copy(playing = playing ?: s.playing.filterValues { it.live(now()) }, listening = listening).run { copy(friends = order(friends.orEmpty(), this)) } }
+        if (this.me?.handle == me.handle) _state.update { s -> s.copy(playing = playing ?: s.playing.filterValues { it.live(now()) }).run { copy(friends = order(friends.orEmpty(), this)) } }
     }
-    private fun order(people: List<Person>, s: SocialState) = people.sortedWith(compareBy({ if (it.handle in s.playing) 0 else if (it.handle in s.listening) 1 else 2 }, { it.title.lowercase() }))
-    /** What people listened to as it was last read, by app and person: the feed shows that, and reads nothing for it. */
-    private val heard = java.util.concurrent.ConcurrentHashMap<String, Pair<List<Listen>, Listen?>>()
-    private fun heard(app: String, who: String, o: JSONObject?) { heard["$app/$who"] = plays(o, app) to listensNow(o, app, Long.MIN_VALUE / 2) }
-    private fun listened(who: String): List<Post> {
-        val all = apps.filter { it.listens }.mapNotNull { heard["${it.id}/$who"] }
-        return groupListens(all.flatMap { it.first }, all.mapNotNull { it.second }.filter { now() - it.at < 45 * 60_000 }.maxByOrNull { it.at }).map { it.post(who) }
-    }
-    /** In Sink or Pod-Sink; the newer one when both say so. */
-    private fun listening(handles: List<String>): Map<String, Listen> = apps.filter { it.listens }.flatMap { x ->
-        runCatching { handles.chunked(100).flatMap { some -> x.project.getAll(null, some.map { "users/$it" }, listOf("listening")).values }.mapNotNull { d -> d.fields.optJSONObject("listening").let { o -> heard(x.id, d.id, o); listensNow(o, x.id, now())?.let { d.id to it } } } }
-            .onFailure { Log.w("Social", it) }.getOrDefault(emptyList())
-    }.sortedBy { it.second.at }.toMap()
-    fun listening(handle: String): Listen? = if (hides(handle)) null else listening(listOf(handle))[handle]
+    private fun order(people: List<Person>, s: SocialState) = people.sortedWith(compareBy({ if (it.handle in s.playing) 0 else 1 }, { it.title.lowercase() }))
     /** Null when that can't be read, such as before the rules know it. */
     private fun playing(handles: List<String>): Map<String, Now>? = runCatching {
-        handles.chunked(100).flatMap { some -> accounts.getAll(null, some.map { "playing/$it" }).values }.associate { it.id to Now.of(it.fields) }.filterValues { it.live(now()) && it.title.isNotEmpty() }
+        handles.chunked(100).flatMap { some -> accounts.getAll(null, some.map { "playing/$it" }).values }.associate { it.id to Now.of(it.fields) }.filterValues { it.app == SIMU && it.live(now()) && it.title.isNotEmpty() }
     }.onFailure { Log.w("Social", it) }.getOrNull()
     fun playing(handle: String): Now? = if (hides(handle)) null else playing(listOf(handle))?.get(handle)
     private fun keep(me: Identity, people: List<Person>) {
@@ -185,7 +171,6 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
         return people(found.map { it.fields.optString("user") }.filter(SinkAccount.HANDLE::matches).distinct().take(40))
     }
 
-    fun title(app: String) = apps.firstOrNull { it.id == app }?.title ?: app
     fun follows(p: Person) = _state.value.friends?.any { it.handle == p.handle } == true
 
     /** Changes the newest list there is, never an older copy: another app may have changed it meanwhile. */
@@ -211,70 +196,71 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
     }
 
     /** A post as it was read. The same id in both places is one post: the one in Sink Accounts, unless the other was played longer since. */
-    private class Found(val id: String, val user: String, val o: JSONObject, val app: String) {
-        fun post() = splitPost(o.optString("text")).let { (words, pictures) -> Post(id, user, if (app == "simu") words else plainPost(words), o.optLong("at"), if (app == "web") "sink" else app, pictures, if (o.optString("kind") == "review") o.optString("detail") else "") }
+    private class Found(val id: String, val user: String, val o: JSONObject) {
+        fun post() = splitPost(o.optString("text")).let { (words, pictures) -> Post(id, user, words, o.optLong("at"), pictures, if (o.optString("kind") == "review") o.optString("detail") else "") }
     }
-    private fun found(d: Doc, app: String) = Found(d.id, d.fields.optString("user"), d.fields, app)
+    private fun found(d: Doc) = Found(d.id, d.fields.optString("user"), d.fields)
     private fun both(new: List<Found>, old: List<Found>): Collection<Found> {
         val all = new.associateByTo(LinkedHashMap()) { it.id }
         for (o in old) all[o.id].let { n -> if (n == null || outgrew(o.o, n.o)) all[o.id] = o }
         return all.values
     }
     private val inAccounts = Posts.FIELDS + "app"
-    private fun inAccounts(d: Doc) = found(d, d.fields.optString("app"))
+    /** Those of Simu only. */
+    private fun simus(docs: Collection<Doc>) = docs.filter { it.fields.optString("app") == SIMU }.map(::found)
     /** The apps announce there what is deleted, for whoever has read it before. What the person deleted in one app is still in the old place of another. */
     private fun deleted(d: Doc?, field: String): List<String> = d?.fields?.optJSONArray(field).strings().map { "${d!!.id}-$it" }
     private fun sorted(all: List<Post>) = all.filter { it.text.isNotBlank() || it.pictures.isNotEmpty() }.sortedByDescending { it.at }
 
-    /** The latest posts of the friends and the person themselves, in every app. Everyone's newest are read and the others left out: the database can't pick by person and date at once. */
-    /* What the person listened to themselves is on their own page only: nothing else reads it, and here it would cost two reads more each time. */
+    /** The latest posts of the friends and the person themselves. Everyone's newest are read and the others left out: the database can't pick by person and date at once. Simu's own project has only Simu's posts, so many from other apps don't push them out. */
     fun latest(): List<Post> {
         hidden.refresh()
         val who = _state.value.friends.orEmpty().map { it.handle }.toSet().plus(listOfNotNull(me?.handle)).filter { !hidden.hides(it) }.toSet()
         val newest = accounts.newest(null, "posts", "at", NEWEST, inAccounts)
-        val new = newest.map(::inAccounts).filter { it.user in who }
+        val new = simus(newest).filter { it.user in who }
         val gone = HashSet<String>()
-        val old = apps.flatMap { x ->
-            runCatching {
-                val posts = x.project.newest(null, "posts", "at", NEWEST, Posts.FIELDS).map { found(it, x.id) }.filter { it.user in who }
-                posts.map { it.user }.distinct().chunked(100).forEach { some -> x.project.getAll(null, some.map { "users/$it" }, listOf("deletedPosts", "listening")).values.forEach { gone += deleted(it, "deletedPosts"); if (x.listens) heard(x.id, it.id, it.fields.optJSONObject("listening")) } }
-                posts
-            }.onFailure { Log.w("Social", it) }.getOrDefault(emptyList())
-        }
+        val old = runCatching {
+            val posts = own.newest(null, "posts", "at", NEWEST, Posts.FIELDS).map(::found).filter { it.user in who }
+            posts.map { it.user }.distinct().chunked(100).forEach { some -> own.getAll(null, some.map { "users/$it" }, listOf("deletedPosts")).values.forEach { gone += deleted(it, "deletedPosts") } }
+            posts
+        }.onFailure { Log.w("Social", it) }.getOrDefault(emptyList())
         // Older than what was read from Sink Accounts: it may be there too, and changed.
         val known = new.map { it.id }.toSet()
-        val more = if (newest.size < NEWEST) emptyList() else old.map { it.id }.filter { it !in known }.chunked(100).flatMap { some -> accounts.getAll(null, some.map { "posts/$it" }, inAccounts).values.map(::inAccounts) }
+        val more = if (newest.size < NEWEST) emptyList() else old.map { it.id }.filter { it !in known }.chunked(100).flatMap { some -> simus(accounts.getAll(null, some.map { "posts/$it" }, inAccounts).values) }
         val all = both(new + more, old)
         val people = all.map { it.user }.distinct()
         people.chunked(100).forEach { some -> accounts.getAll(null, some.map { "deleted/$it" }, listOf("posts")).values.forEach { gone += deleted(it, "posts") } }
         people.forEach { gone += hidden.posts(it) }
         val out = removed(people)
-        return sorted(all.filter { it.id !in gone && it.user !in out }.map { it.post() } + (who - out - me?.handle).filterNotNull().flatMap(::listened))
+        return sorted(all.filter { it.id !in gone && it.user !in out }.map { it.post() })
     }
 
-    /** What someone posted and listened to, in every app, newest first. An old place that can't be reached is left out. */
+    /** What someone posted in Simu, newest first. An old place that can't be reached is left out. */
     fun feed(handle: String): List<Post> {
         hidden.refresh()
         if (hidden.hides(handle) || handle in removed(listOf(handle))) return emptyList()
-        val new = accounts.where(null, "posts", "user", handle, inAccounts, 2000).map(::inAccounts)
+        val new = simus(accounts.where(null, "posts", "user", handle, inAccounts, 2000))
         val gone = deleted(accounts.get(null, "deleted/$handle", listOf("posts")), "posts").toHashSet().apply { addAll(hidden.posts(handle)) }
-        val old = apps.flatMap { x ->
-            runCatching {
-                val user = x.project.get(null, "users/$handle", listOf("deletedPosts", "listening"))
-                gone += deleted(user, "deletedPosts")
-                if (x.listens) heard(x.id, handle, user?.fields?.optJSONObject("listening"))
-                x.project.where(null, "posts", "user", handle, Posts.FIELDS, 2000).map { found(it, x.id) }
-            }.onFailure { Log.w("Social", it) }.getOrDefault(emptyList())
-        }
-        return sorted(both(new, old).filter { it.id !in gone }.map { it.post() } + listened(handle))
+        val old = runCatching {
+            gone += deleted(own.get(null, "users/$handle", listOf("deletedPosts")), "deletedPosts")
+            own.where(null, "posts", "user", handle, Posts.FIELDS, 2000).map(::found)
+        }.onFailure { Log.w("Social", it) }.getOrDefault(emptyList())
+        return sorted(both(new, old).filter { it.id !in gone }.map { it.post() })
     }
+
+    /** Whether this thread is about something made in Simu. A reply hangs on a comment, and that on another or on the post. False when that can't be found out. */
+    fun ofSimu(thread: String): Boolean = runCatching {
+        var on = thread
+        for (i in 1..6) { if (!on.startsWith("cm:")) break; on = accounts.get(null, "comments/${on.drop(3)}", listOf("on"))?.fields?.optString("on").orEmpty() }
+        MADE_HERE.matches(on)
+    }.getOrDefault(false)
 
     /** What people wrote about a game. The website's answer is shared by everyone who looks; without it, the posts themselves. */
     fun reviews(key: String): List<Review> {
         hidden.refresh()
         val all = runCatching { JSONObject(web(key)).getJSONArray("reviews").objects().map { Review(it.getString("doc"), it.getString("user"), it.optString("name"), it.getInt("stars"), reviewWords(it.optString("text")), it.optString("title"), it.optString("detail"), it.getLong("at")) } }.getOrElse { e ->
             Log.w("Social", "reviews from the posts: ${e.javaClass.simpleName}")
-            val docs = accounts.where(null, "posts", "game", key, Reviews.FIELDS, 300).filter { it.fields.optString("kind") == "review" }
+            val docs = accounts.where(null, "posts", "game", key, Reviews.FIELDS, 300).filter { it.fields.optString("kind") == "review" && it.fields.optString("app") == SIMU }
             val people = docs.map { it.fields.optString("user") }.distinct()
             val gone = people.map { "deleted/$it" }.chunked(100).flatMap { accounts.getAll(null, it, listOf("posts")).values }.flatMap { deleted(it, "posts") }.toHashSet()
             val out = removed(people)
@@ -286,11 +272,6 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
 
     private companion object { const val NEWEST = 150 }
 }
-
-private val TAGGED = Regex("""!?\[([^\]\n]{1,300})\](?:\([^)\s]*\))?""")
-private val MARKS = Regex("""\*\*|~~|`+|^#{1,3} +|^> ?""", RegexOption.MULTILINE)
-/** Sink's posts have links and a little markdown in them. Simu shows only the words. */
-fun plainPost(s: String) = s.replace(TAGGED, "$1").replace(MARKS, "").trim()
 
 /** "5 min ago", "3 h ago", and after two days the date. */
 fun ago(at: Long, now: Long = System.currentTimeMillis()): String {

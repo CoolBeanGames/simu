@@ -210,12 +210,11 @@ open class App : Application() {
     lateinit var reviews: Reviews; private set
     lateinit var alerts: Alerts
     val drafts by lazy { Drafts(File(noBackupFilesDir, "drafts.json"), store.scope) }
-    val covers by lazy { ListenCovers(File(cacheDir, "covers.json"), http) }
     open fun courier(): Courier = Push.also { it.begin(this) }
     open fun site() = "https://sinkme.app"
     open fun pictureServer() = Pictures.SERVER
-    /** Sink first: it also knows whose account was deleted. */
-    open fun sinkApps() = listOf(SinkApp("sink", "Sink", Firebase("sink-40cb8", "")), SinkApp("pod", "Pod-Sink", Firebase("pod-sink", "")))
+    /** Sink's own project: it knows people's levels, whose account was deleted there, and whom someone followed before Sink Accounts kept it. */
+    open fun sink() = Firebase("sink-40cb8", "")
 
     /** RetroArch has a process of its own, and there Simu only draws its menu; another one works out checksums. Two of everything would write the same files. */
     private fun elsewhere() = runCatching { File("/proc/self/cmdline").readText().trimEnd('\u0000').let { it.endsWith(Emulators.PROCESS) || it.endsWith(Checksums.PROCESS) } }.getOrDefault(false)
@@ -239,7 +238,7 @@ open class App : Application() {
         backups = Backups(this, cards, SavePlaces(store, emulators.retro, cards), emulators::busy)
         val (a, o) = projects()
         account = AccountStore(this, store, a, o)
-        social = Social(this, account, a, sinkApps() + SinkApp("simu", "Simu", o), { http.text("${Reviews.SERVER}?game=$it") })
+        social = Social(this, account, a, sink(), o, { http.text("${Reviews.SERVER}?game=$it") })
         alerts = Alerts(this, store, account, social, AlertServer(site(), http, Alerts.token(account)), courier())
         social.wrote = alerts::hint
         store.scope.launch { account.state.map { it.me?.takeIf { m -> m.complete }?.handle }.distinctUntilChanged().drop(1).collect { alerts.sync() } }

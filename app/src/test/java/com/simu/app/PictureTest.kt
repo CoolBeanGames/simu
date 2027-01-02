@@ -181,18 +181,18 @@ class PictureTest : UiTest() {
         assertTrue(maxOf(o.outWidth, o.outHeight) in 1000..2048); val text = String(out, Charsets.ISO_8859_1); assertFalse("GPS" in text); assertFalse("Exif" in text); assertNull(Small.read(File(a.cacheDir, "nothing.png")))
     }
 
-    @Test fun picturesInTheFeedOfEveryApp() {
+    @Test fun picturesInTheFeed() {
         val ok = "https://sinkme.app/img/ann/abcdefgh12345678"; val now = System.currentTimeMillis()
         assertEquals("Hi\nhttps://evil.example/a.png\nsee $ok.jpg" to listOf("$ok.jpg", "$ok.webp"), splitPost("Hi\n$ok.jpg\nhttps://evil.example/a.png\n $ok.webp \nsee $ok.jpg"))
         for (bad in listOf("http://sinkme.app/img/ann/abcdefgh12345678.jpg", "https://sinkme.app.evil.example/img/ann/abcdefgh12345678.jpg", "https://sinkme.app/img/Ann/abcdefgh12345678.jpg", "https://sinkme.app/img/ann/short.jpg", "$ok.gif", "$ok.jpg?x=1", "https://sinkme.app/img/../abcdefgh12345678.jpg")) assertEquals(bad, emptyList<String>(), splitPost(bad).second)
         assertEquals("four at most", 4, splitPost((1..6).joinToString("\n") { "https://sinkme.app/img/ann/abcdefgh1234567$it.jpg" }).second.size)
-        // Posts of Sink, seen while scrolling: one with a picture, one that is nothing but pictures, one from before.
+        // Posts of a friend, seen while scrolling: one with a picture, one that is nothing but pictures, one from before.
         signIn(); val ann = "ann$h"; fun has(path: String, o: JSONObject) = accounts.merge(Session("", "", "owner"), path, o, o.keys().asSequence().toList(), listOf("ts"))
-        fun post(n: String, text: String, min: Int) = has("posts/$ann-$n", JSONObject().put("user", ann).put("text", text).put("at", now - min * 60_000L).put("app", "sink"))
+        fun post(n: String, text: String, min: Int) = has("posts/$ann-$n", JSONObject().put("user", ann).put("text", text).put("at", now - min * 60_000L).put("app", "simu"))
         has("profiles/$ann", JSONObject().put("user", ann).put("name", "Ann").put("photo", "").put("banner", "").put("bio", "")); val x = "https://sinkme.app/img/$ann/"
-        post("1", "My new record player\n${x}abcdefgh12345671.jpg", 1); post("2", "${x}abcdefgh12345672.jpg\n${x}abcdefgh12345673.webp", 5); post("3", "Just words", 9); post("4", "Look\nhttps://evil.example/a.png", 12)
+        post("1", "My new high score\n${x}abcdefgh12345671.jpg", 1); post("2", "${x}abcdefgh12345672.jpg\n${x}abcdefgh12345673.webp", 5); post("3", "Just words", 9); post("4", "Look\nhttps://evil.example/a.png", 12)
         has("profiles/$h", JSONObject().put("friends", JSONArray().put(ann)).put("friendsAt", 5L)); a.app.social.open(true); ui.waitUntil(10_000) { a.app.social.state.value.run { !busy && friends?.size == 1 } }
-        ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(FeedPage) }; waitText("My new record player"); Thread.sleep(300); shot("p143-feed"); ui.onAllNodesWithTag("shots", true).onFirst().assertIsDisplayed(); press(down); waitText("A picture"); Thread.sleep(300); shot("p144-feed-two"); press(down); waitText("Just words"); ui.onNodeWithText("Just words").assertIsDisplayed(); press(down); waitText("evil.example"); shot("p145-feed-words")
+        ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(FeedPage) }; waitText("My new high score"); Thread.sleep(300); shot("p143-feed"); ui.onAllNodesWithTag("shots", true).onFirst().assertIsDisplayed(); press(down); waitText("A picture"); Thread.sleep(300); shot("p144-feed-two"); press(down); waitText("Just words"); ui.onNodeWithText("Just words").assertIsDisplayed(); press(down); waitText("evil.example"); shot("p145-feed-words")
         // Reported: gone here at once, and the server is told.
         press(up, up, A); waitText("1 of 2"); press(right); waitText("2 of 2"); shot("p146-two"); press(KeyEvent.KEYCODE_BUTTON_START); waitText("Report this picture"); ui.onNodeWithText("Delete this post").assertDoesNotExist(); press(down, A); waitText("What is wrong with it?"); shot("p147-report"); press(A)
         ui.waitUntil(10_000) { images.asked.any { it.path.endsWith("/report") } }; val r = JSONObject(images.asked.first { it.path.endsWith("/report") }.body.decodeToString()); assertEquals("${x}abcdefgh12345673.webp", r.getString("url")); assertEquals("Nudity or sex", r.getString("reason")); ui.waitForIdle(); ui.onNodeWithText("2 of 2").assertDoesNotExist(); assertEquals(setOf("${x}abcdefgh12345673.webp"), a.app.pictures.hidden())
