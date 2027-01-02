@@ -208,7 +208,7 @@ class PictureTest : UiTest() {
 
     @Test fun theScreenshotButton() {
         assertEquals(setOf(2, 11), ShotButtons.of("")); assertEquals((1 shl 2) or (1 shl 11), ShotButtons.mask("")); assertEquals(0, ShotButtons.mask("off")); assertEquals(1 shl 15, ShotButtons.mask("15")); assertEquals("off", ShotButtons.text(emptySet())); assertEquals(setOf(2, 14), ShotButtons.of(ShotButtons.text(setOf(14, 2))))
-        for (b in listOf(setOf(2), setOf(2, 3), setOf(16), setOf(2, 20))) assertNotNull("$b", ShotButtons.problem(b)); for (b in listOf(emptySet(), setOf(15), setOf(2, 11))) assertNull(ShotButtons.problem(b))
+        for (b in listOf(setOf(2), setOf(16), setOf(2, 20))) assertNotNull("$b", ShotButtons.problem(b)); for (b in listOf(emptySet(), setOf(15), setOf(2, 11))) assertNull(ShotButtons.problem(b))
         ui.runOnUiThread { a.nav.open(ListPage("display")) }; see("Screenshot button"); shot("p148-display"); ui.onNodeWithText("Screenshot button").performClick(); waitText("Two buttons together"); shot("p149-button"); ui.onAllNodesWithText("Off").onLast().performClick(); ui.waitUntil(5_000) { store.settings[ShotButtons.KEY] == "off" }
         // RetroArch gets a folder for each console.
         cores("snes9x"); load(); a.app.emulators.intent(store.library.value.byId["snes/Chrono Trigger (USA).sfc"]!!).getOrThrow(); val dir = RetroFiles.read(a.app.emulators.retro.config.readLines(), "screenshot_directory"); assertEquals(File(RetroFiles.screenshots(), "snes").path, dir); assertTrue(File(dir).isDirectory)

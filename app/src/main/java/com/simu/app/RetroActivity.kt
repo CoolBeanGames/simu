@@ -54,6 +54,11 @@ class RetroActivity : RetroActivityCamera() {
     private val sounds by lazy { Sounds(this, settings) }
     private val page = mutableStateOf(RetroPage())
     private var menu: MenuWindow? = null
+    /** What buttons do while Select is held: as they were when the game started, since simu.c listens for those. */
+    private val keys by lazy { HotKey.of(settings) }
+    private val names = mutableStateOf(RetroPad.PLAIN)
+    private var bar: KeyWindow? = null
+    private var padSeen = ""
     /** A diamond trophy that is being celebrated: its game. */
     private val diamond = mutableStateOf<String?>(null)
     private var watch: Job? = null
@@ -67,8 +72,10 @@ class RetroActivity : RetroActivityCamera() {
         achievements()
         intent.getStringArrayExtra(RetroLink.BUTTONS)?.let { f -> runCatching { for (i in 0..1) Retro.remap(i, f[i].encodeToByteArray()) } }
         runCatching {
-            Retro.shot(ShotButtons.mask(settings[ShotButtons.KEY]))
-            Retro.rec(ShotButtons.mask(ShotButtons.text(RecButtons.of(settings))))
+            fun mask(k: HotKey) = ShotButtons.mask(ShotButtons.text(keys.getValue(k)))
+            Retro.shot(mask(HotKey.SHOT))
+            Retro.rec(mask(HotKey.REC))
+            Retro.keys(mask(HotKey.MENU), mask(HotKey.STATES))
             // Pictures only for who posts what they earn, and didn't say no to pictures.
             if (settings.on(Posts.KEY) && settings.on(Wins.PICTURES, true)) Retro.won(RetroLink.won(this).apply { mkdirs() }.path.encodeToByteArray())
         }
@@ -104,15 +111,36 @@ class RetroActivity : RetroActivityCamera() {
     override fun onResume() {
         super.onResume()
         setSustainedPerformanceMode(sustainedPerformanceMode)
+        lookAtPad()
         if (watch == null) watch = CoroutineScope(Dispatchers.Main).launch { follow() }
     }
 
-    override fun onPause() { watch?.cancel(); watch = null; runCatching { look() }; super.onPause() }
+    override fun onPause() { watch?.cancel(); watch = null; runCatching { look() }; bar(false); super.onPause() }
 
     override fun onWindowFocusChanged(focus: Boolean) {
         super.onWindowFocusChanged(focus)
         @Suppress("DEPRECATION")
         if (focus) window.decorView.systemUiVisibility = FULL
+    }
+
+    /** The names on the gamepad in the hand. There are some two hundred files about gamepads, so not on the main thread, and only for another one. */
+    private fun lookAtPad() {
+        val d = PadMap.gamepad(); val which = "${d?.vendorId} ${d?.productId} ${d?.name}"
+        if (which == padSeen) return
+        padSeen = which
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching {
+                val config = runCatching { File(intent.getStringExtra("CONFIGFILE")!!).readLines() }.getOrDefault(emptyList())
+                PadMap.of(if (d == null) emptyList() else PadMap.file(RetroFiles.gamepads(File(applicationInfo.dataDir)), d.vendorId, d.productId, d.name.orEmpty()), config).names
+            }.onSuccess { names.value = it }.onFailure { Log.w("RetroActivity", it) }
+        }
+    }
+    /** The bar at the bottom of the game. The game goes on behind it, and hears Select as always. */
+    private fun bar(on: Boolean) {
+        if (!on) { bar?.takeIf { it.isShowing }?.hide(); return }
+        if (isFinishing) return
+        lookAtPad()
+        runCatching { (bar ?: KeyWindow(this) { KeyBar(keys, names.value, page.value.rec > 0) }.also { bar = it }).show() }.onFailure { Log.w("RetroActivity", it) }
     }
 
     private suspend fun follow() {
@@ -187,6 +215,7 @@ class RetroActivity : RetroActivityCamera() {
         val old = page.value
         if (p.pad != old.pad) names(p.pad)
         page.value = p
+        (p.held && !p.alive).let { if (it != (old.held && !old.alive)) bar(it) }
         if (p.diamond > old.diamond) {
             runCatching { RetroLink.diamonds(this).appendText("${p.diamondId}\n") }
             diamond.value = p.diamondTitle
@@ -222,6 +251,7 @@ class RetroActivity : RetroActivityCamera() {
 
     override fun onDestroy() {
         menu?.dismiss()
+        bar?.dismiss()
         RetroLink.running(this).delete()
         ending = true
         sign(false)

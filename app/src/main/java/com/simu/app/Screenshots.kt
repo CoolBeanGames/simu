@@ -47,37 +47,10 @@ object ShotButtons {
     fun names(b: Set<Int>, pad: List<String>) = if (b.isEmpty()) "Off" else b.sortedBy { if (it == SELECT || it == START) 0 else 1 }.joinToString(" + ") { pad[it] }
     /** Why these can't be it, or null. */
     fun problem(b: Set<Int>) = when {
-        b.any { it >= RetroPad.STICKS } -> "A stick can't take screenshots. Choose a button."
-        b == setOf(SELECT) -> "Select held down opens the save states. Use it together with another button."
-        b == setOf(SELECT, START) -> "Select and Start together open the menu. Choose another pair."
+        b.any { it >= RetroPad.STICKS } -> "A stick can't do that. Choose a button."
+        b == setOf(SELECT) -> "Select held down shows what the buttons do. Use it together with another button."
         else -> null
     }
-}
-
-fun shotItem(a: MainActivity, now: String) = Item("Screenshot button", "In games. The pictures are in Screenshots on the home tab", ShotButtons.names(ShotButtons.of(now), a.pad.value.names)) { chooseShotButtons(a) }
-
-fun chooseShotButtons(a: MainActivity) = chooseButtons(a, false)
-/** rec: those for videos. */
-fun chooseButtons(a: MainActivity, rec: Boolean) {
-    a.lookAtPad()
-    val store = a.app.store
-    val normal = if (rec) RecButtons.NORMAL else ShotButtons.NORMAL
-    val what = if (rec) "videos" else "screenshots"
-    fun set(b: Set<Int>) {
-        ShotButtons.problem(b)?.let { return store.say(it) }
-        if (RecButtons.clash(b, if (rec) ShotButtons.of(store.settings[ShotButtons.KEY]) else RecButtons.of(store.settings))) return store.say(if (rec) "These take screenshots already. Choose others." else "These record videos already. Choose others.")
-        // The normal video buttons depend on those for screenshots: what they are now stays.
-        if (!rec && store.settings[RecButtons.KEY].isEmpty()) store.settings[RecButtons.KEY] = ShotButtons.text(RecButtons.of(store.settings))
-        store.settings[if (rec) RecButtons.KEY else ShotButtons.KEY] = ShotButtons.text(b)
-        store.say(if (b.isEmpty()) "No button ${if (rec) "records" else "takes"} $what now." else "${ShotButtons.names(b, a.pad.value.names)} ${if (rec) "records" else "takes"} $what, from the next game you start.")
-    }
-    fun press(title: String, then: (Int) -> Unit) { if (PadMap.connected()) a.nav.ask = Press(title, "On your gamepad.", heard = then) else store.say("Connect a gamepad first.") }
-    a.nav.ask = Choose(if (rec) "Video button" else "Screenshot button", "The game hears these buttons too, so choose some it doesn't need.", Icons.Default.PhotoCamera, listOf(
-        Item("Two buttons together", "Hold the first and press the second") { press("Press the first button") { x -> press("Now the second one") { y -> set(setOf(x, y)) } } },
-        Item("One button") { press("Press the button") { set(setOf(it)) } },
-        Item(ShotButtons.names(normal, a.pad.value.names), "As normal") { set(normal) },
-        Item("Off") { set(emptySet()) },
-    ))
 }
 
 // ---- The folder ----
@@ -155,7 +128,7 @@ private fun status(k: Kept, s: Shot) = s.draft?.let { k.drafts[it] }?.let { if (
             Pad.R -> sel.intValue = (sel.intValue + 5).coerceIn(0, maxOf(0, all.lastIndex))
             Pad.A -> if (at?.video == true && large) playVideo(a, at) else if (!large && at != null) a.nav.open(ShotPage)
             Pad.X -> at?.let { if (it.video) youtube(a, it) else post(a, it) }
-            Pad.START -> if (at != null) shotMenu(a, at) else chooseShotButtons(a)
+            Pad.START -> if (at != null) shotMenu(a, at) else chooseHotKey(a, HotKey.SHOT)
             Pad.B -> a.nav.back()
             else -> Unit
         }
@@ -191,8 +164,8 @@ private fun shotMenu(a: MainActivity, s: Shot) {
         Item(if (s.draft != null) "Its post" else "Post", "To your feed, for everyone to see") { post(a, s) },
         if (s.system.isEmpty() && s.draft != null) null else Item("Delete", "Removes the screenshot from this device") { a.nav.ask = Choose("Delete this screenshot?", "It can't be undone. A post with it stays." + if (a.app.photos.on) " What Google Photos has uploaded stays there too." else "", Icons.Default.Warning, listOf(Item("Cancel") {}, Item("Delete") { a.app.store.scope.launch { if (!a.app.shots.delete(s)) a.app.store.say("The screenshot couldn't be deleted.") } })) },
         head("In games"),
-        shotItem(a, a.app.store.settings[ShotButtons.KEY]),
-        recItem(a),
+        hotItem(a, HotKey.SHOT),
+        hotItem(a, HotKey.REC),
         photosItem(a),
     ))
 }

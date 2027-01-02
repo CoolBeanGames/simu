@@ -1,6 +1,6 @@
-# Testing 0.11.0 to 0.34.0
+# Testing 0.11.0 to 0.35.0
 
-Simu updates itself: Settings, About and updates, Check for updates. It should say 0.34.0.
+Simu updates itself: Settings, About and updates, Check for updates. It should say 0.35.0.
 
 The database rules are published already. Don't publish `accounts.rules` from an older Simu: it would switch off posting for every Sink app.
 
@@ -28,6 +28,16 @@ The database rules are published already. Don't publish `accounts.rules` from an
 - The first start downloads the core and its files (about 12 MB).
 - Your phone is on the low side for GameCube. If a game is slow: RetroArch's menu, Core options, Graphics, Internal Resolution 1x, and Shader Compilation "Async (Skip Rendering)".
 - A Wii disc gives a message instead of starting.
+
+## The buttons, while Select is held (0.35.0)
+The bar itself was tested, and the native code compiles. Nothing of it ever ran in a game.
+- In a game, hold Select: after a moment a bar at the bottom shows the buttons for screenshot, recording, quick menu and save states. It goes away when you let go.
+- The game goes on behind it, as fast as before. Try a fast one, such as a PS2 game.
+- Try each while the bar is there. During a recording it says "Stop recording".
+- Look at a screenshot and a video made that way: the bar must not be in them.
+- Start and Select still open the menu, and only once: it must not close again by itself.
+- A short press of Select goes to the game, and so does a long one. A game that needs Select held gets it all the same.
+- Settings, Display and controls: change the quick menu button, start a game anew and try it. The names in the bar are those of your gamepad.
 
 ## Writing a review (0.34.0)
 Tested with the height that is left above a keyboard of 180 to 210 dp, and with letters twice as large. Never tried with a real keyboard app.
@@ -135,7 +145,7 @@ Never tried on a phone. NetherSX2 stays as it is and stays the default while it 
 
 ## Select, trophies and achievements (0.20.0)
 - On the dashboard and in settings, Y opens the favorites at the left; A plays, X removes, Y or B closes.
-- In a game, hold Select for about a second: the save states open. A short press still goes to the game.
+- Save states: hold Select and press the top button (Y on most gamepads). Since 0.35.0 holding Select alone no longer opens them.
 - Open the quick menu, go somewhere deep, close it and open it again: it starts at the top.
 - A game's page says "This version can't earn achievements" when RetroAchievements doesn't know that file, and which files it does know.
 - Profile, Achievements, "Diamond trophies": choose a game to see its animation again. Without one: earn every achievement of a small game.

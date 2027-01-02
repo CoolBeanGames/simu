@@ -38,8 +38,8 @@
 enum { DO_ACTION, DO_SELECT, DO_TEXT, DO_CANCEL_TEXT, DO_TOGGLE, DO_OPEN, DO_QUIT };
 /* Rows around the selection that are sent along; some lists have thousands. */
 #define ROWS 60
-/* How long Select has to be held. */
-#define HOLD_US 700000
+/* How long Select has to be held for the app to show what the buttons do. */
+#define HOLD_US 350000
 /* RetroAchievements has its own warnings above this number: no achievements of a game. */
 #define NOT_OF_A_GAME 101000000
 /* Achievements of one sitting that get a picture. */
@@ -65,8 +65,8 @@ static enum menu_action pending = MENU_ACTION_NOOP;
 static char way[512];          /* labels still to be opened, with slashes between them */
 static int patience, bottom = 1;
 static bool back;
-static retro_time_t select_since;    /* 0: not held, or already used */
-static bool select_done;             /* this press is over for Simu: another button came along, or it has opened the save states */
+static retro_time_t select_since;    /* 0: not held */
+static bool select_held;             /* long enough, during a game */
 static int diamonds;                 /* games completed since the start; the newest one: */
 static unsigned diamond_id;
 static char diamond_title[256];
@@ -77,6 +77,10 @@ static uint32_t shot_mask;           /* the buttons that take a screenshot toget
 static bool shot_done;               /* this press has taken one already */
 static uint32_t rec_mask;            /* the same for starting and stopping a video (simu_rec.c) */
 static bool rec_done;
+static uint32_t menu_mask;           /* for opening and closing the menu */
+static bool menu_done;
+static uint32_t states_mask;         /* for going straight to the save states */
+static bool states_done;
 static int rec_fails;                /* how often that didn't work */
 extern bool simu_rec_on(void), simu_rec_toggle(void);
 extern int simu_rec_session(void);
@@ -249,6 +253,8 @@ static void build(buf_t *b, retro_time_t now)
       num(b, "rec", simu_rec_session());
    if (rec_fails)
       num(b, "recFails", rec_fails);
+   if (select_held)
+      num(b, "held", 1);
    if (win_count)
    {
       int i;
@@ -417,37 +423,39 @@ static void look_for_shot(const input_bits_t *held)
       simu_shot("");
 }
 
-/* All buttons, as RetroArch has just read them. Select held down alone during a game leads straight to its save states; a press stays the game's. */
-void simu_buttons(const input_bits_t *held)
+static void open_states(void)
+{
+   command_event(CMD_EVENT_MENU_TOGGLE, NULL);
+   if (alive())
+   {
+      strlcpy(way, msg_hash_to_str(MENU_ENUM_LABEL_SAVESTATE_LIST), sizeof(way));
+      patience = 0;
+   }
+}
+
+/* All buttons, as RetroArch has just read them; the game gets them all the same. True: the menu is to open or close, which RetroArch does the way it does for its own buttons. */
+bool simu_buttons(const input_bits_t *held)
 {
    retro_time_t now = cpu_features_get_time_usec();
-   unsigned i;
+   bool shown       = false;
+   bool menu        = pressed(menu_mask, &menu_done, held) && playing();
    look_for_shot(held);
-   if (!BIT256_GET_PTR(held, RETRO_DEVICE_ID_JOYPAD_SELECT))
-   {
+   if (pressed(states_mask, &states_done, held) && !alive() && playing())
+      open_states();
+   if (!BIT256_GET_PTR(held, RETRO_DEVICE_ID_JOYPAD_SELECT) || alive() || !playing())
       select_since = 0;
-      select_done  = false;
-      return;
-   }
-   for (i = 0; i <= RETRO_DEVICE_ID_JOYPAD_R3; i++)
-      if (i != RETRO_DEVICE_ID_JOYPAD_SELECT && BIT256_GET_PTR(held, i))
-         select_done = true;
-   if (alive() || !playing())
-      select_done = true;
-   if (select_done)
-      return;
-   if (!select_since)
-      select_since = now;
-   else if (now - select_since > HOLD_US)
+   else
    {
-      select_done = true;
-      command_event(CMD_EVENT_MENU_TOGGLE, NULL);
-      if (alive())
-      {
-         strlcpy(way, msg_hash_to_str(MENU_ENUM_LABEL_SAVESTATE_LIST), sizeof(way));
-         patience = 0;
-      }
+      if (!select_since)
+         select_since = now;
+      shown = now - select_since > HOLD_US;
    }
+   if (shown != select_held)
+   {
+      select_held = shown;
+      dirty       = true;
+   }
+   return menu;
 }
 
 /* Android's own Back. It comes while the buttons are being read, so it waits for the next frame. */
@@ -711,6 +719,7 @@ JNIEXPORT void JNICALL Java_com_simu_app_Retro_remap(JNIEnv *env, jobject self, 
 /* Before RetroArch starts: the buttons that take a screenshot, and where pictures of achievements go. */
 JNIEXPORT void JNICALL Java_com_simu_app_Retro_shot(JNIEnv *env, jobject self, jint mask) { shot_mask = (uint32_t)mask; }
 JNIEXPORT void JNICALL Java_com_simu_app_Retro_rec(JNIEnv *env, jobject self, jint mask) { rec_mask = (uint32_t)mask; }
+JNIEXPORT void JNICALL Java_com_simu_app_Retro_keys(JNIEnv *env, jobject self, jint menu, jint states) { menu_mask = (uint32_t)menu; states_mask = (uint32_t)states; }
 JNIEXPORT void JNICALL Java_com_simu_app_Retro_won(JNIEnv *env, jobject self, jbyteArray path)
 {
    jsize n = (*env)->GetArrayLength(env, path);
