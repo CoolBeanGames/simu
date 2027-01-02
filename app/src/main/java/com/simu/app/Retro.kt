@@ -37,6 +37,8 @@ object Retro {
     external fun won(dir: ByteArray)
     /** The buttons that start and stop a recording; before it starts. */
     external fun rec(mask: Int)
+    /** Those that open and close the quick menu, and that open the save states; before it starts. */
+    external fun keys(menu: Int, states: Int)
     /** For Recorder, on its thread: waits for 1 a picture, 2 sound, 3 both; -1 when it is over. */
     external fun recWait(number: Int, ms: Int): Int
     external fun recSize(): IntArray
@@ -89,6 +91,8 @@ data class RetroPage(
     val won: List<Win> = emptyList(), val shots: Int = 0, val shot: String = "",
     /** The number of the recording that runs, or 0; how often one couldn't start. */
     val rec: Int = 0, val recFails: Int = 0,
+    /** Select is held during the game. */
+    val held: Boolean = false,
 ) {
     companion object {
         fun of(json: String): RetroPage {
@@ -102,7 +106,7 @@ data class RetroPage(
                 o.optString("states"), if (o.has("slot")) o.getInt("slot") else null, on("slots"),
                 o.optJSONArray("pad")?.let { p -> List(p.length()) { p.getString(it) } }.orEmpty(),
                 o.optInt("diamond"), o.optInt("diamondId"), o.optString("diamondTitle"),
-                o.optJSONArray("won")?.objects()?.map(Win::of).orEmpty(), o.optInt("shots"), o.optString("shot"), o.optInt("rec"), o.optInt("recFails"),
+                o.optJSONArray("won")?.objects()?.map(Win::of).orEmpty(), o.optInt("shots"), o.optString("shot"), o.optInt("rec"), o.optInt("recFails"), on("held"),
             )
         }
     }
@@ -252,7 +256,7 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
     }
 
     /** RetroArch's files about gamepads: which key of which one is which button. */
-    fun gamepads(): List<List<String>> { runCatching { unpack() }; return File(home, "autoconfig/android").listFiles().orEmpty().filter { it.extension == "cfg" }.mapNotNull { runCatching { it.readLines() }.getOrNull() } }
+    fun gamepads(): List<List<String>> { runCatching { unpack() }; return gamepads(home) }
 
     /** RetroArch's settings are the person's. Simu sets the first values, and always only what holds the two together. */
     @Synchronized fun configure(system: String = "") {
@@ -283,11 +287,12 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
             set["log_verbosity"] = "true"
             set["libretro_directory"] = coreDir.path + "/"
             set["quit_on_close_content"] = "1"                  // closing a game comes back to Simu
-            set["input_menu_toggle_gamepad_combo"] = "4"        // Start and Select together
             set["input_overlay_hide_when_gamepad_connected"] = "true"
             audio.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()?.let { set["audio_out_rate"] = "$it" }
             audio.getProperty(AudioManager.PROPERTY_OUTPUT_FRAMES_PER_BUFFER)?.toIntOrNull()?.let { set["audio_block_frames"] = "$it" }
         }
+        // Start and Select together were RetroArch's own way to its menu. Simu listens for that itself now (HotKey.MENU); both would open and close it at once. Another one that the person chose stays.
+        if (first || read(f.readLines(), "input_menu_toggle_gamepad_combo") == "4") set["input_menu_toggle_gamepad_combo"] = "0"
         // Once, also for those who had RetroArch in Simu before: a picture with every save state. After that the switch in RetroArch's settings counts.
         val pictures = store.settings[SHOTS].isEmpty()
         if (pictures) set["savestate_thumbnail_enable"] = "true"
@@ -337,6 +342,7 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
             DOLPHIN to CoreFiles("https://buildbot.libretro.com/assets/system/Dolphin.zip", "dolphin-emu/Sys/codehandler.bin"),
         )
 
+        fun gamepads(home: File): List<List<String>> = File(home, "autoconfig/android").listFiles().orEmpty().filter { it.extension == "cfg" }.mapNotNull { runCatching { it.readLines() }.getOrNull() }
         fun read(lines: List<String>, key: String) = lines.firstOrNull { it.substringBefore('=').trim() == key }?.substringAfter('=')?.trim()?.trim('"').orEmpty()
 
         /** Lines of a RetroArch config with some values changed; the order and everything else stays. */

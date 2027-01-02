@@ -77,8 +77,8 @@ EDITS = [
     ("tasks/task_screenshot.c", "   if (    !(state->flags & SS_TASK_FLAG_SILENCE)\n         && (state->flags & SS_TASK_FLAG_WIDGETS_READY))\n", "   if (false)\n"),
     ("tasks/task_screenshot.c", "         if (!savestate & settings->bools.notification_show_screenshot)\n", "         if (false)\n"),
     ("cheevos/cheevos.c", "/* end hooks */\n", "void simu_hash_hooks(void) { rc_hash_reset_cdreader_hooks(); }\n\n/* end hooks */\n"),
-    ("runloop.c", "   input_driver_collect_system_input(input_st, settings, &current_bits);\n", "   input_driver_collect_system_input(input_st, settings, &current_bits);\n   simu_buttons(&current_bits);\n"),
-    ("runloop.c", "extern enum menu_action simu_action(enum menu_action action);\nstatic enum", "extern void simu_buttons(const input_bits_t *held);\nextern enum menu_action simu_action(enum menu_action action);\nstatic enum"),
+    ("runloop.c", "   input_driver_collect_system_input(input_st, settings, &current_bits);\n", "   input_driver_collect_system_input(input_st, settings, &current_bits);\n   if (simu_buttons(&current_bits))\n      BIT256_SET(current_bits, RARCH_MENU_TOGGLE);\n"),
+    ("runloop.c", "extern enum menu_action simu_action(enum menu_action action);\nstatic enum", "extern bool simu_buttons(const input_bits_t *held);\nextern enum menu_action simu_action(enum menu_action action);\nstatic enum"),
     # Simu's button setups: the one for a game goes before everything, the one for a console before RetroArch's own for a folder or core.
     ("configuration.c", "\nbool config_load_remap(const char *directory_input_remapping,", "\nextern bool simu_remap(int which);\nbool config_load_remap(const char *directory_input_remapping,"),
     ("configuration.c", "      /* If a game remap file exists, load it. */\n", "      if (simu_remap(0))\n         return true;\n      /* If a game remap file exists, load it. */\n"),

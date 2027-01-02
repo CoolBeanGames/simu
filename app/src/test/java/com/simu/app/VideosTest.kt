@@ -57,7 +57,10 @@ class VideosTest : UiTest() {
     }
 
     @Test fun theButtonsDontMeetThoseForScreenshots() {
-        assertEquals(setOf(2, 10), RecButtons.of("", "")); assertEquals(setOf(2, 12), RecButtons.of("", "2+10")); assertEquals(setOf(8), RecButtons.of("8", "")); assertTrue(RecButtons.of("off", "").isEmpty())
+        fun of(vararg x: Pair<HotKey, String>) = HotKey.of { k -> x.firstOrNull { it.first.key == k }?.second.orEmpty() }
+        assertEquals(listOf(setOf(2, 11), setOf(2, 10), setOf(2, 3), setOf(2, 9)), of().values.toList()); assertEquals(setOf(2, 12), of(HotKey.SHOT to "2+10")[HotKey.REC]); assertEquals(setOf(8), of(HotKey.REC to "8")[HotKey.REC]); assertTrue(of(HotKey.REC to "off")[HotKey.REC]!!.isEmpty())
+        // Whatever was chosen for one before, none of the others is the same.
+        for (one in listOf("3", "9", "2+9", "2+3", "2+12", "10", "13+9", "off")) of(HotKey.SHOT to one).let { m -> for (x in HotKey.entries) { assertTrue("$one $x", x == HotKey.SHOT || m[x]!!.isNotEmpty()); for (y in HotKey.entries) if (x != y) assertFalse("$one: $x $y", RecButtons.clash(m[x]!!, m[y]!!)) } }
         assertTrue(RecButtons.clash(setOf(2), setOf(2, 11))); assertFalse(RecButtons.clash(setOf(2, 10), setOf(2, 11))); assertFalse(RecButtons.clash(emptySet(), setOf(2)))
     }
 

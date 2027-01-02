@@ -15,19 +15,12 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** The buttons that start and stop a recording in a game, held together, like ShotButtons. */
+/** The buttons that start and stop a recording in a game, like ShotButtons. */
 object RecButtons {
     const val KEY = "rec.buttons"
-    /** Select and the left shoulder; the left trigger when screenshots have those already. */
-    val NORMAL = setOf(2, 10)
-    private val OTHER = setOf(2, 12)
-    fun of(rec: String, shot: String): Set<Int> = if (rec.isNotEmpty()) ShotButtons.of(rec) else if (clash(NORMAL, ShotButtons.of(shot))) OTHER else NORMAL
-    fun of(s: Settings) = of(s[KEY], s[ShotButtons.KEY])
     /** One press would do both. */
     fun clash(a: Set<Int>, b: Set<Int>) = a.isNotEmpty() && b.isNotEmpty() && (a.containsAll(b) || b.containsAll(a))
 }
-
-fun recItem(a: MainActivity) = Item("Video button", "Starts and stops a recording in games that run inside Simu", ShotButtons.names(RecButtons.of(a.app.store.settings), a.pad.value.names)) { chooseButtons(a, true) }
 
 /** What was recorded in games: Simu/videos, a folder for each console. */
 class Videos(private val ctx: Context, private val store: Store, private val dir: File, private val busy: () -> Boolean) {
@@ -62,7 +55,7 @@ fun videoMenu(a: MainActivity, s: Shot) {
         Item("Share", "With any app on this device") { hand(a, s, null) },
         Item("Delete", "Removes the video from this device") { a.nav.ask = Choose("Delete this video?", "It can't be undone. What you uploaded stays.", Icons.Default.Warning, listOf(Item("Cancel") {}, Item("Delete") { a.app.store.scope.launch { if (!a.app.shots.delete(s)) a.app.store.say("The video couldn't be deleted.") } })) },
         head("In games"),
-        recItem(a),
+        hotItem(a, HotKey.REC),
     ))
 }
 
