@@ -49,6 +49,7 @@ import java.util.Date
     is PersonPage -> PersonView(a, p)
     is PeoplePage -> PeopleView(a, p)
     is FeedPage -> FeedView(a, p)
+    is ReviewsPage -> ReviewsView(a, p)
     is PostPage -> PostView(a, p)
     is ShotsPage, is ShotPage -> ShotsView(a, p)
     is ArtPage -> ArtView(a, p)
@@ -191,6 +192,7 @@ private val icons = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
     val marks by app.ra.marks.collectAsStateWithLifecycle()
     val play = s.games[g.id]
     val buttons by app.buttons.version.collectAsStateWithLifecycle()
+    val reviews by app.reviews.version.collectAsStateWithLifecycle()
     Over(a.nav, g)
     val songs by app.songs.version.collectAsStateWithLifecycle()
     val items = listOfNotNull(
@@ -198,6 +200,7 @@ private val icons = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
         ra?.let { Item("Achievements", it.title, "${it.have} of ${it.total}") { a.nav.open(RaPage(it.id, g)) } },
         ra?.takeIf { !it.fits }?.let { Item("This version can't earn achievements", "RetroAchievements supports other files of this game. Select to see which", "!") { unfit(a, g, it.id) } },
         ra?.takeIf { it.fits && app.emulators.chosen(g) == Ps2.CORE }?.let { Item("No achievements with ARMSX2 yet", "It doesn't show Simu the game's memory. ${if (app.emulators.find(Emulators.NETHERSX2) != null) "NetherSX2 and LRPS2 can" else "LRPS2 can"}: choose one under “Play with”", "!") { a.nav.open(ListPage("core:${g.id}")) } },
+        remember(g.id, reviews) { reviewItem(a, g) },
         Item("Play with", if (settings["core:${g.id}"] == null) "Same as the other ${sys.name} games" else "Only for this game", coreName(app.emulators.chosen(g))) { a.nav.open(ListPage("core:${g.id}")) },
         remember(settings, buttons) { buttonsItem(a, sys, g) },
         if (g.system in Cards.SYSTEMS) Item("Memory cards", "What is saved on them, slots and backup") { a.nav.open(ListPage("cards")) } else null,
@@ -578,6 +581,7 @@ private fun apps(a: MainActivity, sys: GameSystem): List<Item> = a.app.run {
                         val posts = settings[Posts.KEY] == "1"
                         add(toggle("Post what I play and earn", if (posts && noPosts) "Sink Accounts doesn't take your posts right now. They wait on this device" else if (late) "Some of your posts couldn't move to Sink Accounts for days. Nothing is lost, and Simu keeps trying" else "Games, achievements and Simu's trophies go to your feed, for everyone to see", posts) { app.posts.share(it) })
                         if (posts) add(toggle("Pictures of achievements", "A screenshot of each moment, all in one picture, in the post about them", settings[Wins.PICTURES] == "1") { app.wins.choose(it); app.share() })
+                        add(toggle("Offer a review after a game", "Once for each game, after you have played it for an hour", settings[Reviews.ASK] != "0") { app.store.settings[Reviews.ASK] = if (it) "1" else "0" })
                         add(Item("Your feed", "What others see. You can delete Simu's posts there") { a.nav.open(PersonPage(me.handle)) })
                         add(Item("Sign out") { confirm("Sign out?", "Your games and history stay on this device.", "Sign out") { app.account.signOut() } })
                     }

@@ -210,6 +210,7 @@ class MainActivity : ComponentActivity() {
         app.emulators.refresh()
         app.resumed()
         still()
+        offerReview(this)
     }
 
     /** Home was pressed during a game, and now Simu is opened again: the game waits behind it. */

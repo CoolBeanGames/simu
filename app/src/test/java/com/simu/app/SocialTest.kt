@@ -353,5 +353,50 @@ class SocialTest : UiTest() {
         assertEquals("Hi Name and The Show\nquote it", plainPost("# Hi ![Name] and [The Show](https://x.org/a)\n> `quote` it")); assertEquals("my__name 2 * 3 [", plainPost("my__name 2 * 3 ["))
         assertEquals("just now", ago(5, 6)); assertEquals("3 h ago", ago(0, 3 * 3600_000L + 5))
     }
+
+    @Test fun reviewsOfGames() {
+        val h = "rev$id"; load(); store.settings[NowPlaying.KEY] = "0"; store.settings[Posts.KEY] = "0"; val g = store.library.value.byId["snes/Chrono Trigger (USA).sfc"]!!; val r = a.app.reviews
+        val game = "chronotrigger"; assertEquals(game, r.key(g)); val left = android.view.KeyEvent.KEYCODE_DPAD_LEFT; val right = android.view.KeyEvent.KEYCODE_DPAD_RIGHT
+        fun doc(n: String) = accounts.get(null, "posts/$n")
+        fun review(u: String, n: Int, words: String, at: Long, title: String = "Chrono Trigger (Europe)", tail: String = "") = has("demo-accounts", "posts/$u-review-$game$tail", JSONObject().put("user", u).put("text", reviewText(n, title, words)).put("at", at).put("app", "simu").put("kind", "review").put("title", title).put("detail", "Nintendo DS").put("stars", n).put("game", game))
+        fun mineOf(rs: List<Review>) = rs.filter { it.user.endsWith(id) }
+        // Without an account: everything can be read, writing leads to the sign-in.
+        review("ann$id", 2, "Too long", 1000); review("bob$id", 5, "The older one", 1000); review("bob$id", 4, "Play it", 2000, tail = "-2"); review("gone$id", 1, "nobody sees this", 3000)
+        assertEquals("the newest of each, and nobody who left", listOf("Play it", "Too long"), mineOf(social.reviews(game)).map { it.words }); assertEquals("Bob $id", mineOf(social.reviews(game))[0].name)
+        ui.runOnUiThread { writeReview(a, g) }; waitText("Sign in first"); press(B); signIn(h); ui.runOnUiThread { a.nav.ask = null; a.nav.pages.clear() }
+        // With the gamepad: stars, a last look with words, and only then it is public.
+        ui.runOnUiThread { a.nav.open(ReviewsPage(g)) }; waitText("Write a review"); waitText("Too long"); press(A); waitText("How many stars?"); press(A); assertTrue("no stars chosen yet", a.nav.ask is Stars); press(right, right, right, right, right, right, left); shot("150-stars"); press(A); waitText("Post your review?"); waitText("Everyone can read it"); shot("151-last-look"); assertNull(doc("$h-review-$game")); assertNull(r.mine(game))
+        press(down, A); ui.onNodeWithTag("text").performTextInput("A classic"); press(KeyEventStart); waitText("“A classic”"); press(A); ui.waitUntil(15_000) { r.mine(game)?.sent == true }
+        doc("$h-review-$game")!!.fields.let { assertEquals("★★★★☆ Chrono Trigger\n\nA classic", it.getString("text")); assertEquals(4, it.getInt("stars")); assertEquals("Super Nintendo", it.getString("detail")); assertEquals("review", it.getString("kind")); assertEquals(game, it.getString("game")); assertEquals("simu", it.getString("app")) }
+        waitText("Change your review"); shot("152-reviews"); assertEquals(listOf("A classic", "Play it", "Too long"), mineOf(r.with(game, r.all(game))).map { it.words })
+        assertTrue("in the feed, with its console", social.feed(h).single().let { it.text.startsWith("★★★★☆ Chrono Trigger") && it.on == "Super Nintendo" }); assertTrue("not in Simu's own project", Firebase("demo-own", "fake", emulator = true).get(null, "posts/$h-review-$game") == null)
+        // Changed: the same post, with its old date.
+        val at = doc("$h-review-$game")!!.fields.getLong("at"); runBlocking { r.write(g, 5, "")!!.join() }; doc("$h-review-$game")!!.fields.let { assertEquals("★★★★★ Chrono Trigger", it.getString("text")); assertEquals(at, it.getLong("at")) }
+        // Changed on another device.
+        has("demo-accounts", "posts/$h-review-$game", JSONObject().put("stars", 3).put("text", reviewText(3, "Chrono Trigger", "From the tablet"))); assertEquals(listOf("From the tablet", "Play it", "Too long"), mineOf(r.with(game, r.all(game))).map { it.words })
+        // Someone blocked is neither shown nor counted, and neither is what staff deleted.
+        staffDid("ann$id", "posts" to JSONArray().put("review-$game")); has("demo-accounts", "blocks/$h", JSONObject().put("user", h).put("items", JSONArray().put("bob$id"))); social.open(true); ui.waitUntil(10_000) { mineOf(social.reviews(game)).map { it.user } == listOf(h) }
+        // Deleted: gone everywhere. A new one gets another id, because the old one stays hidden for good.
+        runBlocking { r.delete(game)!!.join() }; assertNull(r.mine(game)); ui.waitUntil(10_000) { doc("$h-review-$game") == null }; assertTrue(mineOf(r.with(game, r.all(game))).isEmpty())
+        runBlocking { r.write(g, 1, "Changed my mind")!!.join() }; assertNotNull(doc("$h-review-$game-2")); assertEquals("review-$game-2", r.mine(game)!!.id)
+        // Banned: it stays on the device and is sent when that is over.
+        staffDid(h, "banned" to true); runBlocking { r.write(g, 2, "While banned")!!.join() }; assertTrue(r.refused.value); assertFalse(r.mine(game)!!.sent); assertNull("not tried all the time", r.due()); assertEquals(1, doc("$h-review-$game-2")!!.fields.getInt("stars"))
+        staffDid(h, "banned" to false); runBlocking { r.sync().join() }; assertTrue(r.mine(game)!!.sent); assertEquals(2, doc("$h-review-$game-2")!!.fields.getInt("stars"))
+    }
+
+    /** Offline it is kept, and sent later. After a game it is offered once. */
+    @Test fun aReviewWaitsAndIsOfferedOnce() {
+        val h = "off$id"; load(); store.settings[NowPlaying.KEY] = "0"; store.settings[Posts.KEY] = "0"; signIn(h); val g = store.library.value.byId["snes/Chrono Trigger (USA).sfc"]!!; val e = store.library.value.byId["snes/EarthBound (USA).sfc"]!!; val m = store.library.value.byId["arcade/mslug.zip"]!!
+        val off = Reviews(a.app, store, a.app.account, social, a.app.posts, Firebase("demo-accounts", "fake", emulator = true, port = 1), a.app.art::nameOf); val r = a.app.reviews
+        runBlocking { off.write(g, 4, "On the train")!!.join() }; assertFalse(r.mine("chronotrigger")!!.sent); assertFalse(off.refused.value); assertNotNull(r.due())
+        runBlocking { r.sync().join() }; assertTrue(r.mine("chronotrigger")!!.sent); assertNull(r.due()); assertEquals("On the train", reviewWords(accounts.get(null, "posts/$h-review-chronotrigger")!!.fields.getString("text")))
+        // Never sent and deleted again: nothing is left of it.
+        assertNotNull("arcade games have their real name", r.key(m)); assertNotEquals("mslug", r.key(m)); val x = Reviews(a.app, store, a.app.account, social, a.app.posts, Firebase("demo-accounts", "fake", emulator = true, port = 1), { null }); assertNull("a file name that says nothing", x.key(m))
+        // Played for a while: once for each game, and one a day.
+        fun played(z: Game, s: Long) { store.change { it.played(store.device, z.id, s, System.currentTimeMillis(), started = false) }; r.played(z, s) }
+        played(g, 5000); assertNull("has one", r.after); played(e, 1500); assertNull("not long enough", r.after); played(e, 3000); assertEquals(e, r.after)
+        ui.runOnUiThread { a.nav.pages.clear(); a.nav.ask = null; offerReview(a) }; waitText("How do you like it?"); shot("153-after-a-game"); press(down, A); assertNull(a.nav.ask); assertNull(r.after)
+        played(e, 9000); assertNull("asked once", r.after); played(m, 9000); assertNull("one a day", r.after); store.settings["review.last"] = ""; played(m, 9000); assertEquals(m, r.after); ui.runOnUiThread { offerReview(a) }; press(down, down, A); assertEquals("0", store.settings[Reviews.ASK])
+    }
 }
 private const val KeyEventStart = android.view.KeyEvent.KEYCODE_BUTTON_START

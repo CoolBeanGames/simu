@@ -56,6 +56,7 @@ fun gameMenu(a: MainActivity, g: Game) {
     a.nav.ask = Choose(g.title, "", Icons.Default.SportsEsports, items = listOfNotNull(
         achievementsItem(a, g),
         Item("Details", "Emulator, artwork and file") { a.nav.open(GamePage(g)) },
+        reviewItem(a, g),
         buttonsItem(a, Systems[g.system]!!, g),
         discs?.let { d -> if (d.size > 1) Item("Generate playlist", "Puts ${d.size} discs behind one entry and hides them") { makePlaylists(a, listOf(d)) } else Item("Generate playlist", "No other disc of this game was found") },
         if (g.file.extension.equals("m3u", true)) Item("Remove playlist", "Shows the discs one by one again") { removePlaylist(a, g) } else null,
@@ -111,7 +112,7 @@ fun simuMenu(a: MainActivity) {
 }
 
 fun appMenu(a: MainActivity, x: AndroidApp) {
-    a.nav.ask = Choose(x.label, "", Icons.Default.Android, y = favorite(a, x), items = listOfNotNull(Item("App info") { a.app.emulators.openInfo(a, x.pkg) }, *artwork(a, x), Item("Uninstall", "Android asks you to confirm") { a.uninstall(x) }))
+    a.nav.ask = Choose(x.label, "", Icons.Default.Android, y = favorite(a, x), items = listOfNotNull(if (x.isGame) reviewItem(a, x) else null, Item("App info") { a.app.emulators.openInfo(a, x.pkg) }, *artwork(a, x), Item("Uninstall", "Android asks you to confirm") { a.uninstall(x) }))
 }
 
 // ---- Artwork ----
