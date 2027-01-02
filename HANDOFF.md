@@ -3,9 +3,12 @@
 Start here. This section says where things stand; the rest says what was decided and how it works. Everything is committed and pushed; nothing is half done.
 
 ## Where things stand (2027-01-01)
-Released: 0.23.0 (versionCode 27), commit `c0a93a6`: a screenshot button, the Screenshots panel, posts with pictures, one post for what was earned in a sitting, posts that wait for the internet, and pictures in the feed. All tests passed.
+Released: 0.24.0 (versionCode 28): PS2 games inside Simu with the ARMSX2 core, where NetherSX2 isn't installed or the core is picked. Before it 0.23.0: a screenshot button, the Screenshots panel, posts with pictures.
 
-**Never tried on a real device** (an Android emulator doesn't run on this PC): all of 0.21.0, 0.22.0 and 0.23.0. What to watch, in this order:
+The owner asked for four things on 2027-01-01, released one by one: A. PS2 inside Simu (0.24.0), B. memory cards for PS1 and PS2 with a backup in Google Drive, C. screenshots to Google Photos, D. recording videos of games. What isn't named in the line above isn't done yet.
+
+**Never tried on a real device** (an Android emulator doesn't run on this PC): all of 0.21.0 to 0.24.0. What to watch, in this order:
+0. A PS2 game inside Simu: whether ARMSX2 starts at all, how fast it is, its buttons, a save state.
 1. The screenshot button in a game, and "Screenshot saved" at the bottom right.
 2. The pictures taken at the moment of an achievement, and the one post with the grid after leaving the game.
 3. A real upload to sinkme.app. Tests only ever used the fake server.
@@ -47,7 +50,7 @@ The move of the posts (0.22.0) is done for the owner's account: both posts of `s
 - Tests draw screens without a real GPU, and pictures load a moment later, so an empty panel in `app/build/screens` isn't always a fault.
 
 ## Decisions by the owner
-- RetroArch is built into Simu since 0.11.0 and works as it does by itself, but in Simu's look; nobody leaves Simu for it. PSP games use RetroArch's PPSSPP core, also where the PPSSPP app is installed (the owner's choice; the app can still be picked under "Play with"). An installed NetherSX2 is the default for PS2. GameCube games use its Dolphin core; Simu has no Wii, on the owner's wish, and refuses Wii discs (`Emulators.isWii`).
+- RetroArch is built into Simu since 0.11.0 and works as it does by itself, but in Simu's look; nobody leaves Simu for it. PSP games use RetroArch's PPSSPP core, also where the PPSSPP app is installed (the owner's choice; the app can still be picked under "Play with"). An installed NetherSX2 is the default for PS2; without it ARMSX2 runs in Simu (since 0.24.0). That stays so until the owner has tried both. GameCube games use its Dolphin core; Simu has no Wii, on the owner's wish, and refuses Wii discs (`Emulators.isWii`).
 - The plan, one build per step: 1. RetroArch (done), 2. achievements that work fully offline, one layer for all emulators (done), 3. PSP with RetroArch's core (done), 4. Dolphin (done), 5. a "Friends" tab with the people one follows in Sink, their feeds and a search (done), 6. "now playing" in Sink Accounts (done), 7. "listening to" from Sink's music and podcast apps (done), 8. games played and achievements in the feeds of Sink and Simu (done in Simu; Sink has to read them, see `docs/SINK-PROMPT.md`).
 - Posts, comments and likes of all Sink apps live in Sink Accounts since 2027-01 (the owner's decision; prompt `PROMPT-SIMU-MOVE-POSTS.md` in the same Drive folder as the guides). Simu moved its posts in 0.22.0. Two things wait for the owner's word: no longer writing posts to `simu-sink` (after Sink has released its move), and no longer reading the old places (people who don't open an app for months have theirs there).
 - Screenshots (0.23.0): a button in games that the person can change, a Screenshots panel on the home tab, and X there posts one with "Shared a screen shot from Simu in <game>", which can be changed first. What is earned while playing is one post when the game is over, with the moments in one grid. Everything waits for the internet and keeps its real time. The feed shows the pictures of every Sink app, large, while scrolling.
@@ -90,6 +93,7 @@ From `PROMPT-IMAGES-ANY-SINK-APP.md` (same folder), for pictures in posts:
 | `Retro.kt`, `RetroActivity.kt`, `native/retroarch/simu.c` | RetroArch inside Simu: its cores and settings; its window and menu; the native side of that menu |
 | `Emulators.kt`, `GameProvider.kt` | Starting games and apps (`Standalone` = an emulator besides RetroArch); handing a file to PPSSPP |
 | `Buttons.kt` | Controls per console and per game: the setup files, what the gamepad's buttons are to RetroArch, the page |
+| `Ps2.kt` | PS2 inside Simu: the BIOS, cue sheets for ARMSX2, what to know about each core |
 | `PspSaves.kt` | Saves and save states from the PPSSPP app to RetroArch's PPSSPP core; which game a PSP disc is |
 | `RaOffline.kt` | RetroAchievements for emulators, online and offline: the lists, the unlocks that wait, and the local server they ask |
 | `Checksums.kt`, `Genres.kt`, `Diamond.kt`, `Side.kt` | Checksums of games by RetroArch's code; genres by title; the diamond trophy and its animation; the favorites at the side |
@@ -147,6 +151,8 @@ From `PROMPT-IMAGES-ANY-SINK-APP.md` (same folder), for pictures in posts:
 - The sound of the start video fades over its last 1.5 seconds; a skip fades picture and sound before `booted()`.
 - Music never cuts: every start, stop and change goes through `Music.Voice`, which fades. In tests, let the time pass with `faded()`.
 - NetherSX2 (`xyz.aethersx2.*`) takes only `bootPath` with a document address under the tree of the folder it was given, which has to be the ps2 folder itself. Same as ES-DE does it. Simu can't check whether it was given, so it explains that once (`nether.told`). It gets the first disc of a playlist. Its saves are in its own Android/data folder: no Drive sync.
+- PS2 cores on RetroArch's server, looked at on 2027-01-01 (source, build files and the `.so`; nothing ran on a device). **ARMSX2** (`armsx2`, GPL-3.0, source `ARMSX2/ARMSX2`, folder `pcsx2-libretro`): PCSX2 for ARM64, built daily, Vulkan or OpenGL ES 3.2, 16 KB pages, built for Android 9. Its core info file says it needs a `resources` folder; on Android shaders, game database and patches are inside the `.so` (`ARMSX2_EMBED_RESOURCES`), so it only needs a BIOS. `retro_get_memory_data` gives nothing, so no RetroAchievements. Looks at no `.cue` (`Ps2.disc` gives it the `.bin`). **LRPS2** (`pcsx2`, GPL-3.0, source `libretro/parallel-ps2`): has ARM code of its own since 2026, by its README not finished, but it gives its memory, so achievements can work. **Play!**: needs no BIOS, plays far fewer games.
+- ARMSX2 keeps everything in `RetroArch/system/pcsx2`: `bios`, `memcards` (Mcd001.ps2 and Mcd002.ps2 by default), `inis/armsx2-libretro.ini`, `memcard-backups` (its own snapshots at each start). A PS2 BIOS is never shipped or linked to: `Ps2.read` checks a file the way the core does.
 - `Entry` is a game file or an Android app; art and songs only need that. Pictures: `Kind`, one file each, named by the hash of the id and `Kind.key` (a cover only by the id). An empty file means asked and not found, or removed by the person. System pictures have ids that start with "panel:".
 - No image search inside Simu: Google forbids apps on its search page and ends its API on 2027-01-01, Wikimedia refuses anonymous apps. The browser does it, and the picture comes back through `ACTION_SEND` (`ArtStore.expect` and `shared`).
 - Pages say which game is in front with `Over(nav, entry)`; `Behind` in `MainActivity.kt` does the background and the song.

@@ -164,6 +164,11 @@ class MainActivity : ComponentActivity() {
     fun pickSong(e: Entry) = pick("audio/*") { uri ->
         app.store.say(if (!app.songs.choose(e, uri)) "Android can't play that file." else if (app.store.settings.on("music", true)) "Song set for ${e.title}" else "Song set. Turn on Music in Display and controls to hear it.")
     }
+    /** Any file: its name, and how to read it. */
+    fun pickFile(use: (String, () -> java.io.InputStream) -> Unit) = pick("*/*") { uri ->
+        val name = runCatching { contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }.getOrNull() ?: uri.lastPathSegment.orEmpty()
+        use(name) { contentResolver.openInputStream(uri)!! }
+    }
     /** use answers false when it isn't a picture. */
     fun pickPicture(use: (ByteArray) -> Boolean) = pick("image/*") { uri ->
         app.store.say(if (runCatching { use(contentResolver.openInputStream(uri)!!.use { it.readBytes() }) }.getOrDefault(false)) "Picture changed" else "That picture couldn't be loaded.")
@@ -309,7 +314,8 @@ class MainActivity : ComponentActivity() {
         if (app.emulators.leaving()) { app.store.scope.launch { app.emulators.gone(); runOnUiThread { ready(g) } }; return }
         ready(g)
     }
-    private fun ready(g: Game) {
+    private fun ready(g: Game) = withBios(this, g) { fetched(g) }
+    private fun fetched(g: Game) {
         val core = app.emulators.missing(g) ?: return saves(g)
         getCore(core, g.system) { saves(g) }
     }

@@ -75,7 +75,9 @@ class Emulators(private val ctx: Context, private val store: Store, val retro: R
         } else {
             if (retro.abi == null) error("RetroArch needs a 64-bit device.")
             if (g.system == "gc" && isWii(g.file)) error("This is a Wii disc. Simu plays GameCube games only.")
-            retro.intent(g.path, with, g.title, system = g.system).putExtra(RetroLink.BUTTONS, arrayOf(buttons.file(g.id).path, buttons.file(buttons.console(g.system)).path, buttons.namesFile(with, g.system).path))
+            Ps2.problem(with)?.let { error(it) }
+            val rom = if (with == Ps2.CORE) Ps2.disc(g.file, File(ctx.filesDir, "ps2")).path else g.path
+            retro.intent(rom, with, g.title, system = g.system).putExtra(RetroLink.BUTTONS, arrayOf(buttons.file(g.id).path, buttons.file(buttons.console(g.system)).path, buttons.namesFile(with, g.system).path))
         }
     }.map { if (inside(it)) it else it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK) }
 
@@ -186,4 +188,5 @@ class Emulators(private val ctx: Context, private val store: Store, val retro: R
     }
 }
 
-fun coreName(id: String) = Emulators.ALONE.firstOrNull { it.id == id }?.let { "${it.title} (standalone)" } ?: id.replace('_', ' ')
+private val NAMES = mapOf(Ps2.CORE to "ARMSX2", Ps2.LRPS2 to "LRPS2", "play" to "Play!")
+fun coreName(id: String) = Emulators.ALONE.firstOrNull { it.id == id }?.let { "${it.title} (standalone)" } ?: NAMES[id] ?: id.replace('_', ' ')

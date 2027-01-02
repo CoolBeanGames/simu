@@ -1,6 +1,6 @@
-# Testing 0.11.0 to 0.22.0
+# Testing 0.11.0 to 0.24.0
 
-Simu updates itself: Settings, About and updates, Check for updates. It should say 0.22.0.
+Simu updates itself: Settings, About and updates, Check for updates. It should say 0.24.0.
 
 The database rules are published already. Don't publish `accounts.rules` from an older Simu: it would switch off posting for every Sink app.
 
@@ -28,6 +28,15 @@ The database rules are published already. Don't publish `accounts.rules` from an
 - The first start downloads the core and its files (about 12 MB).
 - Your phone is on the low side for GameCube. If a game is slow: RetroArch's menu, Core options, Graphics, Internal Resolution 1x, and Shader Compilation "Async (Skip Rendering)".
 - A Wii disc gives a message instead of starting.
+
+## PS2 inside Simu (0.24.0)
+Never tried on a phone. NetherSX2 stays as it is and stays the default while it is installed.
+- Pick one PS2 game, Start, Details, Play with, ARMSX2. Start it: the core is downloaded once (14 MB).
+- Simu asks for a PS2 BIOS. Choose the file of your own console. NetherSX2's copy can't be read, so you need the original file.
+- Does the game start? How fast is it, and does the phone get hot? Too slow: menu in the game, Core Options, Internal Resolution 1x, EE Cycle Rate 75%.
+- Try the buttons and both sticks, save in the game, save a state and load it, take a screenshot, and close the game.
+- Achievements don't work with ARMSX2 yet: Simu says so on the page of the game. LRPS2 may earn them, but is less finished.
+- To go back: Play with, Same as the other games.
 
 ## Screenshots and pictures (0.23.0)
 - In a game, hold Select and press RB: "Screenshot saved" shows for a moment at the bottom right. Another button: Settings, Display and controls, Screenshot button.

@@ -134,7 +134,7 @@ class RetroFiles(private val ctx: Context, private val store: Store, private val
     private var job: Job? = null
     fun stop() { job?.cancel() }
 
-    private fun system() = File(read(runCatching { config.readLines() }.getOrDefault(emptyList()), "system_directory").takeIf { it.startsWith("/") } ?: @Suppress("DEPRECATION") "${Environment.getExternalStorageDirectory()}/RetroArch/system")
+    fun system() = File(read(runCatching { config.readLines() }.getOrDefault(emptyList()), "system_directory").takeIf { it.startsWith("/") } ?: @Suppress("DEPRECATION") "${Environment.getExternalStorageDirectory()}/RetroArch/system")
     fun lacksFiles(core: String) = FILES[core]?.let { !File(system(), it.last).exists() } ?: false
     private fun unpack(zip: File, x: CoreFiles, step: (Int) -> Unit) {
         val to = File(system(), x.last.substringBefore('/'))

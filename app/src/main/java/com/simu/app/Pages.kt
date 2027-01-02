@@ -197,6 +197,7 @@ private val icons = java.util.concurrent.ConcurrentHashMap<String, Drawable>()
         Item("Play", play?.takeIf { it.last > 0 }?.let { "Last played ${day(it.last)}" }.orEmpty()) { a.play(g) },
         ra?.let { Item("Achievements", it.title, "${it.have} of ${it.total}") { a.nav.open(RaPage(it.id, g)) } },
         ra?.takeIf { !it.fits }?.let { Item("This version can't earn achievements", "RetroAchievements supports other files of this game. Select to see which", "!") { unfit(a, g, it.id) } },
+        ra?.takeIf { it.fits && app.emulators.chosen(g) == Ps2.CORE }?.let { Item("No achievements with ARMSX2 yet", "It doesn't show Simu the game's memory. ${if (app.emulators.find(Emulators.NETHERSX2) != null) "NetherSX2 and LRPS2 can" else "LRPS2 can"}: choose one under “Play with”", "!") { a.nav.open(ListPage("core:${g.id}")) } },
         Item("Play with", if (settings["core:${g.id}"] == null) "Same as the other ${sys.name} games" else "Only for this game", coreName(app.emulators.chosen(g))) { a.nav.open(ListPage("core:${g.id}")) },
         remember(settings, buttons) { buttonsItem(a, sys, g) },
         Item("Artwork", "Cover, screenshot, logo and square picture") { changeArt(a, g) },
@@ -315,7 +316,7 @@ private fun core(a: MainActivity, id: String): Pair<String, List<Item>> {
         app.emulators.options(sys).map { c ->
             val own = Emulators.ALONE.firstOrNull { it.id == c }
             val there = if (own != null) app.emulators.find(own) != null else c in have
-            Item(coreName(c), when (there) { true -> "Installed"; false -> if (own != null) "Not installed" else "Downloaded when a game first needs it" }, if (now == c) "✓" else "") { pick(c) }
+            Item(coreName(c), when (there) { true -> "Installed"; false -> if (own != null) "Not installed" else "Downloaded when a game first needs it" } + aboutCore(c).let { if (it.isEmpty()) "" else ". $it" }, if (now == c) "✓" else "") { pick(c) }
         } + if (isSystem) apps(a, sys) else emptyList()
 }
 
@@ -325,6 +326,7 @@ private fun apps(a: MainActivity, sys: GameSystem): List<Item> = a.app.run {
     if (own.isEmpty()) return emptyList()
     listOf(head("Apps")) + own.map { x -> val s = emulators.find(x); Item(x.title, s ?: x.about, if (s != null) "Installed" else "") { if (s == null) a.browse(x.site) else emulators.openInfo(a, s) } } + listOfNotNull(
         if (sys.id == "ps2" && emulators.find(Emulators.NETHERSX2) != null) Item("Games folder for NetherSX2", netherHelp(store.library.value.bySystem["ps2"]?.firstOrNull()?.let(Emulators::folder) ?: "${store.settings["root"].ifEmpty { "Your games folder" }}/ps2")) { emulators.open(a, emulators.find(Emulators.NETHERSX2)!!) } else null,
+        if (sys.id == "ps2") Item("PS2 BIOS", "From your own console. Games inside Simu need it, NetherSX2 has its own") { showBios(a) } else null,
         if (sys.id == "psp") Item("Bring saves from the PPSSPP app", "Saves and save states. Newer ones win, and nothing is deleted") { if (emulators.running() != null) store.say("Close the game that is running first.") else bringSaves(a, null, null) {} } else null,
     )
 }
