@@ -148,7 +148,7 @@ class SaveHistory(private val dir: File, private val newest: Int, private val fi
             if (s != null && s.files.isNotEmpty() && (safe == null || s.files.size != safe.files.size || s.files.any { (r, f) -> safe.files.none { it.rel == r && it.size == f.length() && it.sum == sum(f.inputStream()) } })) throw IOException("The save that is here couldn't be kept first. Is there enough space?")
         }
         val whole = files[0].rel.isEmpty()
-        val tmp = File(to.parentFile, ".simu-${to.name}"); val old = File(to.parentFile, ".simu-old-${to.name}")
+        val tmp = File(to.parentFile, ".simu-${to.name}"); val old = File(to.parentFile, "${SavePlaces.OLD}${to.name}")
         tmp.deleteRecursively()
         try {
             for (p in files) {

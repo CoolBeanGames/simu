@@ -193,6 +193,7 @@ open class App : Application() {
     lateinit var psp: PspSaves
     lateinit var cards: Cards
     lateinit var cardBackup: CardBackup
+    lateinit var backups: Backups
     val accountsReady get() = BuildConfig.GOOGLE_CLIENT.isNotEmpty() && BuildConfig.OWN_KEY.isNotEmpty()
 
     /** Tests replace these. */
@@ -226,6 +227,7 @@ open class App : Application() {
         cards = Cards(this, store, emulators.retro, emulators::busy)
         cardBackup = CardBackup(this, store, cards, ::backupPlace)
         drive = DriveSync(this, store, http)
+        backups = Backups(this, cards, SavePlaces(store, emulators.retro, cards), emulators::busy)
         val (a, o) = projects()
         account = AccountStore(this, store, a, o)
         social = Social(this, account, a, sinkApps() + SinkApp("simu", "Simu", o))
@@ -239,7 +241,7 @@ open class App : Application() {
         emulators.onOutside = wins::outside
         diamonds.onNew = posts::diamond
         store.onPlayed = { id, seconds -> entry(id)?.let { posts.played(it, seconds) }; posts.sync() }
-        store.onSession = { playing.sync() }
+        store.onSession = { playing.sync(); if (store.settings["session"].isNotEmpty() && backups.saves.on) BackupJob.plan(this) }
         updater = Updater(this, ::download)
         music = Music(this, store)
         songs = Songs(this)
@@ -309,7 +311,7 @@ open class App : Application() {
         if (emulators.running() != null) return      // its game goes on
         emulators.retro.adopt()
         val played = emulators.ended()
-        store.scope.launch { if (hasFiles(this@App)) { photos.run(); cards.played(); videos.finish(); cardBackup.run() } }
+        store.scope.launch { if (hasFiles(this@App)) { photos.run(); cards.played(); videos.finish(); if (!backups.saves.on) cardBackup.run(); if (backups.run()) BackupJob.plan(this@App) else BackupJob.stop(this@App) } }
         val now = System.currentTimeMillis()
         if (!played && now - refreshed < 10 * 60_000) return
         refreshed = now

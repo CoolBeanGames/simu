@@ -47,7 +47,11 @@ class SavePlaces(private val store: Store, private val retro: RetroFiles, privat
     }
     private fun inPsp(root: File, d: File) = d.name == "PSP" && d.relativeTo(root).path.count { it == File.separatorChar } <= 1
     /** PSP: a folder for each save, which only belongs together. */
-    private fun ArrayList<Save>.folders(from: File, key: String) { for (d in from.listFiles().orEmpty()) if (d.isDirectory && !d.name.startsWith(".")) all(d).takeIf { it.isNotEmpty() }?.let { add(Save("$key/${d.name}", Psp.saveTitle(d) ?: d.name, "psp", d, it)) } }
+    private fun ArrayList<Save>.folders(from: File, key: String) {
+        // Simu was closed in the middle of putting a save back: the one of before returns.
+        for (d in from.listFiles { f -> f.name.startsWith(OLD) }.orEmpty()) File(from, d.name.removePrefix(OLD)).let { if (!it.exists()) d.renameTo(it) }
+        for (d in from.listFiles().orEmpty()) if (d.isDirectory && !d.name.startsWith(".")) all(d).takeIf { it.isNotEmpty() }?.let { add(Save("$key/${d.name}", Psp.saveTitle(d) ?: d.name, "psp", d, it)) }
+    }
     private fun all(f: File) = if (f.isFile) listOf("" to f) else f.walkTopDown().filter { it.isFile && it.length() <= MAX }.map { it.relativeTo(f).invariantSeparatorsPath to it }.toList()
 
     /** A state and its picture. */
@@ -93,6 +97,7 @@ class SavePlaces(private val store: Store, private val retro: RetroFiles, privat
         const val SAVES = "saves"; const val STATES = "states"; const val CARDS = "cards"; const val PPSSPP = "ppsspp"
         private val SKIP = setOf("cache", "shadercache", "shaders", "logs", "dump", "textures", "backup")
         private val STATE = Regex("\\.state(\\d{0,3}|\\.auto)$")
+        const val OLD = ".simu-old-"
         const val MAX = 64L * 1024 * 1024
     }
 }
@@ -104,7 +109,7 @@ class SavePlaces(private val store: Store, private val retro: RetroFiles, privat
  * It has two and writes them in turns: a write that breaks off hits the older one, and the newer stays whole. Written counts only after reading it back.
  * Google Drive's app does the uploading, and Simu can't see when; so it never says more than that the file was handed over.
  */
-class SaveBackup(private val ctx: Context, private val s: Settings, private val kind: String, val history: SaveHistory, private val busy: () -> Boolean, private val place: (Uri) -> BackupPlace, home: File = ctx.filesDir) {
+class SaveBackup(private val ctx: Context, private val s: Settings, val kind: String, val history: SaveHistory, private val busy: () -> Boolean, private val place: (Uri) -> BackupPlace, home: File = ctx.filesDir) {
     data class State(val busy: Boolean = false, val problem: String? = null)
     /** The backup of another device, as it was last read. */
     class Other(val id: String, val device: String, val at: Long, val lines: Map<String, Line>)
