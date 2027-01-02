@@ -203,19 +203,20 @@ private fun post(a: MainActivity, s: Shot) {
     if (!app.posts.signedIn) { a.nav.ask = Choose("Sign in first", "Posts go to your feed in Sink. Simu needs your Sink account for that.", Icons.Default.PhotoCamera, listOf(Item("Sign in") { a.nav.open(ListPage("account")) }, Item("Cancel") {})); return }
     s.draft?.let { id -> app.pictures.state.value.drafts[id]?.let { return waiting(a, it) } }
     if (!app.pictures.open) return app.store.say("Pictures can't be added right now: the storage for them is full.")
-    confirm(a, s, Screenshots.words(s.title), s.file.path in app.pictures.state.value.posted)
+    confirm(a, s, app.drafts[s.file.path]?.text ?: Screenshots.words(s.title), s.file.path in app.pictures.state.value.posted)
 }
 
 private fun confirm(a: MainActivity, s: Shot, words: String, before: Boolean) {
+    fun edit() = write(a, s.file.path, words, { confirm(a, s, it, before) }) { confirm(a, s, it, before) }
     a.nav.ask = Choose(if (before) "Post this screenshot again?" else "Post this screenshot?", (if (words.isBlank()) "Without words" else "“$words”") + "\nEveryone can see it, in Simu and every other Sink app.", Icons.Default.PhotoCamera, listOf(
-        Item("Post it") { send(a, s, words.trim()) },
-        Item("Change the text") { write(a, words, { confirm(a, s, words, before) }) { confirm(a, s, it, before) } },
+        Item("Post it") { if (words.trim().length > a.app.pictures.room) edit() else send(a, s, words.trim()) },
+        Item("Change the text") { edit() },
         Item("Cancel") {},
     ))
 }
-/** Too long: nothing is cut off, the person shortens it. */
-private fun write(a: MainActivity, words: String, cancel: () -> Unit = {}, done: (String) -> Unit) {
-    a.nav.ask = Type("What should it say?", "", words) { t -> val over = t.trim().length - a.app.pictures.room; if (over > 0) { a.app.store.say("${plural(over, "character")} too many."); write(a, t, cancel, done) } else done(t) }
+/** What is typed is kept under this key until the post goes out. */
+private fun write(a: MainActivity, key: String, words: String, back: (String) -> Unit = {}, done: (String) -> Unit) {
+    a.nav.ask = Words("What should it say?", "Everyone can see it", words, a.app.pictures.room, "Done", keep = { a.app.drafts.keep(key, it) }, back = back, done = done)
 }
 
 private fun send(a: MainActivity, s: Shot, words: String) {
@@ -226,6 +227,7 @@ private fun send(a: MainActivity, s: Shot, words: String) {
         val now = System.currentTimeMillis()
         val own = Own("shot-${now.toString(36)}-${Posts.short(s.file.path)}", Own.PLAY, s.title, Systems[s.system]?.name ?: "Simu", now, words = words, chosen = true)
         app.pictures.add(own, Small.jpeg(b), s.file.path)
+        app.drafts.drop(s.file.path)
         app.share().join()
         app.store.say(app.pictures.outcome(own.id))
     }
@@ -237,8 +239,8 @@ private fun waiting(a: MainActivity, d: Draft) {
     fun again(words: String?) { app.store.scope.launch { app.pictures.again(d.own.id, words); app.share(online = true).join(); app.store.say(app.pictures.outcome(d.own.id)) } }
     a.nav.ask = Choose(if (d.stop.isEmpty()) "Waiting to be posted" else "Not posted", (d.stop.ifEmpty { if (d.offline) "You were offline. It goes out by itself once you're connected." else "It goes out by itself." }) + "\n" + (if (d.own.words.isBlank()) "Without words" else "“${d.own.words}”"), Icons.Default.PhotoCamera, listOf(
         Item("Try now") { again(null) },
-        Item("Change the text") { write(a, d.own.words) { again(it.trim()) } },
-        Item("Don't post it", "Removes the post. The screenshot stays") { app.store.scope.launch { app.pictures.cancel(d.own.id); app.share() } },
+        Item("Change the text") { write(a, d.own.id, app.drafts[d.own.id]?.text ?: d.own.words) { app.drafts.drop(d.own.id); again(it) } },
+        Item("Don't post it", "Removes the post. The screenshot stays") { app.store.scope.launch { app.pictures.cancel(d.own.id); app.drafts.drop(d.own.id); app.share() } },
     ))
 }
 

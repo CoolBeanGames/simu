@@ -87,7 +87,7 @@ class PictureTest : UiTest() {
         press(X); waitText("Sign in first"); ui.runOnUiThread { a.nav.ask = null }; signIn()
         press(A); waitText("Chrono Trigger"); shot("p133-large"); press(X); waitText("“Shared a screen shot from Simu in Chrono Trigger”"); shot("p134-post")
         // Other words, too long at first: nothing is cut off.
-        press(down, A); ui.onNodeWithTag("text").assertTextContains("Shared a screen shot from Simu in Chrono Trigger"); ui.onNodeWithTag("text").performTextReplacement("x".repeat(1000)); press(KeyEvent.KEYCODE_BUTTON_START); waitText("characters too many"); assertTrue(a.nav.ask is Type)
+        press(down, A); ui.onNodeWithTag("text").assertTextContains("Shared a screen shot from Simu in Chrono Trigger"); ui.onNodeWithTag("text").performTextReplacement("x".repeat(1000)); press(KeyEvent.KEYCODE_BUTTON_START); waitText("too many"); assertTrue(a.nav.ask is Words); press(B); waitText("Post this screenshot?"); press(A); assertTrue("kept, and not sent", a.nav.ask is Words); waitText("too many")
         ui.onNodeWithTag("text").performTextReplacement("The best moment"); press(KeyEvent.KEYCODE_BUTTON_START); waitText("“The best moment”"); press(A)
         ui.waitUntil(15_000) { all().isNotEmpty() }; val (id, o) = all().entries.single(); val x = images.asked.single { it.method == "POST" }; val address = "https://sinkme.app/img/$h/${x.head["x-image-id"]}.jpg"
         assertEquals("The best moment\n$address", o.getString("text")); assertEquals("simu", o.getString("app")); assertFalse("neither a game nor a trophy", o.has("kind")); assertEquals("image/jpeg", x.head["content-type"]); assertTrue(x.body.size in 1000..500_000); assertEquals(640, BitmapFactory.decodeByteArray(x.body, 0, x.body.size).width)

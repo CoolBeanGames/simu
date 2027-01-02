@@ -106,6 +106,10 @@ class Reviews(private val ctx: Context, private val store: Store, private val ac
         return if (r.id.isEmpty()) null else posts.delete("$who-${r.id}")
     }
 
+    /** Said yes once to everyone reading the reviews. Who wrote one before this was asked had said so for each. */
+    val agreed get() = me?.let { who -> who in store.settings[YES].split(' ') || read(who).isNotEmpty() } == true
+    fun agree() { me?.let { store.settings[YES] = "${store.settings[YES]} $it".trim() } }
+
     fun due(): Long? = me?.takeIf { who -> !refused.value && read(who).values.any { !it.sent } }?.let { now() + 10 * 60_000 }
 
     fun sync(): Job = store.scope.launch {
@@ -171,7 +175,7 @@ class Reviews(private val ctx: Context, private val store: Store, private val ac
     fun asked(e: Entry) { after = null; store.settings[LAST] = "${now()}"; key(e)?.let { store.settings[ASKED] = (store.settings[ASKED].split(' ').filter(String::isNotEmpty) + Posts.short(it)).distinct().takeLast(1000).joinToString(" ") } }
 
     companion object {
-        const val WORDS = 750; const val ASK = "review.ask"; private const val LAST = "review.last"; private const val ASKED = "review.asked"
+        const val WORDS = 750; const val ASK = "review.ask"; private const val YES = "review.yes"; private const val LAST = "review.last"; private const val ASKED = "review.asked"
         const val SERVER = "https://sinkme.app/api/reviews"
         val FIELDS = Posts.FIELDS + listOf("stars", "game", "app")
     }
@@ -188,21 +192,33 @@ fun reviewItem(a: MainActivity, e: Entry, all: List<Review> = emptyList()): Item
     return Item("Reviews", if (mine == null) "What people think of it, and your stars" else "Yours and everyone else's", if (all.isNotEmpty()) "★ ${average(all)} · ${all.size}" else mine?.let { stars(it.stars) }.orEmpty()) { a.nav.open(ReviewsPage(e)) }
 }
 
-/** Stars, then words, then a last look before everyone can read it. */
+/** Stars, then words, if any, and it's sent. The very first time a person says yes to everyone reading it. */
 fun writeReview(a: MainActivity, e: Entry) {
     val r = a.app.reviews; val key = r.key(e) ?: return; val title = r.title(e)!!
-    if (!a.app.posts.signedIn) { a.nav.ask = Choose("Sign in first", "Reviews are posted with your Sink account.", Icons.Default.AccountCircle, listOf(Item("Sign in with Sink") { a.nav.open(ListPage("account")) }, Item("Not now") {})); return }
-    val old = r.mine(key)
-    fun last(n: Int, words: String) {
-        fun type() { a.nav.ask = Type("A few words about it?", "If you like. Leave it empty for stars only. ${Reviews.WORDS} characters at most.", words) { last(n, it.trim().take(Reviews.WORDS)) } }
-        a.nav.ask = Choose(if (old == null) "Post your review?" else "Change your review?", "Everyone can read it, in Simu and every other Sink app.\n${stars(n)} $title\n" + if (words.isEmpty()) "Without words" else "“$words”", Icons.Default.Star, listOf(
-            Item(if (old == null) "Post it" else "Change it") { r.write(e, n, words); a.app.share(); if (a.app.net.state.value == Link.NONE) a.app.store.say("Saved. It's sent when you're online.") },
-            Item(if (words.isEmpty()) "Add words" else "Change the words") { type() },
-            Item("Change the stars") { a.nav.ask = Stars(title, n) { last(it, words) } },
-        ))
+    val me = a.app.account.state.value.me?.takeIf { a.app.posts.signedIn }?.handle
+    if (me == null) { a.nav.ask = Choose("Sign in first", "Reviews are posted with your Sink account.", Icons.Default.AccountCircle, listOf(Item("Sign in with Sink") { a.nav.open(ListPage("account")) }, Item("Not now") {})); return }
+    val old = r.mine(key); val before = old?.words.orEmpty()
+    val drafts = a.app.drafts; val at = draftOf(me, key)
+    fun send(n: Int, words: String) {
+        r.write(e, n, words); drafts.drop(at); a.app.share()
+        a.app.store.say(if (a.app.net.state.value == Link.NONE) "Saved. It's sent when you're online." else "Saved. It's being sent.")
     }
-    a.nav.ask = Stars(title, old?.stars ?: 0) { last(it, old?.words.orEmpty()) }
+    fun stars(n: Int, words: String) {
+        fun type(n: Int, words: String) {
+            fun keep(t: String) { if (t == before) drafts.drop(at) else drafts.keep(at, t, n) }
+            keep(words)
+            a.nav.ask = Words("What do you think of $title?\nLeave it empty for stars only.", "Everyone can read it", words, Reviews.WORDS, stars = n, keep = ::keep, back = { stars(n, it) }) { t ->
+                if (r.agreed) send(n, t)
+                else a.nav.ask = Choose("Share your review?", "Everyone can read your reviews, in Simu and every other Sink app. Simu asks this only once.\n${stars(n)} $title" + if (t.isEmpty()) "" else "\n“$t”", Icons.Default.Star, listOf(
+                    Item("Yes, send it") { r.agree(); send(n, t) }, Item("Go on writing") { type(n, t) }))
+            }
+        }
+        a.nav.ask = Stars(title, n, if (words.isBlank()) "" else "Your words are kept") { type(it, words) }
+    }
+    val d = drafts[at]
+    stars(d?.stars ?: old?.stars ?: 0, d?.text ?: before)
 }
+private fun draftOf(who: String, key: String) = "$who/review/$key"
 
 /** When someone comes back from a game they have played for a while. */
 fun offerReview(a: MainActivity) {
@@ -232,6 +248,7 @@ private fun average(all: List<Review>) = "%.1f".format(all.map { it.stars }.aver
     val v by r.version.collectAsStateWithLifecycle()
     val me = a.app.account.state.collectAsStateWithLifecycle().value.me?.takeIf { it.complete }?.handle
     val refused by r.refused.collectAsStateWithLifecycle()
+    val began = a.app.drafts.version.collectAsStateWithLifecycle().value.let { me != null && a.app.drafts[draftOf(me, key.orEmpty())] != null }
     var turn by remember { mutableIntStateOf(0) }
     val found by produceState<Result<List<Review>>?>(null, p, me, turn) { value = null; value = withContext(Dispatchers.IO) { runCatching { r.all(key!!) }.onFailure { Log.w("Reviews", "not loaded: ${it.javaClass.simpleName}") } } }
     val mine = remember(v, me) { key?.let(r::mine) }
@@ -239,7 +256,7 @@ private fun average(all: List<Review>) = "%.1f".format(all.map { it.stars }.aver
     val known = found?.isSuccess == true
     fun whole(x: Review) { a.nav.ask = Choose("${stars(x.stars)}  ${if (x.user == me) "You" else x.name.ifEmpty { "@${x.user}" }}", x.words.ifEmpty { x.title }, Icons.Default.Star, listOfNotNull(Item("OK", "${x.detail} · ${day(x.at)}") {}, if (x.user != me) Item("Their page", "@${x.user}") { a.nav.open(PersonPage(x.user)) } else null)) }
     val items = buildList {
-        add(if (mine == null) Item("Write a review", "1 to 5 stars, with words if you like") { writeReview(a, p.of) }
+        add(if (mine == null) Item("Write a review", if (began) "What you typed is still there" else "1 to 5 stars, with words if you like") { writeReview(a, p.of) }
             else Item("Change your review", if (mine.sent) "Everyone can read it" else if (refused) "Sink Accounts doesn't take it right now. It stays on this device" else "It's sent when you're online", stars(mine.stars)) { writeReview(a, p.of) })
         if (mine != null) add(Item("Delete your review", "In every app") { a.nav.ask = Choose("Delete your review?", "", Icons.Default.Star, listOf(Item("Delete it") { a.app.store.scope.launch { r.delete(mine.game)?.join(); a.app.share() } }, Item("Keep it") {})) })
         when {
@@ -259,7 +276,7 @@ private fun average(all: List<Review>) = "%.1f".format(all.map { it.stars }.aver
     var n by remember(ask) { mutableIntStateOf(ask.start) }
     fun done() { if (n > 0) { close(); ask.done(n) } }
     Popup("How many stars?", Icons.Default.Star, close, listOf(Pad.A to "Next", Pad.B to "Cancel")) {
-        T(ask.title, 14.sp, look.dim, lines = 2)
+        T(listOf(ask.title, ask.text).filter { it.isNotEmpty() }.joinToString(" · "), 14.sp, look.dim, lines = 2)
         OnPad { when (it) { Pad.LEFT -> { n = maxOf(1, n - 1); true }; Pad.RIGHT -> { n = minOf(5, n + 1); true }; Pad.A, Pad.START -> { done(); true }; Pad.B -> { close(); true }; else -> true } }
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
             for (i in 1..5) Icon(if (i <= n) Icons.Default.Star else Icons.Default.StarBorder, "$i", Modifier.size(52.dp).testTag("star$i").clickable { pads.heard(Pad.A); n = i }, if (i <= n) GOLD else look.dim)

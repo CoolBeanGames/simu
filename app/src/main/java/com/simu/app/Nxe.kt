@@ -458,7 +458,7 @@ class Type(val title: String, val text: String = "", val start: String = "", val
 /** Waits for a button of the gamepad: MainActivity hands it over before anything else hears it. Buttons are RetroArch's (RetroPad). */
 class Press(val title: String, val text: String = "", val skip: (() -> Unit)? = null, val heard: (Int) -> Unit) : Ask
 /** One to five stars. start: 0 for none yet. */
-class Stars(val title: String, val start: Int, val done: (Int) -> Unit) : Ask
+class Stars(val title: String, val start: Int, val text: String = "", val done: (Int) -> Unit) : Ask
 class Progress(val title: String, val icon: ImageVector, val work: StateFlow<Work?>, val stop: () -> Unit) : Ask
 
 /** The round green badge of popups and messages. */
@@ -469,24 +469,28 @@ class Progress(val title: String, val icon: ImageVector, val work: StateFlow<Wor
 
 private val BAND = listOf(Color(0xFF5D665C), Color(0xFF363D36), Color(0xFF232823))
 
-/** The one frame around all of them: a dark glass band with badge and title, the content, and the buttons. */
-@Composable fun Popup(title: String, icon: ImageVector, close: () -> Unit, hints: List<Pair<Pad, String>>, content: @Composable ColumnScope.() -> Unit) {
+/** The one frame around all of them: a dark glass band with badge and title, the content, and the buttons. short: for typing. Over a keyboard there is no height for the band, so title and buttons share one line. */
+@Composable fun Popup(title: String, icon: ImageVector, close: () -> Unit, hints: List<Pair<Pad, String>>, short: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val look = LocalLook.current
     val pads = LocalPads.current
     val show = remember { Animatable(0f) }
     LaunchedEffect(Unit) { show.animateTo(1f, spring(dampingRatio = .8f, stiffness = Spring.StiffnessMedium)) }
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .55f)).clickable(remember { MutableInteractionSource() }, null) { pads.heard(Pad.B); close() }.imePadding(), Alignment.Center) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .55f)).clickable(remember { MutableInteractionSource() }, null) { pads.heard(Pad.B); close() }.imePadding(), Alignment.Center) {
+        val tight = short && maxHeight < 240.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
         Column(
-            Modifier.padding(12.dp).widthIn(max = 520.dp).fillMaxWidth().graphicsLayer { alpha = show.value.coerceIn(0f, 1f); scaleX = .9f + .1f * show.value; scaleY = scaleX }
+            Modifier.padding(if (tight) 4.dp else 12.dp).widthIn(max = 520.dp).fillMaxWidth().graphicsLayer { alpha = show.value.coerceIn(0f, 1f); scaleX = .9f + .1f * show.value; scaleY = scaleX }
                 .clip(RoundedCornerShape(10.dp)).background(look.card.copy(alpha = 1f)).border(2.dp, Color.White.copy(alpha = .8f), RoundedCornerShape(10.dp)).clickable(remember { MutableInteractionSource() }, null) {},
         ) {
-            Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(BAND)).padding(horizontal = 14.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            if (tight) Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                T(title, 14.sp, look.text, FontWeight.SemiBold, 2, Modifier.weight(1f))
+                Hints(*hints.toTypedArray(), modifier = Modifier.weight(1.1f))
+            } else Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(BAND)).padding(horizontal = 14.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                 Badge(icon, 34.dp)
                 T(title, 19.sp, Color.White, FontWeight.Light, 2, Modifier.weight(1f))
             }
-            Box(Modifier.fillMaxWidth().height(3.dp).background(Brush.horizontalGradient(listOf(look.swirl, look.swirl.copy(alpha = .15f)))))
-            Column(Modifier.weight(1f, false).padding(start = 14.dp, end = 14.dp, top = 10.dp), Arrangement.spacedBy(8.dp), content = content)
-            Hints(*hints.toTypedArray(), modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+            if (!tight) Box(Modifier.fillMaxWidth().height(3.dp).background(Brush.horizontalGradient(listOf(look.swirl, look.swirl.copy(alpha = .15f)))))
+            Column(Modifier.weight(1f, false).padding(start = 14.dp, end = 14.dp, top = if (tight) 2.dp else 10.dp, bottom = if (tight) 10.dp else 0.dp), Arrangement.spacedBy(if (tight) 4.dp else 8.dp), content = content)
+            if (!tight) Hints(*hints.toTypedArray(), modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
         }
     }
 }
@@ -508,6 +512,7 @@ private val BAND = listOf(Color(0xFF5D665C), Color(0xFF363D36), Color(0xFF232823
             }
         }
         is Stars -> StarsAsk(ask, close)
+        is Words -> WriteView(ask, close)
         is Press -> Popup(ask.title, Icons.Default.SportsEsports, close, emptyList()) {
             // The gamepad can't close it, so it closes by itself.
             var left by remember(ask) { mutableIntStateOf(10) }
@@ -533,8 +538,9 @@ private val BAND = listOf(Color(0xFF5D665C), Color(0xFF363D36), Color(0xFF232823
         is Type -> {
             var v by remember(ask) { mutableStateOf(TextFieldValue(ask.start, TextRange(ask.start.length))) }
             fun done() { close(); ask.done(v.text) }
-            Popup(ask.title, Icons.Default.Keyboard, close, listOf(Pad.A to "Done", Pad.B to "Cancel")) {
-                if (ask.text.isNotEmpty()) T(ask.text, 13.sp, look.dim, lines = 4)
+            Popup(ask.title, Icons.Default.Keyboard, close, listOf(Pad.A to "Done", Pad.B to "Cancel"), short = true) {
+                // The field gets its height first.
+                if (ask.text.isNotEmpty()) T(ask.text, 13.sp, look.dim, lines = 4, modifier = Modifier.weight(1f, false))
                 val focus = remember { FocusRequester() }
                 OnPad { when (it) { Pad.A, Pad.START -> { done(); true }; Pad.B -> { close(); true }; else -> null } }
                 BasicTextField(
@@ -555,7 +561,7 @@ private val BAND = listOf(Color(0xFF5D665C), Color(0xFF363D36), Color(0xFF232823
     val show = remember(n) { Animatable(0f) }
     LaunchedEffect(n) { show.animateTo(1f, spring(dampingRatio = .75f, stiffness = Spring.StiffnessMediumLow)) }
     Row(
-        Modifier.align(Alignment.BottomCenter).padding(24.dp).widthIn(max = 560.dp).graphicsLayer { alpha = (show.value * 2).coerceIn(0f, 1f); scaleX = .35f + .65f * show.value; scaleY = .8f + .2f * show.value }
+        Modifier.align(Alignment.BottomCenter).imePadding().padding(24.dp).widthIn(max = 560.dp).graphicsLayer { alpha = (show.value * 2).coerceIn(0f, 1f); scaleX = .35f + .65f * show.value; scaleY = .8f + .2f * show.value }
             .clip(CircleShape).background(Brush.verticalGradient(BAND)).border(2.dp, Color.White.copy(alpha = .55f), CircleShape).padding(start = 6.dp, end = 24.dp, top = 6.dp, bottom = 6.dp),
         Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
     ) {

@@ -200,7 +200,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() { super.onPause(); app.music.hide(); app.batteries.stop() }
-    override fun onStop() { super.onStop(); booted(); if (!isChangingConfigurations) app.left() }
+    override fun onStop() { super.onStop(); app.drafts.save(); booted(); if (!isChangingConfigurations) app.left() }
 
     override fun onResume() {
         super.onResume()
@@ -285,6 +285,9 @@ class MainActivity : ComponentActivity() {
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         (nav.ask as? Press)?.let { return listen(it, e) }
         pad.value.key(e.keyCode)?.let { if (e.action == KeyEvent.ACTION_DOWN) ear.down(it) else ear.up(it) }
+        // Writing with a real keyboard: these belong to the text, and Ctrl and Enter send it.
+        if (nav.ask is Words && e.keyCode in listOf(KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN))
+            return if (e.isCtrlPressed) { if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) pads.send(Pad.START); true } else super.dispatchKeyEvent(e)
         val p = padOf(e.keyCode, app.store.settings.on("swap")) ?: return super.dispatchKeyEvent(e)
         val moves = p in setOf(Pad.UP, Pad.DOWN, Pad.LEFT, Pad.RIGHT, Pad.L, Pad.R)
         if (boot.value) {
@@ -299,7 +302,7 @@ class MainActivity : ComponentActivity() {
             return super.dispatchKeyEvent(e)
         }
         // The matching key-up must not click anything either, unless someone is typing.
-        return if (nav.ask is Type) super.dispatchKeyEvent(e) else true
+        return if (nav.ask is Type || nav.ask is Words) super.dispatchKeyEvent(e) else true
     }
 
     fun askFiles() {
