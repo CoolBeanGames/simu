@@ -1,5 +1,6 @@
 package com.simu.app
 
+import android.util.Log
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.security.SecureRandom
@@ -43,6 +44,12 @@ class NameTaken : Exception()
 /** The app's own project already has this name with another key, or 20 sign-ins for it. */
 class NameRefused : Exception()
 
+/** This account was deleted, by the person or by staff. Nothing may be written for it any more. */
+class Removed(val by: String, val self: Boolean) : Exception()
+
+/** Signed out while something was being sent: the rest stays on the device. */
+class SignedOut : java.io.IOException("signed out")
+
 /**
  * The shared Sink account (project sink-accounts) and this app's own project, by the rules every Sink app follows:
  * one user name with a secret key; each project lets a sign-in act as the name once it has shown the key.
@@ -58,7 +65,18 @@ class SinkAccount(private val accounts: Firebase, private val own: Firebase, pri
     }
 
     private fun existing(me: Identity): Identity? = accounts.get(me.google, "accounts/${me.google.uid}")?.fields
-        ?.let { enter(me.copy(handle = it.getString("user"), key = it.getString("token"))) }
+        ?.let { me.copy(handle = it.getString("user"), key = it.getString("token")) }?.let { i ->
+            removed(i.handle)?.let { throw it }      // joining would write for them again
+            enter(i)
+        }
+
+    /** That the account with this name was deleted, or null. Only what was really read counts: no internet or an error is never a deletion. Reads only; Simu deletes no account. */
+    fun removed(handle: String): Removed? = try {
+        accounts.get(null, "removed/$handle")?.takeIf { it.id == handle }?.fields?.optString("by")?.let { Removed(it, it == handle) }
+    } catch (e: Exception) {
+        Log.w("Account", "couldn't look for a deletion: ${e.javaClass.simpleName}")
+        null
+    }
 
     /** Claims a new user name. The key is saved first: if the app dies half-way, the same name can be claimed again with it. */
     fun create(me: Identity, handle: String): Identity {

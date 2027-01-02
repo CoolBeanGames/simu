@@ -410,6 +410,8 @@ fun netherHelp(folder: String) = "NetherSX2 only opens games from folders you ga
                     a.app.store.settings["update.asked"] = v
                     nav.ask = Choose("Simu $v is ready", "Android asks you to confirm this first update. Later ones go in by themselves when you leave Simu.", items = listOf(Item("Update now") { a.app.updater.install() }, Item("Later") {}))
                 }
+                val left = settings[AccountStore.LEFT].orEmpty()
+                LaunchedEffect(left) { if (left.isNotEmpty()) { a.app.store.say(left); a.app.store.settings[AccountStore.LEFT] = "" } }
                 val asks by a.app.wins.asks.collectAsStateWithLifecycle()
                 LaunchedEffect(asks, nav.ask) { if (asks && nav.ask == null) { a.app.wins.asks.value = false; nav.ask = askForPictures(a) } }
                 val done by a.app.converter.done.collectAsStateWithLifecycle()

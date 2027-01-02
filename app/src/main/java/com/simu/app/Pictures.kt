@@ -178,7 +178,7 @@ class Pictures(private val ctx: Context, private val store: Store, private val a
                     400, 415 -> return refused("The server doesn't accept this picture.")
                     403 -> return refused("Your account can't add pictures.")
                     507 -> { full(true); return refused("Pictures can't be added right now: the storage for them is full.") }
-                    401 -> return if (d.own.chosen) put(d.copy(stop = "Your sign-in has run out. Sign out and in again in Settings, Connections, Sink account.", tries = d.tries + 1)) else wait()
+                    401 -> return if (me != who) Unit else if (d.own.chosen) put(d.copy(stop = "Your sign-in has run out. Sign out and in again in Settings, Connections, Sink account.", tries = d.tries + 1)) else wait()
                     // A new day begins at midnight, by the server's clock.
                     429 -> return later((now() / DAY + 1) * DAY + 5 * 60_000)
                     else -> return wait()

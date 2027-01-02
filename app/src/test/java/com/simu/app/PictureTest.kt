@@ -29,8 +29,10 @@ class FakeImages {
     val pictures = ConcurrentHashMap<String, ByteArray>()
     /** What the next ones are told, before it works again. 0: the connection ends without an answer, after the picture was taken. */
     val answers = java.util.concurrent.ConcurrentLinkedQueue<Int>()
+    /** Happens while a picture arrives. */
+    @Volatile var during: () -> Unit = {}
     @Volatile var online = false; @Volatile var open = true; @Volatile var user = ""
-    fun reset(who: String) { asked.clear(); pictures.clear(); answers.clear(); online = true; open = true; user = who }
+    fun reset(who: String) { asked.clear(); pictures.clear(); answers.clear(); online = true; open = true; user = who; during = {} }
     init { thread(isDaemon = true) { while (true) { val c = s.accept(); thread(isDaemon = true) { runCatching { c.use(::talk) } } } } }
     private fun talk(c: java.net.Socket) {
         if (!online) return
@@ -44,7 +46,7 @@ class FakeImages {
         if (method == "DELETE") { val id = path.substringAfterLast('/'); return if (path == "/api/images/$user/$id") { pictures.remove(id.substringBefore('.')); say(204) } else say(403) }
         if (path.endsWith("/report")) return say(204)
         val a = answers.poll(); if (a != null && a != 0) return say(a)
-        val id = head.getValue("x-image-id"); check(Regex("[a-z0-9]{16}").matches(id)); pictures.putIfAbsent(id, body); if (a == 0) return
+        val id = head.getValue("x-image-id"); check(Regex("[a-z0-9]{16}").matches(id)); pictures.putIfAbsent(id, body); during(); if (a == 0) return
         say(201, """{"url":"https://sinkme.app/img/$user/$id.jpg"}""")
     }
 }
@@ -109,6 +111,17 @@ class PictureTest : UiTest() {
         val o = all().getValue("shot-a"); assertEquals("with the time it happened", 1767168900000, o.getLong("at")); assertTrue(o.getString("text").startsWith("look\nhttps://sinkme.app/img/$h/")); runBlocking { p.send(online = true) }; sync(); assertEquals(1, all().size); assertNull(p.waits()); assertTrue(File(a.app.filesDir, "pictures").list()!!.isEmpty())
         // Posted although sharing by itself is off: the person pressed the button. What Simu would share by itself waits.
         fresh().add(draft("earned-x", chosen = false), jpeg); runBlocking { p.send(online = true) }; assertEquals(1, images.pictures.size)
+    }
+
+    /** The account is deleted on the website while the first of two pictures goes up. */
+    @Test fun deletedWhileAPictureGoesUp() {
+        signIn(); a.app.account.pause = 0; val p = fresh(); val jpeg = Small.jpeg(picture()); for (n in listOf("shot-a", "shot-b")) p.add(draft(n, "words of $n"), jpeg)
+        images.during = { accounts.merge(Session("", "", "owner"), "removed/$h", org.json.JSONObject().put("by", h), listOf("by"), listOf("ts")) }
+        runBlocking { p.send(); a.app.share(online = true).join(); p.clean() }
+        assertNull(a.app.account.state.value.me); assertEquals("the second isn't sent", 1, images.asked.size); assertTrue(all().isEmpty()); assertTrue(all(own).isEmpty())
+        // Both are still here, untouched.
+        val kept = org.json.JSONObject(File(a.app.filesDir, "pictures-$h.json").readText()).getJSONObject("drafts"); assertEquals("", kept.getJSONObject("shot-b").optString("stop")); assertEquals(1, File(a.app.filesDir, "pictures").list()!!.size)
+        assertTrue(File(a.app.filesDir, "posts-$h.json").readText().contains("words of shot-a"))
     }
 
     @Test fun whatTheServerAnswers() {

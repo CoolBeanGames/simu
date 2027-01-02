@@ -74,18 +74,19 @@ class Posts(private val ctx: Context, private val store: Store, private val acco
     /**
      * gone: posts the person deleted, and whether Simu's own project knows. They never come back. told: those Sink Accounts knows.
      * moved: what was found in the own project and is safe in Sink Accounts, with its version: an older Simu elsewhere can still change it.
+     * no: what Sink Accounts refuses for good, because staff removed it or the person is banned. It isn't tried again until moderated/{user} says otherwise, and the old post stays where it is.
      */
-    private data class Kept(val posts: Map<String, Own> = emptyMap(), val gone: Map<String, Boolean> = emptyMap(), val told: Set<String> = emptySet(), val moved: Map<String, String> = emptyMap())
+    private data class Kept(val posts: Map<String, Own> = emptyMap(), val gone: Map<String, Boolean> = emptyMap(), val told: Set<String> = emptySet(), val moved: Map<String, String> = emptyMap(), val no: Set<String> = emptySet())
     private fun file(who: String) = File(ctx.filesDir, "posts-$who.json")
     private fun read(who: String): Kept = runCatching {
         val o = JSONObject(file(who).readText())
         fun <T> map(key: String, op: (JSONObject, String) -> T) = o.optJSONObject(key)?.let { x -> x.keys().asSequence().associateWith { op(x, it) } }.orEmpty()
-        Kept(map("posts") { x, id -> Own.of(id, x.getJSONObject(id)) }, map("gone", JSONObject::getBoolean), o.optJSONArray("told").strings().toSet(), map("moved", JSONObject::getString))
+        Kept(map("posts") { x, id -> Own.of(id, x.getJSONObject(id)) }, map("gone", JSONObject::getBoolean), o.optJSONArray("told").strings().toSet(), map("moved", JSONObject::getString), o.optJSONArray("no").strings().toSet())
     }.getOrElse { file(who).run { if (exists()) copyTo(File("$path.bad"), overwrite = true) }; Kept() }
     @Synchronized private fun change(who: String, op: (Kept) -> Kept): Kept = op(read(who)).also { k ->
         val old = now() - 90L * 24 * 3600_000      // well past the two months RetroAchievements tells about
         val o = JSONObject().put("posts", JSONObject().also { p -> k.posts.values.filter { !it.sent || !it.there || it.at > old }.forEach { p.put(it.id, it.toJson()) } })
-            .put("gone", JSONObject(k.gone)).put("told", JSONArray(k.told.toList())).put("moved", JSONObject(k.moved))
+            .put("gone", JSONObject(k.gone)).put("told", JSONArray(k.told.toList())).put("moved", JSONObject(k.moved)).put("no", JSONArray(k.no.toList()))
         val tmp = File(ctx.filesDir, "posts.tmp"); tmp.writeText(o.toString()); tmp.replace(file(who))
     }
 
@@ -108,7 +109,7 @@ class Posts(private val ctx: Context, private val store: Store, private val acco
     fun forgotten(id: String) = me?.let(::read)?.let { it.gone[id] == true && id in it.told } == true
     fun arrived(id: String) = me?.let(::read)?.posts?.get(id)?.there == true
     /** When something has to be tried again, or null. What is refused waits for the next start. */
-    fun due(): Long? = me?.let(::read)?.takeIf { k -> !refused.value && (k.posts.values.any(::waits) || k.gone.any { !it.value || it.key !in k.told }) }?.let { now() + 10 * 60_000 }
+    fun due(): Long? = me?.let(::read)?.takeIf { k -> !refused.value && (k.posts.values.any { waits(it) && it.id !in k.no } || k.gone.any { !it.value || it.key !in k.told }) }?.let { now() + 10 * 60_000 }
 
     private fun add(id: String, op: (Own?) -> Own) {
         val who = me ?: return
@@ -129,7 +130,7 @@ class Posts(private val ctx: Context, private val store: Store, private val acco
             val who = me ?: return@withLock
             val k = read(who)
             val all = look || looked.first != who || now() - looked.second > 3600_000
-            if (!all && k.posts.values.none(::waits) && k.gone.all { it.value && it.key in k.told }) return@withLock
+            if (!all && k.posts.values.none { waits(it) && it.id !in k.no } && k.gone.all { it.value && it.key in k.told }) return@withLock
             val said = HashSet<Int>()
             val done = try { send(who, all, said) } catch (e: Exception) {
                 Log.w("Posts", e)
@@ -146,13 +147,21 @@ class Posts(private val ctx: Context, private val store: Store, private val acco
     /** What was public once is moved even if nothing new may be sent. */
     private fun waits(p: Own) = if (p.sent) !p.there else on || p.chosen
 
-    /** True when everything arrived. What didn't is tried again at the next sync. */
-    private suspend fun send(who: String, all: Boolean, said: MutableSet<Int>): Boolean {
+    private class Staff(val banned: Boolean, val posts: Set<String>)
+    /** What staff decided about someone, which everyone may read. Null when that couldn't be read. */
+    private fun staff(who: String): Staff? = try {
+        accounts.get(null, "moderated/$who", listOf("banned", "posts"))?.fields.let { Staff(it?.optBoolean("banned") == true, it?.optJSONArray("posts").strings().toSet()) }
+    } catch (e: Exception) { Log.w("Posts", "moderated: ${e.javaClass.simpleName}"); null }
+
+    /** True when everything arrived that may. What didn't is tried again at the next sync. */
+    private suspend fun send(who: String, look: Boolean, said: MutableSet<Int>): Boolean {
         val s = account.fresh() ?: return true
         val mine = s.own!!
         var good = true
         fun tried(what: String, op: () -> Unit) = try { op() } catch (e: CloudError) { Log.w("Posts", "$what: $e"); said += e.status; good = false }
         fun path(id: String) = "posts/$who-$id"
+        /** Before every write: the person may have signed out or deleted their account meanwhile. */
+        suspend fun still() { account.look(); if (me != who) throw SignedOut() }
 
         // First what is deleted, anywhere: none of it may come back.
         val user = own.get(mine, "users/$who", listOf("deletedPosts"))
@@ -160,12 +169,16 @@ class Posts(private val ctx: Context, private val store: Store, private val acco
         fun known() = accounts.get(s.google, "deleted/$who", listOf("posts"))?.fields?.optJSONArray("posts").strings().toSet()
         val there = known()
         val new = (before + read(who).gone.keys).filter { it !in there && ID.matches(it) }.distinct()
-        for (some in new.chunked(10)) accounts.merge(s.google, "deleted/$who", JSONObject().put("user", who), listOf("user"), listOf("ts"), "posts" to some, without = some.map(::path))
+        for (some in new.chunked(10)) { still(); accounts.merge(s.google, "deleted/$who", JSONObject().put("user", who), listOf("user"), listOf("ts"), "posts" to some, without = some.map(::path)) }
         val gone = if (new.isEmpty()) there else known()
         check(gone.containsAll(new)) { "deletions didn't arrive" }
         val k = change(who) { x -> x.copy(posts = x.posts - gone, gone = x.gone + x.posts.keys.filter { it in gone }.associateWith { true }, told = x.gone.keys.filter { it in gone }.toSet() + x.posts.keys.filter { it in gone }) }
 
         // Then every post that isn't in Sink Accounts yet, from this device and from the own project.
+        var staff = if (k.no.isEmpty()) null else staff(who)
+        fun held(id: String) = staff?.let { it.banned || id in it.posts } ?: (id in k.no)
+        val no = k.no.filter { it !in gone && held(it) }.toHashSet()
+        val all = look || k.no.any { !held(it) }      // a ban was lifted: what waited for that may only be in the own project
         val local = k.posts.values.filter(::waits).sortedBy { it.at }
         val old = HashMap<String, Doc>()
         if (all) own.where(mine, "posts", "user", who, FIELDS, 10_000).forEach { old[it.id.removePrefix("$who-")] = it }
@@ -184,28 +197,39 @@ class Posts(private val ctx: Context, private val store: Store, private val acco
             if (id.startsWith("shot-")) best.remove("kind")
             val now = has[id]
             // Already there: moved before, or changed on the website since. Only a post that went on growing is written again.
-            if (now == null || outgrew(best, now.fields)) { fine -= id; tried(id) { accounts.merge(s.google, path(id), best, best.keys().asSequence().toList(), listOf("ts"), expect = now?.updated ?: ""); wrote[id] = best } }
+            if (now == null || outgrew(best, now.fields)) {
+                fine -= id
+                if (held(id)) { no += id; continue }
+                still()
+                try { accounts.merge(s.google, path(id), best, best.keys().asSequence().toList(), listOf("ts"), expect = now?.updated ?: ""); wrote[id] = best }
+                catch (e: CloudError) {
+                    Log.w("Posts", "$id: $e")
+                    if (e.status == 403 && staff == null) staff = staff(who)
+                    if (e.status == 403 && held(id)) no += id else { said += e.status; good = false }
+                }
+            }
         }
         val back = theirs(wrote.keys)
         for ((id, o) in wrote) if (back[id]?.fields?.let { f -> o.keys().asSequence().all { f.opt(it)?.toString() == o.get(it).toString() } } == true) fine += id else { Log.w("Posts", "$id isn't there as it was sent"); good = false }
-        change(who) { x -> x.copy(posts = x.posts.mapValues { (id, p) -> if (id in fine && todo[id] == p) p.copy(there = true) else p }, moved = x.moved + old.filterKeys { it in fine }.mapValues { it.value.updated }) }
+        change(who) { x -> x.copy(posts = x.posts.mapValues { (id, p) -> if (id in fine && todo[id] == p) p.copy(there = true) else p }, moved = x.moved + old.filterKeys { it in fine }.mapValues { it.value.updated }, no = no) }
+        if (staff?.banned == true && no.isNotEmpty()) said += 403
         if (all) Log.i("Posts", "own project: ${old.size}, moved now: ${wrote.keys.count { it in fine }}, deleted: ${gone.size}")
 
         // Sink still reads Simu's posts from the own project.
         var sent = false
-        for (p in local.filter { !it.sent }) tried(p.id) {
+        for (p in local.filter { !it.sent && it.id !in no }) { still(); tried(p.id) {
             val o = p.post(who)
             if (old[p.id]?.let { outgrew(it.fields, o) } != true) own.merge(mine, path(p.id), o, o.keys().asSequence().toList(), listOf("ts"))
             sent = true
             change(who) { x -> x.posts[p.id]?.takeIf { it.copy(there = p.there) == p }?.let { x.copy(posts = x.posts + (p.id to it.copy(sent = true))) } ?: x }
-        }
-        for (id in k.gone.filterValues { !it }.keys) tried(id) { own.delete(mine, path(id)); change(who) { x -> x.copy(gone = x.gone + (id to true)) } }
+        } }
+        for (id in k.gone.filterValues { !it }.keys) { still(); tried(id) { own.delete(mine, path(id)); change(who) { x -> x.copy(gone = x.gone + (id to true)) } } }
         // It keeps what it has read and only asks for news: this tells it what is gone, also what was deleted on another device or the website.
         val list = (before + k.gone.keys + gone.filter(SIMU::containsMatchIn)).distinct().takeLast(300)
-        if (sent || list != before && (user != null || k.gone.isNotEmpty())) tried("users") {
+        if (sent || list != before && (user != null || k.gone.isNotEmpty())) { still(); tried("users") {
             val o = JSONObject().put("user", who).put("name", account.state.value.me?.name.orEmpty().ifEmpty { who }.take(60)).put("level", store.profile.value.level).put("deletedPosts", JSONArray(list))
             own.merge(mine, "users/$who", o, o.keys().asSequence().toList(), listOf("ts"))
-        }
+        } }
         return good
     }
 

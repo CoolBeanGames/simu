@@ -17,10 +17,10 @@ data class Session(val uid: String, val refresh: String, val token: String = "",
 /** One document, with its fields as plain JSON. */
 class Doc(val fields: JSONObject, val updated: String, val id: String = "")
 
-/** One Firebase project over REST: sign-in and the few Firestore calls the app needs. emulator is for tests. */
-class Firebase(val project: String, private val apiKey: String, emulator: Boolean = false) {
+/** One Firebase project over REST: sign-in and the few Firestore calls the app needs. emulator and port (of its database) are for tests. */
+class Firebase(val project: String, private val apiKey: String, emulator: Boolean = false, port: Int = 8080) {
     private val auth = if (emulator) "http://127.0.0.1:9099/" else "https://"
-    private val store = (if (emulator) "http://127.0.0.1:8080" else "https://firestore.googleapis.com") + "/v1/"
+    private val store = (if (emulator) "http://127.0.0.1:$port" else "https://firestore.googleapis.com") + "/v1/"
     private val root = "projects/$project/databases/(default)/documents"
 
     fun signInWithGoogle(idToken: String): Session = signIn(

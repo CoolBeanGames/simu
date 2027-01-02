@@ -64,26 +64,53 @@ class AccountStore(ctx: Context, private val store: Store, accounts: Firebase, o
 
     fun signIn(token: suspend () -> String?): Job = work { token()?.let { settle(cloud.signIn(it)) } }
 
+    private var lookedFor = ""
+    private var lookedAt = 0L
+    /** How long one look counts, in milliseconds. */
+    internal var pause = 30_000L
+
+    /**
+     * Deleted on the website or by staff while Simu is signed in here: signs out, so that nothing goes up again. True when it did.
+     * Everything on the device stays, and nothing is written or deleted online. Only inside [lock].
+     */
+    private fun gone(me: Identity, anew: Boolean = false): Boolean {
+        val t = System.currentTimeMillis()
+        if (!anew && lookedFor == me.handle && t - lookedAt in 0 until pause) return false
+        lookedFor = me.handle; lookedAt = t
+        leave(cloud.removed(me.handle) ?: return false)
+        return true
+    }
+    private fun leave(r: Removed) {
+        forget()
+        store.settings[LEFT] = if (r.self) "Your account is deleted." else "Your account was deleted."
+    }
+
+    /** Before anything is sent: is this account still there? */
+    suspend fun look() { lock.withLock { _state.value.me?.takeIf { it.complete }?.let { gone(it) } } }
+
     fun create(handle: String): Job = work { settle(cloud.create(_state.value.me!!, handle)) }
 
     /** Quietly does nothing when signed out. */
     suspend fun sync() { if (_state.value.me?.complete == true) work { settle(_state.value.me!!) }.join() }
 
     /** With sign-ins that work now, or null when signed out. again: the last one was refused although it should still work. */
-    suspend fun fresh(again: Boolean = false): Identity? = lock.withLock { _state.value.me?.takeIf { it.complete }?.let { cloud.fresh(if (again) it.copy(google = it.google.copy(token = "")) else it) } }
+    suspend fun fresh(again: Boolean = false): Identity? = lock.withLock { _state.value.me?.takeIf { it.complete && !gone(it) }?.let { cloud.fresh(if (again) it.copy(google = it.google.copy(token = "")) else it) } }
 
-    fun signOut(): Job = work {
+    fun signOut(): Job = work { forget() }
+
+    private fun forget() {
         file.delete()
         _state.update { it.copy(me = null, synced = 0) }
         store.elsewhere.value = 0
     }
 
     private suspend fun settle(me: Identity) {
-        if (!me.complete) return
+        if (!me.complete || gone(me, anew = true)) return
         store.takeOwner(me.handle)
         val now = cloud.fresh(me)
         store.merge(cloud.syncStats(now) { store.stats.value })
         _state.update { it.copy(synced = System.currentTimeMillis()) }      // the history is safe; the level is extra
+        if (gone(now)) return
         cloud.share(now, store.ownXp())
     }
 
@@ -95,6 +122,9 @@ class AccountStore(ctx: Context, private val store: Store, accounts: Firebase, o
                 null
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: Removed) {
+                leave(e)
+                null
             } catch (e: Exception) {
                 Log.w("Account", e)
                 when {
@@ -109,4 +139,7 @@ class AccountStore(ctx: Context, private val store: Store, accounts: Firebase, o
             _state.update { it.copy(busy = false, error = error) }
         }
     }
+
+    /** LEFT: what to tell the person the next time Simu is on screen. */
+    companion object { const val LEFT = "account.left" }
 }

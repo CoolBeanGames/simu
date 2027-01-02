@@ -286,6 +286,7 @@ open class App : Application() {
     fun share(online: Boolean = false): Job = store.scope.launch {
         // The last achievement's picture is written while RetroArch goes away.
         withTimeoutOrNull(3000) { while (emulators.leaving()) delay(100) }
+        account.look()
         wins.collect()
         pictures.send(online)
         posts.sync().join()

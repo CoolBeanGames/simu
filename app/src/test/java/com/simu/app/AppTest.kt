@@ -60,7 +60,8 @@ abstract class UiTest {
             File(root, n).run { parentFile!!.mkdirs(); writeText(n) }
         File(root, "psx/Final Fantasy VII (USA).m3u").writeText("Final Fantasy VII (USA) (Disc 1).chd\nFinal Fantasy VII (USA) (Disc 2).chd")
     }
-    @After fun clean() { root.deleteRecursively(); TestApp.web = { throw IOException("offline") }; TestApp.sums.clear() }
+    /** A scan that still reads the folder would fail in the middle of the next test. */
+    @After fun clean() { val end = System.currentTimeMillis() + 5_000; while (store.library.value.scanning && System.currentTimeMillis() < end) Thread.sleep(10); root.deleteRecursively(); TestApp.web = { throw IOException("offline") }; TestApp.sums.clear() }
 
     protected fun press(vararg keys: Int) = keys.forEach { k ->
         ui.runOnUiThread { a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, k)); a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, k)) }

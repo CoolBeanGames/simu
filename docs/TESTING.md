@@ -1,6 +1,6 @@
-# Testing 0.11.0 to 0.28.0
+# Testing 0.11.0 to 0.29.0
 
-Simu updates itself: Settings, About and updates, Check for updates. It should say 0.28.0.
+Simu updates itself: Settings, About and updates, Check for updates. It should say 0.29.0.
 
 The database rules are published already. Don't publish `accounts.rules` from an older Simu: it would switch off posting for every Sink app.
 
@@ -28,6 +28,11 @@ The database rules are published already. Don't publish `accounts.rules` from an
 - The first start downloads the core and its files (about 12 MB).
 - Your phone is on the low side for GameCube. If a game is slow: RetroArch's menu, Core options, Graphics, Internal Resolution 1x, and Shader Compilation "Async (Skip Rendering)".
 - A Wii disc gives a message instead of starting.
+
+## Deleted accounts (0.29.0)
+- Never tried on a phone, and **don't try it with your own account**: a deletion can't be taken back. It was tested on the PC with made-up people.
+- What would happen: you delete your account on sinkme.app, open Simu, and it says "Your account is deleted." and is signed out. Games, saves, memory cards, screenshots and play time are all still there.
+- What you can check: open Simu without internet, and with it again. You are still signed in both times.
 
 ## Hidden people and posts (0.28.0)
 Tested against the local Firebase emulator, never on a phone.

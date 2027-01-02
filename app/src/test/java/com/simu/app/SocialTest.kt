@@ -226,6 +226,82 @@ class SocialTest : UiTest() {
         has("demo-accounts", "removed/ann$id", JSONObject().put("by", "haptic")); assertTrue(social.feed("ann$id").isEmpty()); assertNull(social.person("ann$id"))
     }
 
+    private fun deleted(h: String, by: String) = has("demo-accounts", "removed/$h", JSONObject().put("by", by))
+    private val account get() = a.app.account
+    private val identity get() = File(a.app.noBackupFilesDir, "account.json")
+    /** What is online of someone, in both projects. */
+    private fun online(h: String) = listOf(accounts to "profiles/$h", accounts to "progress/$h", accounts to "playing/$h", accounts to "deleted/$h", own to "users/$h").associate { (p, x) -> p.project + x to p.get(Session("", "", "owner"), x)?.updated } +
+        ("stats" to own.get(Session("", "", "owner"), "private/$h/files/stats")?.updated) + all(accounts, h).mapValues { it.value.updated } + all(own, h).mapValues { "own " + it.value.updated }
+
+    @Test fun aDeletedAccountSignsOutAndNothingGoesUpAgain() {
+        for ((by, said) in listOf("self" to "Your account is deleted.", "haptic" to "Your account was deleted.")) {
+            val h = "del${by.take(1)}$id"; load(); store.settings[NowPlaying.KEY] = "1"; store.settings[Posts.KEY] = "1"; signIn(h); val g = store.library.value.byId["snes/Chrono Trigger (USA).sfc"]!!
+            store.change { it.toggleFav(g.id, 5) }; runBlocking { account.sync(); a.app.share().join() }; account.pause = 0
+            a.app.posts.won(listOf(Award("late", "Late", "", 1, 1, 1))); val save = File(root, "snes/Chrono Trigger (USA).srm").apply { writeText("save") }; val before = online(h); val played = store.stats.value; val waits = kept(h).toString()
+            deleted(h, if (by == "self") h else by); val mark = accounts.get(null, "removed/$h")!!.updated
+            // Every way in: a sync, what the Later job and the way back from a game do, and what is played.
+            if (by == "self") runBlocking { account.sync() } else runBlocking { a.app.share(online = true).join() }
+            assertNull(account.state.value.me); assertNull(account.state.value.error); assertFalse(identity.exists()); waitText(said)
+            store.settings["session"] = "1 ${g.id}"; runBlocking { a.app.playing.sync().join(); a.app.posts.sync(look = true).join(); account.sync(); a.app.share(online = true).join() }; store.settings["session"] = ""
+            assertEquals("nothing is written or deleted online", before, online(h)); assertEquals(mark, accounts.get(null, "removed/$h")!!.updated)
+            assertEquals(played, store.stats.value); assertEquals(waits, kept(h).toString()); assertEquals("save", save.readText()); assertNull(a.app.waits())
+            // The website didn't finish yet, so the sign-in still knows the name: it isn't joined again.
+            account.signIn { """{"sub":"$h","email":"$h@example.com","email_verified":true}""" }; ui.waitUntil(15_000) { !account.state.value.busy && store.settings[AccountStore.LEFT].isEmpty() && store.notice.value?.text == said }; runBlocking { account.sync() }
+            assertNull(account.state.value.me); assertFalse(identity.exists()); assertEquals(before, online(h)); ui.runOnUiThread { store.notice.value = null }; ui.waitForIdle()
+        }
+    }
+
+    /** Only a deletion that was really read counts. */
+    @Test fun noAnswerIsNoDeletion() {
+        val h = "sta$id"; store.settings[NowPlaying.KEY] = "0"; store.settings[Posts.KEY] = "0"; signIn(h)
+        var answer = ""; val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1")); val asked = java.util.concurrent.atomic.AtomicInteger()
+        kotlin.concurrent.thread(isDaemon = true) { while (true) { val c = runCatching { server.accept() }.getOrNull() ?: break; runCatching { c.use { x -> val i = x.getInputStream().bufferedReader(); while (i.readLine().orEmpty().isNotEmpty()) Unit; asked.incrementAndGet(); x.getOutputStream().run { write(answer.encodeToByteArray()); flush() } } } } }
+        fun http(status: Int, text: String) = "HTTP/1.1 $status X\r\nContent-Length: ${text.length}\r\nConnection: close\r\n\r\n$text"
+        fun doc(who: String) = """{"name":"projects/p/databases/(default)/documents/removed/$who","fields":{"by":{"stringValue":"haptic"}},"updateTime":"2027-01-01T00:00:00Z"}"""
+        fun device() = AccountStore(a.app, store, Firebase("demo-accounts", "fake", emulator = true, port = server.localPort), own).also { it.pause = 0 }
+        // Windows doesn't rename over a file as Android does, so here the file still has the first step of signing in.
+        if (Identity.fromJson(identity.readText()).handle.isEmpty()) assertTrue(File(identity.path + ".new").exists())
+        identity.writeText(account.state.value.me!!.toJson())
+        for (x in listOf("", http(403, """{"error":{"message":"no"}}"""), http(429, "{}"), http(500, "oops"), http(404, "{}"), http(200, "<html>Sign in to this Wi-Fi</html>"), http(200, "{}"), http(200, doc("someone")))) {
+            answer = x; val n = asked.get(); val d = device(); runBlocking { d.look(); d.sync() }; assertEquals(x, h, d.state.value.me?.handle); assertTrue(identity.exists()); assertTrue(asked.get() > n); assertEquals("", store.settings[AccountStore.LEFT])
+        }
+        // The same way in, with a real answer: it is this that signs out. Then without internet.
+        val before = identity.readBytes(); answer = http(200, doc(h)); val d = device(); runBlocking { d.look() }; assertNull(d.state.value.me); assertFalse(identity.exists())
+        identity.writeBytes(before); server.close(); val off = device(); runBlocking { off.look(); off.sync() }; assertEquals(h, off.state.value.me?.handle); assertTrue(off.state.value.error!!.contains("Couldn't reach")); assertTrue(identity.exists())
+    }
+
+    /** Deleted, or signed out by the person, while many posts are being moved. */
+    @Test fun signedOutInTheMiddleOfAnUpload() {
+        for (how in listOf("deleted", "left")) {
+            val h = "$how$id"; store.settings[NowPlaying.KEY] = "0"; store.settings[Posts.KEY] = "0"; signIn(h); account.pause = 0
+            for (n in 10..69) put("demo-own", h, "trophy-$n", "trophy", "T$n", "Simu", "Unlocked the trophy “T$n” in Simu", n.toLong()); val old = all(own, h).mapValues { it.value.updated }
+            val job = a.app.posts.sync(look = true); val end = System.currentTimeMillis() + 15_000; while (words(h).isEmpty() && System.currentTimeMillis() < end) Thread.sleep(5)
+            if (how == "deleted") deleted(h, h) else account.signOut(); runBlocking { job.join() }; ui.waitUntil(5_000) { account.state.value.me == null }
+            val n = words(h).size; assertTrue("$how: $n", n in 1..59); assertFalse("stopped, not refused", a.app.posts.refused.value); assertFalse(identity.exists()); runBlocking { a.app.share(online = true).join() }
+            assertEquals(n, words(h).size); assertEquals("the old place is as it was", old, all(own, h).mapValues { it.value.updated }); assertNull(own.get(null, "users/$h"))
+            // Signed in again, the rest follows.
+            if (how == "left") { account.signIn { """{"sub":"$h","email":"$h@example.com","email_verified":true}""" }; ui.waitUntil(15_000) { account.state.value.run { !busy && me?.complete == true } }; sync(); assertEquals(60, words(h).size) }
+        }
+    }
+
+    @Test fun refusedForGoodWaitsUntilABanIsLifted() {
+        val h = "ban$id"; store.settings[NowPlaying.KEY] = "0"; store.settings[Posts.KEY] = "1"; signIn(h); fun no() = kept(h).optJSONArray("no").strings().toSet()
+        fun old(n: String, t: Long) = put("demo-own", h, n, "trophy", n, "Simu", "Unlocked the trophy “$n” in Simu", t)
+        // Staff removed one: the others move, it stays where it is, and that is no trouble worth a message.
+        old("trophy-a", 1); old("trophy-b", 2); staffDid(h, "posts" to JSONArray().put("trophy-b")); val before = all(own, h).mapValues { it.value.updated }; sync()
+        assertEquals(setOf("trophy-a"), words(h).keys); assertEquals(setOf("trophy-b"), no()); assertFalse(a.app.posts.refused.value); assertFalse(a.app.posts.late.value); assertEquals("", store.settings["posts.late"]); assertNull(a.app.posts.due())
+        // Banned: what is old and what is new waits, on the device and where it is.
+        staffDid(h, "posts" to JSONArray().put("trophy-b"), "banned" to true); old("trophy-c", 3); a.app.posts.won(listOf(Award("new", "New", "", 1, 1, 1))); sync(); sync()
+        assertEquals(setOf("trophy-a"), words(h).keys); assertEquals(setOf("trophy-b", "trophy-c", "trophy-new"), no()); assertTrue(a.app.posts.refused.value); assertEquals("", store.settings["posts.late"]); assertNull(a.app.posts.due())
+        assertEquals(setOf("trophy-a", "trophy-b", "trophy-c"), words(h, own).keys); assertEquals(before, all(own, h).filterKeys { it != "trophy-c" }.mapValues { it.value.updated }); assertNull("nothing counts as deleted", accounts.get(null, "deleted/$h"))
+        // Another start of Simu knows it from the device, also when nobody can say how it is now.
+        val dark = Posts(a.app, store, account, own, Firebase("demo-accounts", "fake", emulator = true, port = 1)); runBlocking { dark.sync(look = true).join() }; assertEquals(3, no().size)
+        // Lifted: everything arrives but what staff removed.
+        staffDid(h, "posts" to JSONArray().put("trophy-b"), "banned" to false); runBlocking { Posts(a.app, store, account, own, accounts).sync().join() }
+        assertEquals(setOf("trophy-a", "trophy-c", "trophy-new"), words(h).keys); assertEquals(setOf("trophy-b"), no()); assertTrue("trophy-new" in words(h, own)); assertTrue("trophy-b" in words(h, own))
+        sync(); assertFalse(a.app.posts.refused.value)
+    }
+
     @Test fun postsWaitingOnTheDeviceArrive() {
         val h = "wai$id"; load(); store.settings[NowPlaying.KEY] = "0"; signIn(h); store.settings[Posts.KEY] = "1"; val g = store.library.value.byId["snes/Chrono Trigger (USA).sfc"]!!
         // As the Simu before this one left it: one sent, one not sent, one deleted without internet.
