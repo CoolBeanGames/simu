@@ -25,18 +25,23 @@ The owner asked for four things on 2027-01-01, released one by one: A. PS2 insid
 **Open questions and reminders for the owner:**
 - The request for the new menus (0.21.0) also spoke of "a few other new features". Which ones was never answered.
 - Back up the signing key and `keystore.properties`: without them no update can ever be installed again. Both are only on this PC.
-- Save sync needs the Drive API switched on in `sink-accounts`.
+- Saves in Google Drive: the sync (`Drive.kt`) most likely doesn't work, because it needs the Drive API and with it the Cloud Console, which the owner doesn't want. For memory cards the backup file takes its place (0.25.0, `CardBackup.kt`): Memory cards, Backup, choose a place in Google Drive once. Other saves have no such backup yet.
 - Sink has to show Simu's posts and "now playing": `docs/SINK-PROMPT.md` is the prompt for the Claude that works on Sink.
 
 The move of the posts (0.22.0) is done for the owner's account: both posts of `simu-sink` are in Sink Accounts with the same text and time, and both are still in the old place. To look again, reading only: `https://firestore.googleapis.com/v1/projects/<simu-sink or sink-accounts>/databases/(default)/documents/posts?pageSize=300`.
 
 **What the owner was told last (2027-01-01), and has to do:**
-- Simu 0.23.0 is online and comes to the phone by itself, or with Settings, About and updates, Check for updates. Everything is pushed, nothing was left running.
-- Try it on the phone: hold Select and press RB in a game; home tab, Screenshots, X posts one; earn an achievement or two, leave the game and answer the question about pictures: one post with the grid. Not answered yet.
+- Simu 0.27.0 is online, with everything new since 0.24.0, and comes to the phone by itself, or with Settings, About and updates, Check for updates. Everything is pushed, nothing was left running.
+- New to try on the phone; Sink Boss passes this list on, and `docs/TESTING.md` has all of it. No answers yet:
+  - PS2: start a game with the ARMSX2 core and pick the BIOS file when Simu asks. NetherSX2 stays the default where it is installed.
+  - Memory cards, Backup: choose a place in Google Drive once, and again after Simu was reinstalled. NetherSX2's own cards can't be reached.
+  - Google Photos: turn it on in Settings, Display and controls, then turn on the folder "Simu" in Google Photos. It shows up there after the first screenshot.
+  - Videos: Select and L start and stop one. First a short Super Nintendo game, then PS1 and PS2. X on a video hands it to YouTube.
+- From 0.23.0, also to try: hold Select and press RB in a game; home tab, Screenshots, X posts one; earn an achievement or two, leave the game and answer the question about pictures: one post with the grid. Not answered yet.
 - The older posts have moved: both are in Sink Accounts, and the originals are still in the old place.
 - Back up the signing key and `keystore.properties`. Not confirmed yet.
 - Say which "few other new features" were meant. Not answered yet.
-- The screenshot button and the pictures of achievements only work in games that run inside Simu, not in NetherSX2, the PPSSPP app or Android games. Achievements from those still get one post, without pictures, if RetroAchievements is connected.
+- The screenshot button, videos and the pictures of achievements only work in games that run inside Simu, not in NetherSX2, the PPSSPP app or Android games. Achievements from those still get one post, without pictures, if RetroAchievements is connected.
 
 **To pick up:** open Claude in this folder. `CLAUDE.md` sends it here. Ask the owner how the phone test went, then go on with what they want next. Take a line out of these lists when it is done.
 
