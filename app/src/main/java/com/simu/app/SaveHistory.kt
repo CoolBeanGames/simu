@@ -101,9 +101,10 @@ class SaveHistory(private val dir: File, private val newest: Int, private val fi
         } finally { tmp.delete() }
     }
 
-    /** The newest ones, one of each of the four weeks before, and the newest that has something in it: an emptied save never pushes out the last good one. */
+    /** The newest ones, one of each of five days and four weeks before (a long evening must not push out yesterday), and the newest that has something in it: an emptied save never pushes out the last good one. */
     private fun trim(v: List<Version>): List<Version> {
         val stay = v.take(newest).toMutableSet()
+        v.drop(newest).groupBy { it.at / DAY }.toSortedMap(reverseOrder()).values.take(5).forEach { stay += it.first() }
         v.drop(newest).groupBy { it.at / WEEK }.toSortedMap(reverseOrder()).values.take(4).forEach { stay += it.first() }
         v.firstOrNull { it.full }?.let { stay += it }
         return v.filter { it in stay }
@@ -185,7 +186,8 @@ class SaveHistory(private val dir: File, private val newest: Int, private val fi
 
     companion object {
         private const val KNOWN = 300
-        private const val WEEK = 7 * 24 * 3600_000L
+        private const val DAY = 24 * 3600_000L
+        private const val WEEK = 7 * DAY
         private fun hex(md: MessageDigest) = md.digest().joinToString("") { "%02x".format(it) }
         fun sum(i: InputStream): String { val md = MessageDigest.getInstance("MD5"); DigestInputStream(i, md).use { val b = ByteArray(1 shl 16); while (it.read(b) >= 0) Unit }; return hex(md) }
         /** More than one value: an empty file, or one of only 00 or FF, is no save. */

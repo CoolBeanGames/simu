@@ -60,7 +60,7 @@ class SavesTest : UiTest() {
     @Test fun twoFilesInTurnsAndNothingIsCalledDoneBeforeItIs() {
         val d = Device("one").own(); val s = d.save("first 1"); assertTrue(d.box.run()); assertTrue(d.box.at > 0); assertEquals(setOf("content://cloud/oneA"), Cloud.files.keys)
         d.box.run(); assertEquals("nothing changed", 1, Cloud.written)
-        d.save("second 2"); assertTrue(d.box.run()); assertEquals("the other one", 2, Cloud.files.size); val good = Cloud.files["content://cloud/oneB"]!!; val at = d.box.at
+        d.save("second 2"); assertTrue(d.box.run().toString() + d.box.state.value + org.robolectric.shadows.ShadowLog.getLogs().filter { it.tag.startsWith("Save") }.joinToString { "${it.msg} ${it.throwable?.stackTraceToString()?.take(600)}" }, d.box.state.value.problem == null); assertEquals("the other one", 2, Cloud.files.size); val good = Cloud.files["content://cloud/oneB"]!!; val at = d.box.at
         // Everything that can go wrong: the newest good file stays as it is, and the page says so.
         for (x in listOf("cut", "dies", "full", "offline", "gone")) {
             Cloud.trouble["content://cloud/oneA"] = x; d.save("after $x 3"); assertFalse(x, d.box.run()); assertNotNull(x, d.box.state.value.problem); assertEquals(x, at, d.box.at); assertSame(x, good, Cloud.files["content://cloud/oneB"])
@@ -92,7 +92,7 @@ class SavesTest : UiTest() {
     @Test fun aDamagedSaveNeverReplacesTheLastGoodOne() {
         val d = Device("one").own(); d.save("the good one"); d.box.run()
         for (n in 1..30) { d.save("\u0000".repeat(n)); clock += 1000; d.box.run() }
-        val l = d.history.lines().values.single(); assertFalse(l.now.full); val good = l.versions.first { it.full }; assertTrue(l.versions.size <= 14)
+        val l = d.history.lines().values.single(); assertFalse(l.now.full); val good = l.versions.first { it.full }; assertTrue(l.versions.size <= 18)
         val o = Device("new"); o.sees(d); val there = o.box.others.value.single(); assertNull(o.box.restore(there, there.lines.values.single(), good)); assertEquals("the good one", o.text())
         // A backup file that was damaged, or is something else, changes nothing.
         val x = Device("bad"); x.save("mine 1"); val whole = Cloud.files["content://cloud/oneA"]!!
@@ -113,7 +113,7 @@ class SavesTest : UiTest() {
         assertEquals(2, all.getValue("saves/PPSSPP/PSP/SAVEDATA/ULUS10566DATA00").files.size); assertEquals(listOf("states/Snes9x/Chrono Trigger (USA).state1"), b.places.states().map { it.key }); assertNull(b.places.place("saves/../../x")); assertNull(b.places.place("other/x"))
         // As on a new phone: everything from before comes back, each to its place, a PSP save as a whole.
         store.settings["backup.saves.1.file"] = uri("simA").toString(); store.settings["backup.saves.2.file"] = uri("simB").toString(); assertFalse(b.run()); assertNull(b.saves.state.value.problem); val was = all.keys
-        File(shared, "RetroArch").deleteRecursively(); File(shared, "Simu").deleteRecursively(); val fresh = Backups(a.app, a.app.cards, b.places) { false }; store.settings["backup.id"] = ""
+        File(shared, "RetroArch").deleteRecursively(); File(shared, "Simu").deleteRecursively(); val fresh = Backups(a.app, a.app.cards, b.places) { false }; File(a.app.noBackupFilesDir, "backup.id").delete()
         assertEquals(1, fresh.saves.link(listOf(uri("simA")))); val o = fresh.saves.offers(); assertEquals(was, o.map { it.line.key }.toSet()); for (x in o) { assertEquals(Ahead.MISSING, x.how); assertNull(fresh.saves.restore(x.from, x.line, x.line.now)) }
         assertEquals(was, b.places.saves().map { it.key }.toSet()); assertEquals("some save", File(saves, "PPSSPP/PSP/SAVEDATA/ULUS10566DATA00/DATA.BIN").readText()); assertTrue(fresh.saves.offers().isEmpty())
         // Nothing is put back while a game is open.
@@ -130,10 +130,10 @@ class SavesTest : UiTest() {
 
     @Test fun thePagesAndTheQuestionBeforeAGame() {
         load(); val d = Device("Tablet").own(); d.save("old 1", "Snes9x/Chrono Trigger (USA).srm"); d.box.run()
-        ui.runOnUiThread { a.nav.open(ListPage("backup")) }; waitText("Written by itself after every game"); shot("b1-backup-off")
+        ui.runOnUiThread { a.nav.open(ListPage("backup")) }; runCatching { waitText("Written by itself after every game") }.onFailure { shot("b0-failed"); throw it }; shot("b1-backup-off")
         store.settings["backup.saves.links"] = uri("TabletA").toString() + "\n" + uri("TabletB"); b.saves.look(true); store.settings["backup.saves.1.file"] = uri("A").toString(); store.settings["backup.saves.2.file"] = uri("B").toString()
         val f = File(a.app.emulators.retro.saves(), "Snes9x/Chrono Trigger (USA).srm"); val g = store.library.value.bySystem["snes"]!!.first { it.stem == "Chrono Trigger (USA)" }
-        ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(ListPage("saves")) }; waitText("Bring back everything"); shot("b2-saves"); ui.runOnUiThread { a.nav.open(ListPage("save:saves/Snes9x/Chrono Trigger (USA).srm")) }; waitText("There is none").let { }; shot("b3-versions")
+        ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(ListPage("saves")) }; waitText("Bring back everything"); shot("b2-saves"); ui.runOnUiThread { a.nav.open(ListPage("save:saves/Snes9x/Chrono Trigger (USA).srm")) }; waitText("1 KB"); press(A); waitText("There is none on this device"); ui.runOnUiThread { a.nav.ask = null }; shot("b3-versions")
         var went = false; ui.runOnUiThread { newerSaves(a, g) { went = true } }; waitText("A newer save from"); shot("b4-newer"); press(A); ui.waitUntil(5_000) { went }; assertEquals("old 1", f.readText())
         // Played on both: the person chooses, and the next game starts without a word.
         f.writeText("here 2"); d.save("there 2", "Snes9x/Chrono Trigger (USA).srm"); d.box.run(); b.saves.look(true); went = false; ui.runOnUiThread { newerSaves(a, g) { went = true } }; waitText("Played on two devices"); shot("b5-both"); press(down, A); ui.waitUntil(5_000) { went }; assertEquals("here 2", f.readText())

@@ -59,7 +59,7 @@ service cloud.firestore {
     // runs. Show it only while on is true and at is less than 4 hours ago: a device that is switched off can't say it ended.
     match /playing/{handle} {
       allow read: if true;
-      allow create, update: if owns(handle)
+      allow create, update: if owns(handle) && !removed(handle)
         && request.resource.data.keys().hasOnly(['user', 'app', 'title', 'detail', 'at', 'on', 'ts'])
         && request.resource.data.user == handle
         && request.resource.data.app is string && request.resource.data.app.matches('^[a-z0-9_]{1,20}$')
@@ -73,7 +73,7 @@ service cloud.firestore {
 
     match /progress/{handle} {
       allow read: if owns(handle);
-      allow create, update: if owns(handle)
+      allow create, update: if owns(handle) && !removed(handle)
         && request.resource.data.keys().hasOnly(['apps'])
         && request.resource.data.apps is map
         && request.resource.data.apps.size() <= 10;

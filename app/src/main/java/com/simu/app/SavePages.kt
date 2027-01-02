@@ -32,11 +32,11 @@ class Backups(private val app: App, private val cards: Cards, val places: SavePl
         // During a game and on mobile data the new version is only kept on the device: that is what saves the day when a game spoils its save.
         if (playing && dear) { if (saves.on) saves.history.keep(hurry = true); return true }
         var good = true
-        if (saves.on) { if (!playing) adopt(); good = saves.run(hurry = playing) }
+        if (saves.on) { if (!playing) adopt(); good = saves.run(hurry = playing) || saves.state.value.lost }
         if (!playing) {
             // States are big: only where data costs nothing.
-            if (states.on) { if (dear) { states.history.keep(); good = false } else good = states.run() && good }
-            saves.look(); if (!dear) states.look()
+            if (states.on) { if (dear) { states.history.keep(); good = false } else good = (states.run() || states.state.value.lost) && good }
+            saves.look(pause = if (dear) 30 * 60_000 else 5 * 60_000); if (!dear) states.look()
         }
         playing || !good
     }
@@ -84,7 +84,7 @@ private fun consoleOf(id: String) = Systems[id]?.name ?: "Other saves"
     val others by b.saves.others.collectAsStateWithLifecycle(); val others2 by b.states.others.collectAsStateWithLifecycle()
     val sizes by produceState<List<Pair<Int, Long>>?>(null, s, t) { value = withContext(Dispatchers.IO) { listOf(b.places.saves(), b.places.states()).map { l -> l.size to l.sumOf { x -> x.files.sumOf { it.second.length() } } } } }
     fun items(x: SaveBackup, st: SaveBackup.State, n: Int, title: String, text: String): List<Item> = listOf(
-        Item(title, if (!x.on) "$text${sizes?.get(n)?.let { "\nOn this device: ${plural(it.first, "save").let { w -> if (n == 1) w.replace("save", "state") else w }}, ${size(it.second)}" }.orEmpty()}" else if (st.busy) "Writing" else (st.problem?.let { "$it\n" }.orEmpty() + if (x.at > 0) "Written and checked ${moment(x.at)}" else "Not written yet"),
+        Item(title, if (!x.on) "$text${sizes?.get(n)?.takeIf { it.first > 0 }?.let { "\nOn this device: ${plural(it.first, "save").let { w -> if (n == 1) w.replace("save", "state") else w }}, ${size(it.second)}" }.orEmpty()}" else if (st.busy) "Writing" else (st.problem?.let { "$it\n" }.orEmpty() + if (x.at > 0) "Written and checked ${moment(x.at)}" else "Not written yet"),
             if (!x.on) "Off" else if (st.problem != null) "!" else if (st.busy) "…" else "On") {
             a.nav.ask = Choose(title, if (!x.on) "Android asks twice where to put a file. Choose Google Drive, or any other place, and press Save both times. Simu then writes them in turns after every game, so that one of them is always whole."
                 else (if (x.drive) "Google Drive sends the files on when you are online. Simu can't see when that is done: the Drive app shows it." else "These files aren't in Google Drive, so they are only as safe as the place they are in.") + if (x.count < 2) "\nOnly one file was chosen. With a second one a write that breaks off can't hurt." else "",

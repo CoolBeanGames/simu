@@ -109,8 +109,9 @@ class SavePlaces(private val store: Store, private val retro: RetroFiles, privat
  * It has two and writes them in turns: a write that breaks off hits the older one, and the newer stays whole. Written counts only after reading it back.
  * Google Drive's app does the uploading, and Simu can't see when; so it never says more than that the file was handed over.
  */
-class SaveBackup(private val ctx: Context, private val s: Settings, val kind: String, val history: SaveHistory, private val busy: () -> Boolean, private val place: (Uri) -> BackupPlace, home: File = ctx.filesDir) {
-    data class State(val busy: Boolean = false, val problem: String? = null)
+class SaveBackup(private val ctx: Context, private val s: Settings, val kind: String, val history: SaveHistory, private val busy: () -> Boolean, private val place: (Uri) -> BackupPlace, private val home: File = ctx.noBackupFilesDir) {
+    /** lost: the person has to do something, trying again doesn't help. */
+    data class State(val busy: Boolean = false, val problem: String? = null, val lost: Boolean = false)
     /** The backup of another device, as it was last read. */
     class Other(val id: String, val device: String, val at: Long, val lines: Map<String, Line>)
     val state = MutableStateFlow(State())
@@ -153,7 +154,7 @@ class SaveBackup(private val ctx: Context, private val s: Settings, val kind: St
         try {
             history.keep(hurry)
             val lines = history.lines()
-            val what = md5(lines.values.joinToString("\n") { l -> l.key + l.versions.joinToString { it.sum } }.encodeToByteArray())
+            val what = md5(lines.values.joinToString("\n") { l -> l.key + l.versions.joinToString { it.sum } + l.known.joinToString() }.encodeToByteArray())
             if (!always && slots.any { s[k(it, "what")] == what && s[k(it, "bad")].isEmpty() }) { state.value = State(); return true }
             if (lines.isEmpty()) { state.value = State(problem = "There are no saves on this device yet."); return true }
             state.value = State(busy = true)
@@ -169,7 +170,7 @@ class SaveBackup(private val ctx: Context, private val s: Settings, val kind: St
             why?.let { throw it }
             state.value = State()
             true
-        } catch (e: SecurityException) { state.value = State(problem = "Simu may not write to the backup any more. Choose its place again."); false }
+        } catch (e: SecurityException) { state.value = State(problem = "Simu may not write to the backup any more. Choose its place again.", lost = true); false }
         catch (e: Told) { state.value = State(problem = e.message); false }
         catch (e: Exception) { Log.w("SaveBackup", e); state.value = State(problem = "The backup couldn't be written. Are you online, and is there enough space? It's tried again by itself."); false } finally { tmp.delete() }
     }
@@ -193,7 +194,8 @@ class SaveBackup(private val ctx: Context, private val s: Settings, val kind: St
         }
     }
     /** This installation, not the phone: after a new install the files of before count as another device's. */
-    private fun id() = s[ID].ifEmpty { UUID.randomUUID().toString().also { s[ID] = it } }
+    // Not in the settings: Android copies those to a new phone, and two devices with one name would take each other's files for their own.
+    private fun id() = File(home, "backup.id").run { runCatching { readText() }.getOrNull()?.takeIf(ID_OK::matches) ?: UUID.randomUUID().toString().also { writeText(it) } }
 
     // ---- Other devices, and this one before it was set up anew ----
 
@@ -213,12 +215,12 @@ class SaveBackup(private val ctx: Context, private val s: Settings, val kind: St
     }
 
     /** Reads what other devices wrote, and keeps it here: so a newer save can be offered at once and without internet. */
-    fun look(all: Boolean = false): Unit = synchronized(lock) {
+    fun look(all: Boolean = false, pause: Long = 5 * 60_000): Unit = synchronized(lock) {
         val now = System.currentTimeMillis()
-        if (!all && now - (s["backup.$kind.looked"].toLongOrNull() ?: 0) in 0 until 60_000) return
+        if (!all && now - (s["backup.$kind.looked"].toLongOrNull() ?: 0) in 0 until pause) return
         for (l in links()) try {
             val head = place(Uri.parse(l)).read().use(::head) ?: continue
-            val who = head.getString("id"); if (who == s[ID] || !ID_OK.matches(who)) continue
+            val who = head.getString("id"); if (who == id() || !ID_OK.matches(who)) continue
             s["backup.$kind.of.${md5(l.encodeToByteArray())}"] = who
             val dir = File(there, who)
             if ((others.value.firstOrNull { it.id == who }?.at ?: 0) >= head.getLong("at")) continue
@@ -264,7 +266,7 @@ class SaveBackup(private val ctx: Context, private val s: Settings, val kind: St
         fun title(kind: String, n: Int) = "Simu ${if (kind == STATES) "save states" else "saves"} - ${Build.MODEL.orEmpty().ifEmpty { "Android" }.replace(Regex("[^A-Za-z0-9 _-]"), "")} ${if (n == 1) "A" else "B"}.zip"
         const val SAVES = "saves"; const val STATES = "states"
         private const val INFO = "simu-saves.json"
-        private const val ID = "backup.id"; private const val NO = "backup.no"
+        private const val NO = "backup.no"
         private val ID_OK = Regex("[0-9a-f-]{36}")
         @Suppress("DEPRECATION") fun home() = File(Environment.getExternalStorageDirectory(), "Simu/save-history")
     }
