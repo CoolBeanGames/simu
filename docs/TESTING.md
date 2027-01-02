@@ -1,6 +1,6 @@
-# Testing 0.11.0 to 0.32.0
+# Testing 0.11.0 to 0.33.0
 
-Simu updates itself: Settings, About and updates, Check for updates. It should say 0.32.0.
+Simu updates itself: Settings, About and updates, Check for updates. It should say 0.33.0.
 
 The database rules are published already. Don't publish `accounts.rules` from an older Simu: it would switch off posting for every Sink app.
 
@@ -28,6 +28,13 @@ The database rules are published already. Don't publish `accounts.rules` from an
 - The first start downloads the core and its files (about 12 MB).
 - Your phone is on the low side for GameCube. If a game is slow: RetroArch's menu, Core options, Graphics, Internal Resolution 1x, and Shader Compilation "Async (Skip Rendering)".
 - A Wii disc gives a message instead of starting.
+
+## An hour of listening (0.33.0)
+Tested with made-up plays and plain colours for covers. Never tried on a phone, with real plays or with Apple's search.
+- Open Friends, Latest. What a friend listened to in an hour is one entry with its covers, and says the same as on sinkme.app.
+- Can you read it from the couch? Press A: the full list, with the time of each song. Options: their page.
+- The covers should come by themselves. Those that Sink didn't send take about a second and a half each. A music sign stays where none was found.
+- Your own listening is on your own page, not in Latest.
 
 ## Hints for the other apps (0.32.0)
 Tested with a pretend server. Never tried on a phone or with the real one.
