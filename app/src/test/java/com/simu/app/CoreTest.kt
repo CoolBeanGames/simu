@@ -92,6 +92,13 @@ class CoreTest {
         assertEquals(listOf(0, 2, 3), listOf(jump(listOf("a1", "a2", "b", "c"), 2, -1), jump(listOf("a1", "a2", "b", "c"), 0, 1), jump(listOf("a1", "a2", "b", "c"), 2, 1)))
     }
 
+    /** The table that every Sink app tests its game keys with. */
+    @Test fun gameKeysOfReviews() {
+        val o = JSONObject(javaClass.getResourceAsStream("/game-keys.json")!!.bufferedReader().use { it.readText() })
+        val wrong = o.keys().asSequence().filter { (if (o.isNull(it)) null else o.getString(it)) != reviewKey(it) }.map { "$it: ${reviewKey(it)}, not ${o.opt(it)}" }.toList()
+        assertTrue(o.length() > 80); assertEquals(emptyList<String>(), wrong)
+    }
+
     @Test fun historyMergesWithoutCountingTwice() {
         val a = Stats().played("one", "snes/x", 600, 10, true).toggleFav("snes/x", 5)
         val b = Stats().played("two", "snes/x", 300, 20, true)

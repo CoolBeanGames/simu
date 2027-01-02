@@ -107,6 +107,8 @@ class Posts(private val ctx: Context, private val store: Store, private val acco
     fun put(who: String, own: Own) { change(who) { k -> if (own.id in k.gone) k else k.copy(posts = k.posts + (own.id to own.copy(sent = false, there = false))) } }
     /** Both places know that this post is deleted. id without the user name. */
     fun forgotten(id: String) = me?.let(::read)?.let { it.gone[id] == true && id in it.told } == true
+    /** Deleted, here or elsewhere as far as this device knows. */
+    fun isGone(id: String) = me?.let(::read)?.let { id in it.gone } == true
     fun arrived(id: String) = me?.let(::read)?.posts?.get(id)?.there == true
     /** When something has to be tried again, or null. What is refused waits for the next start. */
     fun due(): Long? = me?.let(::read)?.takeIf { k -> !refused.value && (k.posts.values.any { waits(it) && it.id !in k.no } || k.gone.any { !it.value || it.key !in k.told }) }?.let { now() + 10 * 60_000 }

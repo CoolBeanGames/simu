@@ -455,6 +455,8 @@ class Type(val title: String, val text: String = "", val start: String = "", val
 /** Something that is running; closes by itself when work becomes null. B hides it, and the work goes on. */
 /** Waits for a button of the gamepad: MainActivity hands it over before anything else hears it. Buttons are RetroArch's (RetroPad). */
 class Press(val title: String, val text: String = "", val skip: (() -> Unit)? = null, val heard: (Int) -> Unit) : Ask
+/** One to five stars. start: 0 for none yet. */
+class Stars(val title: String, val start: Int, val done: (Int) -> Unit) : Ask
 class Progress(val title: String, val icon: ImageVector, val work: StateFlow<Work?>, val stop: () -> Unit) : Ask
 
 /** The round green badge of popups and messages. */
@@ -494,7 +496,7 @@ private val BAND = listOf(Color(0xFF5D665C), Color(0xFF363D36), Color(0xFF232823
         is Choose -> {
             var y by remember(ask) { mutableStateOf(ask.y?.label?.invoke()) }
             Popup(ask.title, ask.icon, close, listOfNotNull(Pad.A to "Select", Pad.B to "Back", y?.let { Pad.Y to it })) {
-            if (ask.text.isNotEmpty()) T(ask.text, 13.sp, look.dim, lines = 9)
+            if (ask.text.isNotEmpty()) T(ask.text, 13.sp, look.dim, lines = 10)
             val sel = remember(ask) { mutableIntStateOf(0) }
             Menu(ask.items.map { x -> x.doing(x.onClick?.let { { close(); it() } }) }, sel, Modifier.weight(1f, false), true) {
                 if (it == Pad.B || it == Pad.START) close()
@@ -503,6 +505,7 @@ private val BAND = listOf(Color(0xFF5D665C), Color(0xFF363D36), Color(0xFF232823
             }
             }
         }
+        is Stars -> StarsAsk(ask, close)
         is Press -> Popup(ask.title, Icons.Default.SportsEsports, close, emptyList()) {
             // The gamepad can't close it, so it closes by itself.
             var left by remember(ask) { mutableIntStateOf(10) }

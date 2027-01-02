@@ -24,7 +24,7 @@ data class Person(val handle: String, val name: String = "", val photo: String =
 }
 
 /** One entry of someone's feed. from: the app it was made in; what comes from the website counts as Sink's. pictures: addresses on sinkme.app. */
-data class Post(val id: String, val user: String, val text: String, val at: Long, val from: String, val pictures: List<String> = emptyList())
+data class Post(val id: String, val user: String, val text: String, val at: Long, val from: String, val pictures: List<String> = emptyList(), /** The console of a review. */ val on: String = "")
 
 /** A song or an episode, as Sink and Pod-Sink show it to everyone in users/{user name}.listening. artist is the show of an episode. */
 data class Listen(val title: String, val artist: String, val album: String, val podcast: Boolean, val at: Long, val app: String) {
@@ -60,7 +60,7 @@ data class SocialState(val friends: List<Person>? = null, val playing: Map<Strin
 data class Away(val title: String, val text: String)
 
 /** The people someone follows. The list is part of their Sink account, so it is the same in every Sink app. */
-class Social(ctx: Context, private val account: AccountStore, private val accounts: Firebase, val apps: List<SinkApp>, private val now: () -> Long = System::currentTimeMillis) {
+class Social(ctx: Context, private val account: AccountStore, private val accounts: Firebase, val apps: List<SinkApp>, private val web: (String) -> String = { throw IOException("no website") }, private val now: () -> Long = System::currentTimeMillis) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** Everyone may see all of this; kept so the tab isn't empty without internet. */
     private val file = File(ctx.noBackupFilesDir, "friends.json")
@@ -221,7 +221,7 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
 
     /** A post as it was read. The same id in both places is one post: the one in Sink Accounts, unless the other was played longer since. */
     private class Found(val id: String, val user: String, val o: JSONObject, val app: String) {
-        fun post() = splitPost(o.optString("text")).let { (words, pictures) -> Post(id, user, if (app == "simu") words else plainPost(words), o.optLong("at"), if (app == "web") "sink" else app, pictures) }
+        fun post() = splitPost(o.optString("text")).let { (words, pictures) -> Post(id, user, if (app == "simu") words else plainPost(words), o.optLong("at"), if (app == "web") "sink" else app, pictures, if (o.optString("kind") == "review") o.optString("detail") else "") }
     }
     private fun found(d: Doc, app: String) = Found(d.id, d.fields.optString("user"), d.fields, app)
     private fun both(new: List<Found>, old: List<Found>): Collection<Found> {
@@ -276,6 +276,21 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
             }.onFailure { Log.w("Social", it) }.getOrDefault(emptyList())
         }
         return sorted(both(new, old).filter { it.id !in gone }.map { it.post() } + heard)
+    }
+
+    /** What people wrote about a game. The website's answer is shared by everyone who looks; without it, the posts themselves. */
+    fun reviews(key: String): List<Review> {
+        hidden.refresh()
+        val all = runCatching { JSONObject(web(key)).getJSONArray("reviews").objects().map { Review(it.getString("doc"), it.getString("user"), it.optString("name"), it.getInt("stars"), reviewWords(it.optString("text")), it.optString("title"), it.optString("detail"), it.getLong("at")) } }.getOrElse { e ->
+            Log.w("Social", "reviews from the posts: ${e.javaClass.simpleName}")
+            val docs = accounts.where(null, "posts", "game", key, Reviews.FIELDS, 300).filter { it.fields.optString("kind") == "review" }
+            val people = docs.map { it.fields.optString("user") }.distinct()
+            val gone = people.map { "deleted/$it" }.chunked(100).flatMap { accounts.getAll(null, it, listOf("posts")).values }.flatMap { deleted(it, "posts") }.toHashSet()
+            val out = removed(people)
+            val names = people.map { "profiles/$it" }.chunked(100).flatMap { accounts.getAll(null, it, listOf("name")).values }.associate { it.id to it.fields.optString("name") }
+            docs.filter { it.id !in gone && it.fields.optString("user") !in out }.map { d -> d.fields.let { f -> Review(d.id, f.optString("user"), names[f.optString("user")].orEmpty(), f.optInt("stars"), reviewWords(f.optString("text")), f.optString("title"), f.optString("detail"), f.optLong("at")) } }
+        }
+        return all.filter { it.stars in 1..5 && !hidden.hides(it.user) && it.id !in hidden.posts(it.user) }.sortedByDescending { it.at }.distinctBy { it.user }
     }
 
     private companion object { const val NEWEST = 150 }
