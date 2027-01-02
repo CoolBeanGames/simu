@@ -3,11 +3,11 @@
 Start here. This section says where things stand; the rest says what was decided and how it works. Everything is committed and pushed; nothing is half done.
 
 ## Where things stand (2027-01-01)
-Released: 0.33.0 (versionCode 37): an hour of listening is one post with its covers. Before it 0.32.0: hints, so other Sink apps see changes sooner, and push alerts about people, built in but switched off. Before it 0.31.0: reviews of games with 1 to 5 stars. Before it 0.30.0: backup of the saves of all games, by itself while playing, also between two devices. Before it 0.29.0: Simu signs out when the account was deleted, and posts refused for good aren't tried again at every start. Before it 0.28.0: banned and blocked people, and posts deleted by staff, stay hidden in Simu. Before it 0.27.0: videos of games that run inside Simu, and a quick way to YouTube. Before it 0.26.0: screenshots can go to Google Photos (a setting, off at first). Before it 0.25.0: memory cards for PS1 and PS2 (Memory cards in the options of a PS1 or PS2 game or console, and under Emulation), with a backup file. Before it 0.24.0: PS2 games inside Simu with the ARMSX2 core, where NetherSX2 isn't installed or the core is picked. Before it 0.23.0: a screenshot button, the Screenshots panel, posts with pictures.
+Released: 0.34.0 (versionCode 38): reviews go straight to writing, with the whole height above the keyboard. Before it 0.33.0: an hour of listening is one post with its covers. Before it 0.32.0: hints, so other Sink apps see changes sooner, and push alerts about people, built in but switched off. Before it 0.31.0: reviews of games with 1 to 5 stars. Before it 0.30.0: backup of the saves of all games, by itself while playing, also between two devices. Before it 0.29.0: Simu signs out when the account was deleted, and posts refused for good aren't tried again at every start. Before it 0.28.0: banned and blocked people, and posts deleted by staff, stay hidden in Simu. Before it 0.27.0: videos of games that run inside Simu, and a quick way to YouTube. Before it 0.26.0: screenshots can go to Google Photos (a setting, off at first). Before it 0.25.0: memory cards for PS1 and PS2 (Memory cards in the options of a PS1 or PS2 game or console, and under Emulation), with a backup file. Before it 0.24.0: PS2 games inside Simu with the ARMSX2 core, where NetherSX2 isn't installed or the core is picked. Before it 0.23.0: a screenshot button, the Screenshots panel, posts with pictures.
 
 The owner asked for four things on 2027-01-01, released one by one: A. PS2 inside Simu (0.24.0), B. memory cards for PS1 and PS2 with a backup in Google Drive (0.25.0), C. screenshots to Google Photos (0.26.0), D. recording videos of games (0.27.0). All four are released, and none was tried on a phone.
 
-**Never tried on a real device** (an Android emulator doesn't run on this PC): all of 0.21.0 to 0.33.0. What to watch, in this order:
+**Never tried on a real device** (an Android emulator doesn't run on this PC): all of 0.21.0 to 0.34.0. What to watch, in this order:
 0. A PS2 game inside Simu: whether ARMSX2 starts at all, how fast it is, its buttons, a save state.
 1. The screenshot button in a game, and "Screenshot saved" at the bottom right.
 2. The pictures taken at the moment of an achievement, and the one post with the grid after leaving the game.
@@ -31,7 +31,7 @@ The owner asked for four things on 2027-01-01, released one by one: A. PS2 insid
 The move of the posts (0.22.0) is done for the owner's account: both posts of `simu-sink` are in Sink Accounts with the same text and time, and both are still in the old place. To look again, reading only: `https://firestore.googleapis.com/v1/projects/<simu-sink or sink-accounts>/databases/(default)/documents/posts?pageSize=300`.
 
 **What the owner was told last (2027-01-01), and has to do:**
-- Simu 0.33.0 is online, with everything new since 0.24.0, and comes to the phone by itself, or with Settings, About and updates, Check for updates. Everything is pushed, nothing was left running.
+- Simu 0.34.0 is online, with everything new since 0.24.0, and comes to the phone by itself, or with Settings, About and updates, Check for updates. Everything is pushed, nothing was left running.
 - New to try on the phone; Sink Boss passes this list on, and `docs/TESTING.md` has all of it. No answers yet:
   - PS2: start a game with the ARMSX2 core and pick the BIOS file when Simu asks. NetherSX2 stays the default where it is installed.
   - Settings, Connections, Backup of your saves: turn on "Saves" and choose Google Drive twice (two files, A and B). After a new install or on a second device: "Use a backup that is there already". NetherSX2's own cards can't be reached.
@@ -63,6 +63,8 @@ The move of the posts (0.22.0) is done for the owner's account: both posts of `s
 - Y opens the favorites, a side bar, and Select searches (on the friends tab: finds people). In a list of games and in a game's options Y marks a favorite. No box on the games tab.
 - A game's options begin with a large Achievements button and have no Play, Search, favorite, select or download lines: those are A, Select, Y, X, and automatic. "Scrape" holds everything about artwork: this game, one kind, its console, every console.
 - The emulator of a console is chosen in the console's own options (page `core:<system>`, with what belongs to its apps), not in Settings. Settings have "Emulation" (all of RetroArch's pages) and "Connections" (Sink account, save sync, RetroAchievements, artwork). The profile has one Achievements panel.
+- After the stars of a review comes the text field at once, and sending it empty means stars only: no question whether there should be words (the owner, January 2, 2027). Only the very first review asks whether everyone may read them (`review.yes`).
+- While typing a longer text, everything above the keyboard is the field. What else there is stands at its side and costs no height (`Words`, drawn by `WriteView`). Start sends, B goes back, A opens the keyboard. What was typed is kept in `Drafts` until it's sent. Short questions (`Type`) lose the band of their popup when the height is small.
 - During a game a short press of Select is the game's; held for 0.7 s it opens the save states. RetroArch's menu always opens at the top of the quick menu.
 - Diamond trophies: one for each game with every RetroAchievements achievement, with a big animation.
 - Five tabs: home, games, friends, profile, settings. Xbox 360 NXE look. Always landscape: the owner wants it forced.
@@ -102,6 +104,7 @@ From `PROMPT-IMAGES-ANY-SINK-APP.md` (same folder), for pictures in posts:
 | `CardFormats.kt` | Reads PS1 and PS2 memory cards, and makes an empty PS1 one |
 | `Cards.kt` | The cards on the device: list, slots, older copies, what happens around a game |
 | `CardBackup.kt` | The backup of 0.25.0: all cards in one zip. Goes on until the backup of all saves is turned on; its file can still be brought back |
+| `Writing.kt` | The large field for longer texts, and what was typed but not sent yet |
 | `Listens.kt` | An hour of listening as one post: groups, texts, covers and the full list |
 | `Alerts.kt` | Push alerts about people (off until `Push` has its values) and hints to sinkme.app |
 | `Reviews.kt` | Reviews with stars: the key of a game, writing, sending, the page, the question after a game |
@@ -185,7 +188,7 @@ From `PROMPT-IMAGES-ANY-SINK-APP.md` (same folder), for pictures in posts:
   - A review is a post of the kind `review` in Sink Accounts, id `{user}-review-{key}`; after deleting it `-2` and so on, because a deleted id stays hidden for good. Never copied to `simu-sink`.
   - `reviewKey` makes the key from the title alone. **It must never change**, or stored reviews lose their game. `game-keys.json` in the tests is the same table the website tests with. `matchKey` is for artwork and achievements and is something else.
   - An arcade file that isn't in Simu's list gets no review: its key would change once its name is known.
-  - Written only by the person, after a last look that says everyone can read it. Kept in `reviews-{user}.json` first and sent when possible; a banned person's stays there.
+  - Written only by the person; the field says that everyone can read it, and the very first time Simu asks for a yes to that. Kept in `reviews-{user}.json` first and sent when possible; a banned person's stays there.
   - Everyone's come from `https://sinkme.app/api/reviews?game={key}`, which costs a few reads however many people look; if that fails, from the posts themselves. Only asked for when a game's page or its reviews are opened.
   - After a game: once for each, at most one a day, after an hour of play in all and a sitting of 20 minutes.
 - **Backup of all saves** (0.30.0). Files the person chose once in Android's picker, no Drive API. Rules that must stay true:

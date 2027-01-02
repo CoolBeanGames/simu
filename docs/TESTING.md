@@ -1,6 +1,6 @@
-# Testing 0.11.0 to 0.33.0
+# Testing 0.11.0 to 0.34.0
 
-Simu updates itself: Settings, About and updates, Check for updates. It should say 0.33.0.
+Simu updates itself: Settings, About and updates, Check for updates. It should say 0.34.0.
 
 The database rules are published already. Don't publish `accounts.rules` from an older Simu: it would switch off posting for every Sink app.
 
@@ -28,6 +28,14 @@ The database rules are published already. Don't publish `accounts.rules` from an
 - The first start downloads the core and its files (about 12 MB).
 - Your phone is on the low side for GameCube. If a game is slow: RetroArch's menu, Core options, Graphics, Internal Resolution 1x, and Shader Compilation "Async (Skip Rendering)".
 - A Wii disc gives a message instead of starting.
+
+## Writing a review (0.34.0)
+Tested with the height that is left above a keyboard of 180 to 210 dp, and with letters twice as large. Never tried with a real keyboard app.
+- A game's options, Reviews, Write a review: stars, then you can type at once. The field fills everything above the keyboard, and the line you are writing stays in sight in a long text.
+- Press Back in the middle of it, or open another app and close Simu: the text is still there when you write again.
+- Send it empty: only the stars are posted. Only the first time it asks whether everyone may read it.
+- With a gamepad: Start sends, B goes back to the stars, A opens the keyboard. With a real keyboard: Ctrl and Enter send.
+- Screenshots, post one, Change the text: the same field. Search and sign-in: the field has its full height above the keyboard.
 
 ## An hour of listening (0.33.0)
 Tested with made-up plays and plain colours for covers. Never tried on a phone, with real plays or with Apple's search.
