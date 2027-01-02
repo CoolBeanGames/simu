@@ -464,7 +464,7 @@ private fun apps(a: MainActivity, sys: GameSystem): List<Item> = a.app.run {
             fun page(title: String, detail: String, value: String, id: String) = Item(title, detail, value) { a.nav.open(ListPage(id)) }
             val b by app.backups.saves.state.collectAsStateWithLifecycle()
             Listing(a, p, "Connections", "", listOfNotNull(
-                page("Sink account", "Your name, level and friends in every Sink app", me.me?.takeIf { it.complete }?.let { "@${it.handle}" } ?: "Not signed in", "account"),
+                page("Sink account", "Your name and friends in every Sink app", me.me?.takeIf { it.complete }?.let { "@${it.handle}" } ?: "Not signed in", "account"),
                 page("Backup of your saves", "All games, by itself after playing. In Google Drive or any other place, also for a second device", if (!app.backups.saves.on) "Off" else if (b.problem != null) "!" else "On", "backup"),
                 if (app.drive.works) page("Save sync", "The old way, with Google Drive", if (!app.drive.on) "Off" else if (d.busy) "Syncing" else "On", "drive") else null,
                 page("RetroAchievements", "Sign in to see and earn achievements", if (!app.ra.signedIn) "Not signed in" else ra.user, "ra"),
@@ -569,7 +569,7 @@ private fun apps(a: MainActivity, sys: GameSystem): List<Item> = a.app.run {
                 s.error?.let { add(Item("Something went wrong", it)) }
                 when {
                     me == null && !app.accountsReady -> add(Item("Sign-in isn't ready yet", "It comes with an update. Your history is kept on this device and moves to your account then."))
-                    me == null -> add(Item("Sign in with Google", "Your Sink account: the same name, picture and level in every Sink app. Your play history and favorites follow you to other devices") { app.account.signIn { googleToken(a) } })
+                    me == null -> add(Item("Sign in with Google", "Your Sink account: the same name and picture in every Sink app. Your play history and favorites follow you to other devices") { app.account.signIn { googleToken(a) } })
                     !me.complete && s.full -> {
                         add(Item("New accounts are full right now", "Join the waitlist and we'll write to you when there's room."))
                         add(Item("Join the waitlist", "Opens sinkme.app in the browser") { a.browse("https://sinkme.app/waitlist") })
@@ -631,12 +631,12 @@ private fun apps(a: MainActivity, sys: GameSystem): List<Item> = a.app.run {
             ))
         }
 
-        p.id == "level" -> Listing(a, p, "Level ${profile.level}", "${number(profile.total)} XP", listOf(
+        p.id == "level" -> Listing(a, p, "Level ${profile.level}", "${number(profile.total)} XP", listOfNotNull(
             Item("Next level", "${number(levelStart(profile.level + 1) - profile.total)} XP to go", "${(profile.part * 100).toInt()}%"),
             Item("Playing", "1 XP for every $MINUTES_PER_XP minutes", "${number((profile.seconds / 60 / MINUTES_PER_XP).toInt())} XP"),
             Item("Awards", "${profile.earned} earned", "${number(profile.awards.filter { it.earned }.sumOf { it.xp })} XP") { a.nav.open(ListPage("awards")) },
             Item("RetroAchievements", "$XP_PER_RA XP each, $XP_PER_RA_MASTERY for mastering a game", "${number(profile.raXp)} XP"),
-            Item("Other Sink apps", "Sink, Pod-Sink and the rest count toward the same level", "${number(profile.elsewhere)} XP"),
+            if (profile.elsewhere > 0) Item("Game Tracker", "Counts toward the same level", "${number(profile.elsewhere)} XP") else null,
         ))
         p.id == "awards" -> Listing(a, p, "Awards", "${profile.earned} of ${profile.awards.size}", profile.awards.groupBy { it.group }.flatMap { (group, all) ->
             listOf(head(group)) + all.map { Item(it.title, it.what, if (it.earned) "✓ ${it.xp} XP" else "${number(it.have.toInt())} of ${number(it.need.toInt())} · ${it.xp} XP") }

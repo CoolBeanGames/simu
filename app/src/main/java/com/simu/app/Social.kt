@@ -16,11 +16,11 @@ import java.io.File
 import java.io.IOException
 
 /** Someone with a Sink account, as everyone may see them. */
-data class Person(val handle: String, val name: String = "", val photo: String = "", val bio: String = "", val level: Int = 0) {
+data class Person(val handle: String, val name: String = "", val photo: String = "", val bio: String = "") {
     val title get() = name.ifEmpty { handle }
     val picture: Any? by lazy { com.simu.app.photo(photo) }
-    fun toJson(): JSONObject = JSONObject().put("user", handle).put("name", name).put("photo", photo).put("bio", bio).put("level", level)
-    companion object { fun of(handle: String, o: JSONObject?) = Person(handle, o?.optString("name").orEmpty(), o?.optString("photo").orEmpty(), o?.optString("bio").orEmpty(), o?.optInt("level") ?: 0) }
+    fun toJson(): JSONObject = JSONObject().put("user", handle).put("name", name).put("photo", photo).put("bio", bio)
+    companion object { fun of(handle: String, o: JSONObject?) = Person(handle, o?.optString("name").orEmpty(), o?.optString("photo").orEmpty(), o?.optString("bio").orEmpty()) }
 }
 
 /** One entry of someone's feed, made in Simu. pictures: addresses on sinkme.app. */
@@ -149,11 +149,9 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
     private fun people(handles: List<String>): List<Person> = handles.filter { !hidden.hides(it) }.chunked(100).flatMap { some ->
         val profiles = accounts.getAll(null, some.map { "profiles/$it" }, listOf("name", "photo", "bio"))
         val gone = removed(some)
-        val levels = runCatching { sink.getAll(null, some.map { "users/$it" }, listOf("level", "name")) }.getOrDefault(emptyMap())
-        some.filter { it !in gone && ("profiles/$it" in profiles || "users/$it" in levels) }.map { h ->
-            val u = levels["users/$h"]?.fields
-            Person.of(h, profiles["profiles/$h"]?.fields ?: u).copy(level = u?.optInt("level") ?: 0)
-        }
+        // Someone who has no profile in Sink Accounts yet still has a name in Sink's own project.
+        val names = runCatching { sink.getAll(null, some.filter { "profiles/$it" !in profiles }.map { "users/$it" }, listOf("name")) }.getOrDefault(emptyMap())
+        some.filter { it !in gone }.mapNotNull { h -> (profiles["profiles/$h"] ?: names["users/$h"])?.let { Person.of(h, it.fields) } }
     }
 
     private fun removed(handles: List<String>): Set<String> = listOf(sink, accounts).flatMap { p -> handles.map { "removed/$it" }.chunked(100).flatMap { p.getAll(null, it).values } }.map { it.id }.toSet()
