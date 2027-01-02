@@ -3,11 +3,11 @@
 Start here. This section says where things stand; the rest says what was decided and how it works. Everything is committed and pushed; nothing is half done.
 
 ## Where things stand (2027-01-01)
-Released: 0.27.0 (versionCode 31): videos of games that run inside Simu, and a quick way to YouTube. Before it 0.26.0: screenshots can go to Google Photos (a setting, off at first). Before it 0.25.0: memory cards for PS1 and PS2 (Memory cards in the options of a PS1 or PS2 game or console, and under Emulation), with a backup file. Before it 0.24.0: PS2 games inside Simu with the ARMSX2 core, where NetherSX2 isn't installed or the core is picked. Before it 0.23.0: a screenshot button, the Screenshots panel, posts with pictures.
+Released: 0.28.0 (versionCode 32): banned and blocked people, and posts deleted by staff, stay hidden in Simu. Before it 0.27.0: videos of games that run inside Simu, and a quick way to YouTube. Before it 0.26.0: screenshots can go to Google Photos (a setting, off at first). Before it 0.25.0: memory cards for PS1 and PS2 (Memory cards in the options of a PS1 or PS2 game or console, and under Emulation), with a backup file. Before it 0.24.0: PS2 games inside Simu with the ARMSX2 core, where NetherSX2 isn't installed or the core is picked. Before it 0.23.0: a screenshot button, the Screenshots panel, posts with pictures.
 
 The owner asked for four things on 2027-01-01, released one by one: A. PS2 inside Simu (0.24.0), B. memory cards for PS1 and PS2 with a backup in Google Drive (0.25.0), C. screenshots to Google Photos (0.26.0), D. recording videos of games (0.27.0). All four are released, and none was tried on a phone.
 
-**Never tried on a real device** (an Android emulator doesn't run on this PC): all of 0.21.0 to 0.27.0. What to watch, in this order:
+**Never tried on a real device** (an Android emulator doesn't run on this PC): all of 0.21.0 to 0.28.0. What to watch, in this order:
 0. A PS2 game inside Simu: whether ARMSX2 starts at all, how fast it is, its buttons, a save state.
 1. The screenshot button in a game, and "Screenshot saved" at the bottom right.
 2. The pictures taken at the moment of an achievement, and the one post with the grid after leaving the game.
@@ -31,7 +31,7 @@ The owner asked for four things on 2027-01-01, released one by one: A. PS2 insid
 The move of the posts (0.22.0) is done for the owner's account: both posts of `simu-sink` are in Sink Accounts with the same text and time, and both are still in the old place. To look again, reading only: `https://firestore.googleapis.com/v1/projects/<simu-sink or sink-accounts>/databases/(default)/documents/posts?pageSize=300`.
 
 **What the owner was told last (2027-01-01), and has to do:**
-- Simu 0.27.0 is online, with everything new since 0.24.0, and comes to the phone by itself, or with Settings, About and updates, Check for updates. Everything is pushed, nothing was left running.
+- Simu 0.28.0 is online, with everything new since 0.24.0, and comes to the phone by itself, or with Settings, About and updates, Check for updates. Everything is pushed, nothing was left running.
 - New to try on the phone; Sink Boss passes this list on, and `docs/TESTING.md` has all of it. No answers yet:
   - PS2: start a game with the ARMSX2 core and pick the BIOS file when Simu asks. NetherSX2 stays the default where it is installed.
   - Memory cards, Backup: choose a place in Google Drive once, and again after Simu was reinstalled. NetherSX2's own cards can't be reached.
@@ -107,6 +107,7 @@ From `PROMPT-IMAGES-ANY-SINK-APP.md` (same folder), for pictures in posts:
 | `native/retroarch/simu_rec.c` | RetroArch hands the picture and sound of a game over to `Recorder.kt` |
 | `Recorder.kt` | Encodes them, keeps them in a file that survives a crash, makes the MP4 |
 | `Videos.kt` | The video button, leftovers of crashed games, play, share, YouTube |
+| `Hidden.kt` | Who and what isn't shown: bans, staff deletions, the person's block list |
 | `PspSaves.kt` | Saves and save states from the PPSSPP app to RetroArch's PPSSPP core; which game a PSP disc is |
 | `RaOffline.kt` | RetroAchievements for emulators, online and offline: the lists, the unlocks that wait, and the local server they ask |
 | `Checksums.kt`, `Genres.kt`, `Diamond.kt`, `Side.kt` | Checksums of games by RetroArch's code; genres by title; the diamond trophy and its animation; the favorites at the side |
@@ -174,6 +175,9 @@ From `PROMPT-IMAGES-ANY-SINK-APP.md` (same folder), for pictures in posts:
 - Recording (`simu_rec.c`, `Recorder.kt`): RetroArch has a place for a recorder, but its own needs FFmpeg, which isn't in the Android build. Simu's takes the core's pictures before they are scaled (cheap), or reads them back from the graphics chip for cores that draw with it and for turned screens (30 in a second; costs the most). Sound comes from the core. So nothing else of the phone is in the video and Android asks no question, which a recording of the screen would do every time. The time in the video is the game's: a pause isn't in it.
 - Android's encoders (H.264, AAC) write to `Simu/videos/.parts/<console>~<game>.rec` piece by piece; `RecFile.finish` makes the MP4 from it without encoding again. After a crash `Videos.finish` does that when Simu is back. The MP4 needs as much space again, so a recording stops when the free space gets close to its size, at 3.5 GB, and when Android reports critical heat.
 - Videos go to other apps only when the person chooses that, and never to sinkme.app (owner's decision: no videos there).
+- Hidden people (`Hidden.kt`, used by `Social.kt`), as in `src/lib/model.ts` of the website: who is in `moderated/{user}` with `banned`, post ids in its `posts` (also from the old places), and who is in the person's `blocks/{user}`. Simu only reads them; it can't ban, block or unblock. A hidden person is left out of friends, search, feeds, playing and listening, but stays in the list of whom one follows. Staff see who is banned and why, and the banned themselves do; nobody else is told. The block list is private: `noBackupFilesDir/blocks.json`, gone at signing out, never logged.
+- What that costs in Firestore reads: only while the friends tab or a page with people is open. `moderated`: 1 for a look without news, at most every 2 minutes, and only changes after the first time. `blocks`: 2 (the rules read `keys/{user}` as well), at most every 10 minutes. So at most 42 in an hour on those pages, about 32 when only the friends tab stays open, plus one for each change. Refresh looks at once (3).
+- Still open there, both need writing and weren't asked for: an old post that staff deleted or that belongs to someone banned is refused when Simu tries to move it, and it tries again at every start instead of leaving it; and Simu doesn't sign out someone who deleted their account on the website (`removed/{user}`), as `PROMPT-SINK-MODERATION.md` in the SinkMe repo wants.
 - `Entry` is a game file or an Android app; art and songs only need that. Pictures: `Kind`, one file each, named by the hash of the id and `Kind.key` (a cover only by the id). An empty file means asked and not found, or removed by the person. System pictures have ids that start with "panel:".
 - No image search inside Simu: Google forbids apps on its search page and ends its API on 2027-01-01, Wikimedia refuses anonymous apps. The browser does it, and the picture comes back through `ACTION_SEND` (`ArtStore.expect` and `shared`).
 - Pages say which game is in front with `Over(nav, entry)`; `Behind` in `MainActivity.kt` does the background and the song.

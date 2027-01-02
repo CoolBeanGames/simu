@@ -16,7 +16,6 @@ service cloud.firestore {
     }
     function owns(handle) {
       return request.auth != null
-        && exists(keyDoc(handle))
         && request.auth.uid in get(keyDoc(handle)).data.uids;
     }
 
@@ -43,7 +42,7 @@ service cloud.firestore {
 
     match /profiles/{handle} {
       allow read: if true;
-      allow create, update: if owns(handle)
+      allow create, update: if owns(handle) && !banned(handle) && !removed(handle)
         && request.resource.data.keys().hasOnly(['user', 'name', 'photo', 'banner', 'bio', 'friends', 'friendsAt', 'ts'])
         && (!('friends' in request.resource.data) || (request.resource.data.friends is list && request.resource.data.friends.size() <= 2000))
         && (!('friendsAt' in request.resource.data) || request.resource.data.friendsAt is int)
@@ -87,10 +86,123 @@ service cloud.firestore {
     //  comments/{handle-id}  { user, on, text, at, ts, app }  on = what it's about, the same keys as in Sink
     //  likes/{handle}        { user, items, ts }  one list for all apps: add and take out single items, never send a whole list
     //  deleted/{handle}      { user, posts, comments, ts }  ids deleted by their owner, so no app shows or moves them again
-    //  removed/{handle}      { by, ts }  an account the founder deleted
+    //  removed/{handle}      { by, ts }  an account the founder deleted, or its owner (by = the same name). For good.
     function removed(h) {
       return exists(/databases/$(database)/documents/removed/$(h));
     }
+    // ---- Tags, moderators, bans, locks (from sinkme.app, 2027-01) ----
+    //  tags/{handle}       { tags: [{text, bg, fg}], developer, mod, tester, by, ts }  labels next to a name. Only developers write
+    //                      them. developer / mod / tester = there is a tag with exactly that text. haptic is always a developer.
+    //  moderated/{handle}  { user, banned, reason, posts, comments, locked, by, ts }  what staff (mods and developers) did to
+    //                      someone: banned now (and why), ids of their posts and comments deleted by staff (for good), and ids of
+    //                      their posts where only staff may comment. One document per person: a write may only look at 10 documents.
+    function tagsOf(h) {
+      return /databases/$(database)/documents/tags/$(h);
+    }
+    // Without exists(): no document is an error, which refuses. So use these two only where "yes" allows something.
+    function isDev(h) {
+      return h == 'haptic' || get(tagsOf(h)).data.get('developer', false) == true;
+    }
+    function isStaff(h) {
+      return h == 'haptic' || get(tagsOf(h)).data.get('developer', false) == true || get(tagsOf(h)).data.get('mod', false) == true;
+    }
+    function moderated(h) {
+      return /databases/$(database)/documents/moderated/$(h);
+    }
+    function banned(h) {
+      return exists(moderated(h)) && get(moderated(h)).data.get('banned', false) == true;
+    }
+    function listed(h, field, id) {
+      return exists(moderated(h)) && id in get(moderated(h)).data.get(field, []);
+    }
+    function idOf(doc, user) {
+      return doc[user.size() + 1:doc.size()];
+    }
+    // accounts/{uid}.user can be written by its owner as they like; owns() is what proves the name.
+    function myName() {
+      return get(/databases/$(database)/documents/accounts/$(request.auth.uid)).data.user;
+    }
+    function me() {
+      return request.auth != null && owns(myName()) && !removed(myName()) && !banned(myName());
+    }
+    // Mods act on people, developers also on mods, nobody on the founder.
+    function over(h) {
+      return h != 'haptic' && (!exists(tagsOf(h))
+        || (get(tagsOf(h)).data.get('developer', false) == false && (get(tagsOf(h)).data.get('mod', false) == false || isDev(myName()))));
+    }
+    function lockedPost(key) {
+      return key.matches('^post:[a-z0-9_]{1,40}-[A-Za-z0-9_-]{1,100}$')
+        && listed(key[5:key.size()].split('-')[0], 'locked', idOf(key[5:key.size()], key[5:key.size()].split('-')[0]));
+    }
+    // A reply ("cm:...") belongs to what the comment above it is on.
+    function parentOf(key) {
+      return /databases/$(database)/documents/comments/$(key[3:key.size()]);
+    }
+    function locked(key) {
+      return lockedPost(key)
+        || (key.matches('^cm:[A-Za-z0-9_-]{1,200}$') && exists(parentOf(key)) && lockedPost(get(parentOf(key)).data.on));
+    }
+    // blocks/{handle}  { user, items, ts }  who this person blocked. Only they can read it. Every app hides those people from them,
+    //                  and the blocked can't comment on their posts or answer their comments.
+    function blockedBy(h) {
+      return exists(/databases/$(database)/documents/blocks/$(h))
+        && request.resource.data.user in get(/databases/$(database)/documents/blocks/$(h)).data.items;
+    }
+    // Whose thing a key is about: "post:ann-123", "listen:ann-123" and "cm:ann-123" are ann's.
+    function blockedOn(key) {
+      return key.matches('^(post|listen|cm):[a-z0-9_]{1,40}-.*$') && blockedBy(key.split(':')[1].split('-')[0]);
+    }
+    function blocked(key) {
+      return blockedOn(key)
+        || (key.matches('^cm:[A-Za-z0-9_-]{1,200}$') && exists(parentOf(key)) && blockedOn(get(parentOf(key)).data.on));
+    }
+    match /blocks/{handle} {
+      allow read: if owns(handle);
+      allow create, update: if owns(handle) && !removed(handle)
+        && request.resource.data.keys().hasOnly(['user', 'items', 'ts'])
+        && request.resource.data.user == handle
+        && request.resource.data.items is list && request.resource.data.items.size() <= 2000
+        && !(handle in request.resource.data.items)
+        && request.resource.data.ts == request.time;
+      allow delete: if owns(handle);
+    }
+
+    match /tags/{handle} {
+      allow read: if true;
+      allow create, update: if me() && isDev(myName())
+        && request.resource.data.keys().hasOnly(['tags', 'developer', 'mod', 'tester', 'by', 'ts'])
+        && request.resource.data.by == myName()
+        && request.resource.data.tags is list && request.resource.data.tags.size() <= 4
+        && request.resource.data.developer is bool
+        && request.resource.data.mod is bool
+        && request.resource.data.tester is bool
+        && request.resource.data.ts == request.time;
+      allow delete: if false;
+    }
+    match /moderated/{handle} {
+      function old() {
+        return resource == null ? {} : resource.data;
+      }
+      // Ids of deleted posts can only be added.
+      function ids(field) {
+        return !(field in request.resource.data) && !(field in old())
+          || (request.resource.data[field] is list && request.resource.data[field].size() <= 5000 && request.resource.data[field].hasAll(old().get(field, [])));
+      }
+      allow read: if true;
+      allow create, update: if me() && isStaff(myName())
+        && request.resource.data.keys().hasOnly(['user', 'banned', 'reason', 'posts', 'comments', 'locked', 'by', 'ts'])
+        && request.resource.data.user == handle && handle.matches('^[a-z0-9_]{1,40}$')
+        && request.resource.data.by == myName()
+        && request.resource.data.ts == request.time
+        && request.resource.data.get('banned', false) is bool
+        && request.resource.data.get('reason', '') is string && request.resource.data.get('reason', '').size() <= 200
+        && request.resource.data.get('locked', []) is list && request.resource.data.get('locked', []).size() <= 5000
+        && ids('posts') && ids('comments')
+        // Locking is fine on anyone's post.
+        && (request.resource.data.diff(old()).affectedKeys().hasOnly(['user', 'locked', 'by', 'ts']) || over(handle));
+      allow delete: if false;
+    }
+
     // "{handle}-{id}": nobody can take an id under someone else's name.
     function ownId(id, user) {
       return id.matches('^' + user + '-[A-Za-z0-9_-]{1,100}$');
@@ -99,10 +211,15 @@ service cloud.firestore {
       return d.app is string && d.app.matches('^[a-z0-9_]{1,20}$');
     }
 
+    // Staff deleted it, in this batch or before.
+    function goneNow(user, field, doc) {
+      return existsAfter(moderated(user)) && idOf(doc, user) in getAfter(moderated(user)).data.get(field, []);
+    }
+
     match /posts/{postId} {
       allow read: if true;
-      allow create, update: if owns(request.resource.data.user) && !removed(request.resource.data.user)
-        && ownId(postId, request.resource.data.user)
+      allow create, update: if owns(request.resource.data.user) && !removed(request.resource.data.user) && !banned(request.resource.data.user)
+        && ownId(postId, request.resource.data.user) && !listed(request.resource.data.user, 'posts', idOf(postId, request.resource.data.user))
         && request.resource.data.keys().hasOnly(['user', 'text', 'at', 'ts', 'app', 'kind', 'title', 'detail'])
         && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 1000
         && request.resource.data.at is int
@@ -111,25 +228,27 @@ service cloud.firestore {
         && (!('title' in request.resource.data) || (request.resource.data.title is string && request.resource.data.title.size() <= 200))
         && (!('detail' in request.resource.data) || (request.resource.data.detail is string && request.resource.data.detail.size() <= 100))
         && request.resource.data.ts == request.time;
-      allow delete: if request.auth != null && (resource == null || owns(resource.data.user) || (removed(resource.data.user) && owns('haptic')));
+      allow delete: if request.auth != null && (resource == null || owns(resource.data.user) || (removed(resource.data.user) && owns('haptic')) || goneNow(resource.data.user, 'posts', postId));
     }
 
     match /comments/{commentId} {
       allow read: if true;
-      allow create, update: if owns(request.resource.data.user) && !removed(request.resource.data.user)
-        && ownId(commentId, request.resource.data.user)
+      allow create, update: if owns(request.resource.data.user) && !removed(request.resource.data.user) && !banned(request.resource.data.user)
+        && ownId(commentId, request.resource.data.user) && !listed(request.resource.data.user, 'comments', idOf(commentId, request.resource.data.user))
         && request.resource.data.keys().hasOnly(['user', 'on', 'text', 'at', 'ts', 'app'])
         && request.resource.data.on is string && request.resource.data.on.size() > 0 && request.resource.data.on.size() <= 400
         && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 1000
         && request.resource.data.at is int
         && appId(request.resource.data)
-        && request.resource.data.ts == request.time;
-      allow delete: if request.auth != null && (resource == null || owns(resource.data.user) || (removed(resource.data.user) && owns('haptic')));
+        && request.resource.data.ts == request.time
+        && (!locked(request.resource.data.on) || isStaff(request.resource.data.user))
+        && !blocked(request.resource.data.on);
+      allow delete: if request.auth != null && (resource == null || owns(resource.data.user) || (removed(resource.data.user) && owns('haptic')) || goneNow(resource.data.user, 'comments', commentId));
     }
 
     match /likes/{handle} {
       allow read: if true;
-      allow create, update: if owns(handle) && !removed(handle)
+      allow create, update: if owns(handle) && !removed(handle) && !banned(handle)
         && request.resource.data.keys().hasOnly(['user', 'items', 'ts'])
         && request.resource.data.user == handle
         && request.resource.data.items is list && request.resource.data.items.size() <= 5000
@@ -150,9 +269,10 @@ service cloud.firestore {
 
     match /removed/{handle} {
       allow read: if true;
-      allow create: if owns('haptic') && handle != 'haptic'
+      // The founder removes someone, or someone deletes their own account (by = themselves).
+      allow create: if handle != 'haptic'
         && request.resource.data.keys().hasOnly(['by', 'ts'])
-        && request.resource.data.by == 'haptic'
+        && request.resource.data.by in ['haptic', handle] && owns(request.resource.data.by)
         && request.resource.data.ts == request.time;
       allow update, delete: if false;
     }

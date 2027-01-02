@@ -52,7 +52,12 @@ fun listened(o: JSONObject?, app: String, user: String): List<Post> {
 class SinkApp(val id: String, val title: String, val project: Firebase) { val listens get() = id != "simu" }
 
 /** null while it wasn't loaded yet. */
-data class SocialState(val friends: List<Person>? = null, val playing: Map<String, Now> = emptyMap(), val listening: Map<String, Listen> = emptyMap(), val busy: Boolean = false, val error: String? = null)
+data class SocialState(val friends: List<Person>? = null, val playing: Map<String, Now> = emptyMap(), val listening: Map<String, Listen> = emptyMap(), val busy: Boolean = false, val error: String? = null,
+    /** The reason, when the signed-in person is banned. */
+    val banned: String? = null)
+
+/** Why someone's page is empty. */
+data class Away(val title: String, val text: String)
 
 /** The people someone follows. The list is part of their Sink account, so it is the same in every Sink app. */
 class Social(ctx: Context, private val account: AccountStore, private val accounts: Firebase, val apps: List<SinkApp>, private val now: () -> Long = System::currentTimeMillis) {
@@ -66,6 +71,11 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
     private var loaded = 0L
     private var looked = 0L
     private var owner = ""
+    private val hidden = Hidden(ctx.noBackupFilesDir, accounts, account, now)
+    /** What is hidden as of the last load. */
+    private var version = -1
+
+    init { scope.launch { account.state.collect { if (it.me == null) hidden.forget() } } }
 
     /** Shows what is known at once, and looks for news when that is older than half an hour. */
     @Synchronized fun open(again: Boolean = false) {
@@ -74,12 +84,20 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
             owner = me.handle
             loaded = 0
             looked = 0
-            _state.value = SocialState(runCatching { JSONObject(file.readText()).takeIf { it.getString("owner") == me.handle }?.getJSONArray("friends")?.objects()?.map { Person.of(it.getString("user"), it) } }.getOrNull())
+            _state.value = SocialState(runCatching { JSONObject(file.readText()).takeIf { it.getString("owner") == me.handle }?.getJSONArray("friends")?.objects()?.map { Person.of(it.getString("user"), it) }?.filter { !hidden.hides(it.handle) } }.getOrNull(), banned = ban(me))
         }
         if (_state.value.busy) return
-        if (again || now() - loaded > 30 * 60_000) work { load(me) }
-        else if (now() - looked > 2 * 60_000) scope.launch { look(me) }
+        if (again || now() - loaded > 30 * 60_000) work { load(me, again) }
+        else if (now() - looked > 2 * 60_000) {
+            looked = now()
+            scope.launch {
+                runCatching { hidden.refresh() }.onFailure { Log.w("Social", it) }
+                if (hidden.version != version) work { load(me) } else look(me)      // someone is hidden now, or back
+            }
+        }
     }
+
+    private fun ban(me: Identity) = if (hidden.banned(me.handle)) hidden.reason(me.handle) else null
 
     private fun work(op: () -> Unit): Job {
         _state.update { it.copy(busy = true, error = null) }
@@ -92,10 +110,15 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
         }
     }
 
-    private fun load(me: Identity) {
+    private fun load(me: Identity, again: Boolean = false) {
+        hidden.refresh(again)
+        val seen = hidden.version
+        // At once, also when the rest can't be loaded.
+        _state.update { s -> s.copy(banned = ban(me), friends = s.friends?.filter { !hidden.hides(it.handle) }) }
         val people = people(follows(me.handle).first)
         if (this.me?.handle != me.handle) return
         loaded = now()
+        version = seen
         keep(me, people)
         look(me)
     }
@@ -114,12 +137,12 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
         runCatching { handles.chunked(100).flatMap { some -> x.project.getAll(null, some.map { "users/$it" }, listOf("listening")).values }.mapNotNull { d -> listensNow(d.fields.optJSONObject("listening"), x.id, now())?.let { d.id to it } } }
             .onFailure { Log.w("Social", it) }.getOrDefault(emptyList())
     }.sortedBy { it.second.at }.toMap()
-    fun listening(handle: String): Listen? = listening(listOf(handle))[handle]
+    fun listening(handle: String): Listen? = if (hides(handle)) null else listening(listOf(handle))[handle]
     /** Null when that can't be read, such as before the rules know it. */
     private fun playing(handles: List<String>): Map<String, Now>? = runCatching {
         handles.chunked(100).flatMap { some -> accounts.getAll(null, some.map { "playing/$it" }).values }.associate { it.id to Now.of(it.fields) }.filterValues { it.live(now()) && it.title.isNotEmpty() }
     }.onFailure { Log.w("Social", it) }.getOrNull()
-    fun playing(handle: String): Now? = playing(listOf(handle))?.get(handle)
+    fun playing(handle: String): Now? = if (hides(handle)) null else playing(listOf(handle))?.get(handle)
     private fun keep(me: Identity, people: List<Person>) {
         _state.update { it.copy(friends = order(people, it)) }
         file.writeText(JSONObject().put("owner", me.handle).put("friends", JSONArray(people.map { it.toJson() })).toString())
@@ -132,8 +155,22 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
         return (0 until (list?.length() ?: 0)).map { list!!.optString(it) }.filter(SinkAccount.HANDLE::matches).distinct() to doc
     }
 
-    /** Without those whose account was deleted. */
-    private fun people(handles: List<String>): List<Person> = handles.chunked(100).flatMap { some ->
+    private fun hides(h: String) = try { hidden.refresh(); hidden.hides(h) } catch (e: Exception) { Log.w("Social", e); true }
+
+    /** When person() found nobody: what to say instead of "isn't in Sink any more". As on sinkme.app, only staff are told of a ban, and the banned themselves. */
+    fun away(handle: String): Away? {
+        val me = me?.handle ?: return null
+        if (hidden.banned(handle)) {
+            val why = hidden.reason(handle).ifEmpty { "No reason given" }
+            if (handle == me) return Away("You're banned", why)
+            if (!hidden.banned(me) && staff(me)) return Away("@$handle is banned", why)
+        }
+        return if (hidden.blocked(handle)) Away("You blocked @$handle", "You don't see what they post, and they can't comment on your posts. You can unblock them on sinkme.app") else null
+    }
+    private fun staff(h: String) = h == "haptic" || runCatching { accounts.get(null, "tags/$h", listOf("developer", "mod"))?.fields?.run { optBoolean("developer") || optBoolean("mod") } }.getOrNull() == true
+
+    /** Without those whose account was deleted, and the hidden. */
+    private fun people(handles: List<String>): List<Person> = handles.filter { !hidden.hides(it) }.chunked(100).flatMap { some ->
         val profiles = accounts.getAll(null, some.map { "profiles/$it" }, listOf("name", "photo", "bio"))
         val gone = removed(some)
         val levels = runCatching { sink.getAll(null, some.map { "users/$it" }, listOf("level", "name")) }.getOrDefault(emptyMap())
@@ -145,12 +182,14 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
 
     private fun removed(handles: List<String>): Set<String> = listOf(sink, accounts).flatMap { p -> handles.map { "removed/$it" }.chunked(100).flatMap { p.getAll(null, it).values } }.map { it.id }.toSet()
 
-    fun person(handle: String): Person? = _state.value.friends?.firstOrNull { it.handle == handle } ?: people(listOf(handle)).firstOrNull()
+    fun person(handle: String): Person? { hidden.refresh(); return if (hidden.hides(handle)) null else known(handle) }
+    private fun known(handle: String): Person? = _state.value.friends?.firstOrNull { it.handle == handle } ?: people(listOf(handle)).firstOrNull()
 
     /** By the start of the user name or of the name. The database tells capitals apart, so the usual ways to write a name are all asked for. */
     fun search(text: String): List<Person> {
         val t = text.trim().removePrefix("@")
         if (t.isEmpty()) return emptyList()
+        hidden.refresh()
         val names = listOf(t, t.lowercase(), t.lowercase().replaceFirstChar(Char::uppercase), t.lowercase().split(' ').joinToString(" ") { w -> w.replaceFirstChar(Char::uppercase) }, t.uppercase()).distinct()
         val found = accounts.startsWith(null, "profiles", "user", t.lowercase(), 20, listOf("user")) + names.flatMap { accounts.startsWith(null, "profiles", "name", it, 20, listOf("user")) }
         return people(found.map { it.fields.optString("user") }.filter(SinkAccount.HANDLE::matches).distinct().take(40))
@@ -198,7 +237,8 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
 
     /** The latest posts of the friends and the person themselves, in every app. Everyone's newest are read and the others left out: the database can't pick by person and date at once. */
     fun latest(): List<Post> {
-        val who = _state.value.friends.orEmpty().map { it.handle }.toSet() + listOfNotNull(me?.handle)
+        hidden.refresh()
+        val who = _state.value.friends.orEmpty().map { it.handle }.toSet().plus(listOfNotNull(me?.handle)).filter { !hidden.hides(it) }.toSet()
         val newest = accounts.newest(null, "posts", "at", NEWEST, inAccounts)
         val new = newest.map(::inAccounts).filter { it.user in who }
         val gone = HashSet<String>()
@@ -215,15 +255,17 @@ class Social(ctx: Context, private val account: AccountStore, private val accoun
         val all = both(new + more, old)
         val people = all.map { it.user }.distinct()
         people.chunked(100).forEach { some -> accounts.getAll(null, some.map { "deleted/$it" }, listOf("posts")).values.forEach { gone += deleted(it, "posts") } }
+        people.forEach { gone += hidden.posts(it) }
         val out = removed(people)
         return sorted(all.filter { it.id !in gone && it.user !in out }.map { it.post() })
     }
 
     /** What someone posted and listened to, in every app, newest first. An old place that can't be reached is left out. */
     fun feed(handle: String): List<Post> {
-        if (handle in removed(listOf(handle))) return emptyList()
+        hidden.refresh()
+        if (hidden.hides(handle) || handle in removed(listOf(handle))) return emptyList()
         val new = accounts.where(null, "posts", "user", handle, inAccounts, 2000).map(::inAccounts)
-        val gone = deleted(accounts.get(null, "deleted/$handle", listOf("posts")), "posts").toHashSet()
+        val gone = deleted(accounts.get(null, "deleted/$handle", listOf("posts")), "posts").toHashSet().apply { addAll(hidden.posts(handle)) }
         val heard = ArrayList<Post>()
         val old = apps.flatMap { x ->
             runCatching {

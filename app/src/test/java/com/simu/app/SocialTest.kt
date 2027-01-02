@@ -53,9 +53,8 @@ class SocialTest : UiTest() {
         tab(); waitText("Sign in with Sink"); shot("110-friends-signed-out")
         val h = "me$id"; store.settings[NowPlaying.KEY] = "0"; store.settings[Posts.KEY] = "0"; signIn(h); waitText("You don't follow anyone yet")
         // Search, by the start of a name in any capitals or of the user name. Deleted people aren't found.
-        press(android.view.KeyEvent.KEYCODE_BUTTON_SELECT); assertTrue(a.nav.ask is Type); ui.onNodeWithTag("text").performTextInput("ann"); press(KeyEventStart)
-        // The first search of a run: the emulator is slow to start with.
-        val asked = System.nanoTime(); ui.waitUntil(40_000) { ui.onAllNodesWithText("Ann $id", substring = true).fetchSemanticsNodes().isNotEmpty() }; println("first search: ${(System.nanoTime() - asked) / 1_000_000} ms"); shot("111-people")
+        press(android.view.KeyEvent.KEYCODE_BUTTON_SELECT); assertTrue(a.nav.ask is Type); ui.onNodeWithTag("text").performTextInput("ann $id"); press(KeyEventStart)      // every test here makes an Ann, and only the first few people fit on the page
+        waitText("Ann $id"); shot("111-people")
         assertEquals(listOf("ann$id"), social.search("ANN $id").map { it.handle } ); assertEquals(listOf("bob$id"), social.search("@bob$id").map { it.handle }); assertTrue(social.search("ann").none { it.handle == "gone$id" }); assertTrue(social.search("  ").isEmpty())
         // The page and its feed: both apps, newest first, without the deleted one.
         ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(PersonPage("ann$id")) }; waitText("Can't stop playing this one by Daft Punk with @bob$id"); waitText("from Pod-Sink"); waitText("Music all day"); waitText("Level 12"); shot("112-person")
@@ -68,6 +67,61 @@ class SocialTest : UiTest() {
         // Without internet the tab still shows who they are; signed out it shows nobody.
         val kept = Social(a.app, a.app.account, Firebase("demo-accounts", "fake"), listOf(SinkApp("sink", "Sink", Firebase("demo-nowhere", "")))); kept.open(); assertEquals(listOf("Bob $id"), kept.state.value.friends!!.map { it.title })
         a.app.account.signOut(); ui.waitUntil(5_000) { a.app.account.state.value.me == null }; ui.waitForIdle(); waitText("Sign in with Sink"); assertNull(social.state.value.friends)
+    }
+
+    private fun staffDid(h: String, vararg f: Pair<String, Any>) = has("demo-accounts", "moderated/$h", JSONObject().put("user", h).put("by", "haptic").also { o -> f.forEach { (k, v) -> o.put(k, v) } })
+
+    @Test fun bannedBlockedAndDeletedByStaffStayHidden() {
+        val h = "hid$id"; store.settings[NowPlaying.KEY] = "0"; store.settings[Posts.KEY] = "0"; signIn(h); val now = System.currentTimeMillis()
+        val ann = "ann$id"; val bob = "bob$id"; val cat = "cat$id"; profile(cat, "Cat $id")
+        has("demo-accounts", "profiles/$h", JSONObject().put("friends", JSONArray().put(ann).put(bob).put(cat)).put("friendsAt", 5L))
+        for (p in listOf(bob, cat)) {
+            has("demo-accounts", "playing/$p", JSONObject().put("user", p).put("app", "simu").put("title", "Final Fantasy VII").put("detail", "PlayStation").put("at", now - 60_000).put("on", true))
+            has("demo-accounts", "posts/$p-n", JSONObject().put("user", p).put("text", "from $p").put("at", now - 60_000).put("app", "web"))
+            has("demo-sink", "users/$p", JSONObject().put("user", p).put("listening", JSONObject().put("playing", true).put("now", JSONObject().put("title", "Song").put("artist", "Someone").put("at", now - 60_000))))
+        }
+        fun names() = social.state.value.friends?.map { it.handle }.orEmpty().toSet()
+        fun load(vararg who: String) { social.open(true); ui.waitUntil(20_000) { social.state.value.run { !busy && error == null && friends != null } && names() == who.toSet() } }
+        load(ann, bob, cat); assertEquals(setOf(bob, cat), social.latest().map { it.user }.filter { it != ann }.toSet()); assertEquals(setOf(bob, cat), social.state.value.playing.keys)
+
+        // Staff delete a post that is still in the old place, and ban Bob. This person blocked Cat.
+        staffDid(ann, "posts" to JSONArray().put("p1")); staffDid(bob, "banned" to true, "reason" to "spam")
+        has("demo-accounts", "blocks/$h", JSONObject().put("user", h).put("items", JSONArray().put(cat)))
+        load(ann)
+        assertEquals(emptySet<String>(), social.state.value.run { playing.keys + listening.keys }); assertEquals(listOf("p2"), social.feed(ann).map { it.id.substringAfter('-') }); assertEquals(setOf("$ann-p2"), social.latest().map { it.id }.toSet())
+        for (p in listOf(bob, cat)) { assertNull(social.person(p)); assertTrue(social.feed(p).isEmpty()); assertNull(social.playing(p)); assertNull(social.listening(p)); assertTrue(social.search("@$p").isEmpty()) }
+        // Still followed: only hidden, and nothing was written.
+        assertEquals("""["$ann","$bob","$cat"]""", follows(h))
+        // Nobody else is told of the ban; staff are.
+        assertNull(social.away(bob)); assertEquals("You blocked @$cat", social.away(cat)!!.title)
+        has("demo-accounts", "tags/$h", JSONObject().put("tags", JSONArray()).put("developer", false).put("mod", true).put("tester", false).put("by", "haptic")); assertEquals(Away("@$bob is banned", "spam"), social.away(bob))
+        ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(PersonPage(cat)) }; waitText("You blocked @$cat"); shot("123-blocked")
+        // A list that is private stays in its own file, and another person on this device doesn't get it.
+        val file = File(a.noBackupFilesDir, "blocks.json"); assertTrue(cat in file.readText()); assertFalse(cat in File(a.noBackupFilesDir, "moderated.json").readText())
+
+        // Without internet: as it was known last.
+        val off = Social(a.app, a.app.account, Firebase("demo-accounts", "fake"), listOf(SinkApp("sink", "Sink", Firebase("demo-nowhere", "")))); File(a.noBackupFilesDir, "friends.json").writeText(JSONObject().put("owner", h).put("friends", JSONArray(listOf(ann, bob, cat).map { Person(it).toJson() })).toString())
+        off.open(); assertEquals(listOf(ann), off.state.value.friends!!.map { it.handle })
+
+        // The ban is lifted, the block taken back: both are there again.
+        staffDid(bob, "banned" to false, "reason" to ""); has("demo-accounts", "blocks/$h", JSONObject().put("items", JSONArray())); load(ann, bob, cat); assertEquals(1, social.feed(bob).count { it.text == "from $bob" })
+        // Banned oneself.
+        staffDid(h, "banned" to true, "reason" to "too loud"); social.open(true); ui.waitUntil(20_000) { social.state.value.run { !busy && banned == "too loud" } }; tab(); waitText("You're banned"); waitText("too loud"); shot("124-you-are-banned")
+        a.app.account.signOut(); ui.waitUntil(5_000) { a.app.account.state.value.me == null && !file.exists() }
+    }
+
+    /** What one look costs, and that it doesn't look more often than it should. */
+    @Test fun lookingForTheHiddenReadsLittle() {
+        val dir = File(a.cacheDir, "hidden$id").apply { mkdirs() }; var t = 1_000_000_000L
+        staffDid("one$id", "banned" to true); Thread.sleep(50); staffDid("two$id", "posts" to JSONArray().put("x"))
+        fun hidden(emulator: Boolean = true) = Hidden(dir, Firebase("demo-accounts", "fake", emulator), a.app.account) { t }
+        val x = hidden(); x.refresh(); assertTrue(x.banned("one$id")); assertEquals(listOf("two$id-x"), x.posts("two$id")); assertEquals(1, x.version)
+        staffDid("one$id", "banned" to false); t += 60_000; x.refresh(); assertTrue("not before two minutes", x.banned("one$id")); t += 61_000; x.refresh(); assertFalse(x.banned("one$id")); assertEquals(2, x.version); t += 121_000; x.refresh(); assertEquals(2, x.version)
+        // After the first time only what changed is asked for.
+        val from = JSONObject(File(dir, "moderated.json").readText()).getLong("newest"); assertEquals(listOf("one$id"), accounts.changed(null, "moderated", "ts", from, 10, listOf("ts")).map { it.id })
+        // No answer: the last list. None at all yet: it says so instead of showing everyone.
+        hidden(false).let { it.refresh(); assertEquals(listOf("two$id-x"), it.posts("two$id")) }
+        File(dir, "moderated.json").delete(); assertThrows(Exception::class.java) { hidden(false).refresh() }
     }
 
     @Test fun whatIsPlayedShowsWhileItRuns() {

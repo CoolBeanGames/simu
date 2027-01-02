@@ -1,6 +1,6 @@
-# Testing 0.11.0 to 0.27.0
+# Testing 0.11.0 to 0.28.0
 
-Simu updates itself: Settings, About and updates, Check for updates. It should say 0.27.0.
+Simu updates itself: Settings, About and updates, Check for updates. It should say 0.28.0.
 
 The database rules are published already. Don't publish `accounts.rules` from an older Simu: it would switch off posting for every Sink app.
 
@@ -28,6 +28,13 @@ The database rules are published already. Don't publish `accounts.rules` from an
 - The first start downloads the core and its files (about 12 MB).
 - Your phone is on the low side for GameCube. If a game is slow: RetroArch's menu, Core options, Graphics, Internal Resolution 1x, and Shader Compilation "Async (Skip Rendering)".
 - A Wii disc gives a message instead of starting.
+
+## Hidden people and posts (0.28.0)
+Tested against the local Firebase emulator, never on a phone.
+- Block someone you follow on sinkme.app, then in Simu: Friends, Options, Refresh. They are gone from the friends, from Latest and from the search. Their page says “You blocked @name”.
+- Turn on flight mode and open Simu again: they stay hidden.
+- Unblock them on the website and refresh: everything of theirs is back. Blocking also unfollows, so follow them again if you want them among your friends.
+- A post that staff deleted doesn't show in Simu, also when it was made in an older app.
 
 ## Videos of games (0.27.0)
 Never tried on a phone at all: neither the encoders nor the speed. Only games that run inside Simu can be recorded, not NetherSX2, PPSSPP or Android games.

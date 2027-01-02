@@ -45,6 +45,7 @@ private fun colorOf(p: Person) = COLORS[Math.floorMod(p.handle.hashCode(), COLOR
     val friends = s.friends
     val menu = { friendsMenu(a) }
     if (me.me?.complete != true) return listOf(Tile("Sign in with Sink", "Then the people you follow in Sink are here too", Color(0xFF3F7F0E), Icons.Default.AccountCircle) { a.nav.open(ListPage("account")) })
+    s.banned?.let { why -> return listOf(Tile("You're banned", why.ifEmpty { "No reason given" }, Color(0xFFB4541A), Icons.Default.Warning, x = menu) { social.open(true) }) }
     return buildList {
         if (friends == null) add(if (s.busy || s.error == null) Tile("Looking for your friends", "The people you follow in Sink", Color(0xFF515B66), Icons.Default.Group, x = menu) {} else Tile("Couldn't load your friends", "${s.error} Select to try again", Color(0xFFB4541A), Icons.Default.CloudOff, x = menu) { social.open(true) })
         if (friends != null) add(Tile("Latest", "What your friends posted, played and earned", Color(0xFF3B4A5A), Icons.Default.DynamicFeed, x = menu) { a.nav.open(FeedPage) })
@@ -96,11 +97,12 @@ private fun personMenu(a: MainActivity, p: Person) {
     val look = LocalLook.current
     val s by social.state.collectAsStateWithLifecycle()
     var turn by remember { mutableIntStateOf(0) }
-    val who by produceState<Result<Person?>?>(null, p.handle, turn) { value = withContext(Dispatchers.IO) { runCatching { social.person(p.handle) } } }
+    val who by produceState<Result<Pair<Person?, Away?>>?>(null, p.handle, turn) { value = withContext(Dispatchers.IO) { runCatching { social.person(p.handle).let { it to if (it == null) social.away(p.handle) else null } } } }
     val feed by produceState<Result<List<Post>>?>(null, p.handle, turn) { value = null; value = withContext(Dispatchers.IO) { runCatching { social.feed(p.handle) } } }
     val playing by produceState<Now?>(null, p.handle, turn) { value = withContext(Dispatchers.IO) { social.playing(p.handle) } }
     val hears by produceState<Listen?>(null, p.handle, turn) { value = withContext(Dispatchers.IO) { social.listening(p.handle) } }
-    val x = who?.getOrNull()
+    val x = who?.getOrNull()?.first
+    val away = who?.getOrNull()?.second
     val mine = a.app.account.state.collectAsStateWithLifecycle().value.me
     val hidden = hidden(a)
     val items = buildList {
@@ -112,7 +114,7 @@ private fun personMenu(a: MainActivity, p: Person) {
         val posts = feed?.getOrNull()
         when {
             who?.isFailure == true || feed?.isFailure == true -> add(Item("Couldn't load this page", "Are you online? Select to try again", onClick = retry))
-            who?.isSuccess == true && x == null -> add(Item("This person isn't in Sink any more"))
+            who?.isSuccess == true && x == null -> add(if (away != null) Item(away.title, away.text) else Item("This person isn't in Sink any more"))
             posts == null -> add(Item("Loading"))
             posts.isEmpty() -> add(Item("Nothing posted yet"))
             else -> { add(head("Feed")); posts.forEach { t ->
