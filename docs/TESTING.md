@@ -1,6 +1,6 @@
-# Testing 0.11.0 to 0.35.0
+# Testing 0.11.0 to 0.36.0
 
-Simu updates itself: Settings, About and updates, Check for updates. It should say 0.35.0.
+Simu updates itself: Settings, About and updates, Check for updates. It should say 0.36.0.
 
 The database rules are published already. Don't publish `accounts.rules` from an older Simu: it would switch off posting for every Sink app.
 
@@ -29,6 +29,13 @@ The database rules are published already. Don't publish `accounts.rules` from an
 - Your phone is on the low side for GameCube. If a game is slow: RetroArch's menu, Core options, Graphics, Internal Resolution 1x, and Shader Compilation "Async (Skip Rendering)".
 - A Wii disc gives a message instead of starting.
 
+## Only what was made in Simu (0.36.0)
+Tested against the Firebase emulator. Never tried on a phone or with the real posts.
+- Friends, Latest, and the pages of a few people: only games played, achievements, trophies, screenshots and reviews from Simu. Nothing about music or podcasts, and nothing written on sinkme.app or in another app.
+- The line under a friend says what they play in Simu, never what they listen to.
+- Someone who never used Simu: "Nothing posted in Simu yet". They are still in your list.
+- In Latest, go down a few posts, open one and press Back: you are still at the same one.
+
 ## The buttons, while Select is held (0.35.0)
 The bar itself was tested, and the native code compiles. Nothing of it ever ran in a game.
 - In a game, hold Select: after a moment a bar at the bottom shows the buttons for screenshot, recording, quick menu and save states. It goes away when you let go.
@@ -46,13 +53,6 @@ Tested with the height that is left above a keyboard of 180 to 210 dp, and with 
 - Send it empty: only the stars are posted. Only the first time it asks whether everyone may read it.
 - With a gamepad: Start sends, B goes back to the stars, A opens the keyboard. With a real keyboard: Ctrl and Enter send.
 - Screenshots, post one, Change the text: the same field. Search and sign-in: the field has its full height above the keyboard.
-
-## An hour of listening (0.33.0)
-Tested with made-up plays and plain colours for covers. Never tried on a phone, with real plays or with Apple's search.
-- Open Friends, Latest. What a friend listened to in an hour is one entry with its covers, and says the same as on sinkme.app.
-- Can you read it from the couch? Press A: the full list, with the time of each song. Options: their page.
-- The covers should come by themselves. Those that Sink didn't send take about a second and a half each. A music sign stays where none was found.
-- Your own listening is on your own page, not in Latest.
 
 ## Hints for the other apps (0.32.0)
 Tested with a pretend server. Never tried on a phone or with the real one.
@@ -155,16 +155,13 @@ Never tried on a phone. NetherSX2 stays as it is and stays the default while it 
 - Turn on airplane mode, play and earn one: it says so, and the list shows "Waiting to be sent". Go online and open Simu: it is sent.
 
 ## 5. Friends
-- The new tab shows who you follow in Sink. Open someone: their posts from Sink and Pod-Sink, newest first.
+- The new tab shows who you follow in Sink. Open someone: what they posted in Simu, newest first.
 - Select finds people. Follow someone and look in Sink: they are in your list there too. Unfollow is under Options.
 
 ## 6. Now playing
 - The friends tab asks once whether to show what you play. Say yes and start a game.
 - Look at your page with a second account, or in the Firebase console: Sink Accounts, `playing`, your name. `on` is true, and false after you leave the game.
 - Settings, Connections, Sink account: turn "Show what I play" off, and the entry is gone.
-
-## 7. Listening to
-- Play a song in Sink, wait half a minute, and open your page (Settings, Connections, Sink account, Your feed): "Listening to …". The same with an episode in Pod-Sink.
 
 ## 8. Posts
 - Say yes to the second question. Play a game for 5 minutes or more and leave it. Your feed has "Played … for … min". Play it again: the same post grows.

@@ -15,7 +15,6 @@ Your games on Android, styled after the Xbox 360's NXE dashboard. It lists the g
 - **Batteries:** the device, a wireless gamepad and Bluetooth headphones, in the corner of every screen.
 - **Your own touch:** a song per game that plays while it is in front, and a picture per system.
 - **Reviews:** give a game 1 to 5 stars, with words if you like, and read what others think of it, whatever the region or console.
-- **Listening:** see what your friends listened to in Sink and Pod-Sink, an hour at a time, with the covers.
 - **Backup of your saves:** of all games, by itself while you play, in files you choose once, for example in your Google Drive. With older versions, for a new phone, and between two devices: a newer save is offered before the game starts and never replaces yours silently.
 - **Optional:** an FTP server for copying games, use as home screen.
 - A start video plays when Simu is opened fresh; any button or a tap skips it.

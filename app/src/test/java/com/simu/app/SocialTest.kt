@@ -36,11 +36,15 @@ class SocialTest : UiTest() {
         val face = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).run { eraseColor(android.graphics.Color.rgb(214, 90, 40)); java.io.ByteArrayOutputStream().also { compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it) }.toByteArray() }
         profile("ann$id", "Ann $id", "Music all day"); profile("bob$id", "Bob $id"); profile("gone$id", "Ann Gone"); has("demo-accounts", "profiles/ann$id", JSONObject().put("photo", Base64.getEncoder().encodeToString(face)))
         has("demo-sink", "removed/gone$id", JSONObject().put("by", "haptic"))
-        has("demo-sink", "users/ann$id", JSONObject().put("user", "ann$id").put("name", "old name").put("level", 12).put("deletedPosts", JSONArray().put("p3")))
+        has("demo-sink", "users/ann$id", JSONObject().put("user", "ann$id").put("name", "old name").put("level", 12)); has("demo-own", "users/ann$id", JSONObject().put("user", "ann$id").put("deletedPosts", JSONArray().put("p3")))
         val now = System.currentTimeMillis()
         fun post(p: String, n: String, text: String, min: Int) = has(p, "posts/ann$id-$n", JSONObject().put("user", "ann$id").put("text", text).put("at", now - min * 60_000L))
-        post("demo-sink", "p1", "Can't stop playing **this** one by ![Daft Punk] with @bob$id", 5); post("demo-pod", "p2", "New episode of ![The Show](https://example.com/feed) is great", 90); post("demo-sink", "p3", "deleted elsewhere", 1)
-        has("demo-sink", "posts/bob$id-x", JSONObject().put("user", "bob$id").put("text", "not hers").put("at", now))
+        // Of Simu: one in its own project, one in Sink Accounts, one that was deleted.
+        post("demo-own", "p1", "Played with @bob$id", 5); post("demo-accounts", "p2", "My best picture", 90); has("demo-accounts", "posts/ann$id-p2", JSONObject().put("app", "simu")); post("demo-own", "p3", "deleted elsewhere", 1)
+        // Of everything else: none of this may show anywhere in Simu.
+        post("demo-sink", "s1", "Can't stop playing this one", 4); post("demo-pod", "s2", "New episode of The Show", 3)
+        for (app in listOf("web", "sink", "pod", "tracker", "")) { post("demo-accounts", "x$app", "from elsewhere: $app", 2); if (app.isNotEmpty()) has("demo-accounts", "posts/ann$id-x$app", JSONObject().put("app", app)) }
+        has("demo-sink", "users/bob$id", JSONObject().put("user", "bob$id").put("listening", JSONObject().put("playing", true).put("now", JSONObject().put("title", "Song").put("artist", "Someone").put("at", now - 60_000)).put("recent", JSONArray().put(JSONObject().put("title", "Song").put("artist", "Someone").put("at", now - 60_000)))))
     }
     private fun signIn(h: String) {
         a.app.account.signIn { """{"sub":"$h","email":"$h@example.com","email_verified":true}""" }; ui.waitUntil(15_000) { a.app.account.state.value.run { !busy && me != null } }
@@ -56,16 +60,16 @@ class SocialTest : UiTest() {
         press(android.view.KeyEvent.KEYCODE_BUTTON_SELECT); assertTrue(a.nav.ask is Type); ui.onNodeWithTag("text").performTextInput("ann $id"); press(KeyEventStart)      // every test here makes an Ann, and only the first few people fit on the page
         waitText("Ann $id"); shot("111-people")
         assertEquals(listOf("ann$id"), social.search("ANN $id").map { it.handle } ); assertEquals(listOf("bob$id"), social.search("@bob$id").map { it.handle }); assertTrue(social.search("ann").none { it.handle == "gone$id" }); assertTrue(social.search("  ").isEmpty())
-        // The page and its feed: both apps, newest first, without the deleted one.
-        ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(PersonPage("ann$id")) }; waitText("Can't stop playing this one by Daft Punk with @bob$id"); waitText("from Pod-Sink"); waitText("Music all day"); waitText("Level 12"); shot("112-person")
-        val feed = social.feed("ann$id"); assertEquals(listOf("sink", "pod"), feed.map { it.from }); assertEquals("New episode of The Show is great", feed[1].text)
+        // The page and its feed: what was made in Simu, from both places, newest first, without the deleted one.
+        ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(PersonPage("ann$id")) }; waitText("Played with @bob$id"); waitText("My best picture"); ui.onAllNodesWithText("from ", substring = true).assertCountEquals(0); waitText("Music all day"); waitText("Level 12"); shot("112-person")
+        assertEquals(listOf("Played with @bob$id", "My best picture"), social.feed("ann$id").map { it.text }); assertTrue(social.feed("bob$id").isEmpty())
         // Follow: in the shared list, and someone followed meanwhile in another app stays.
         has("demo-accounts", "profiles/$h", JSONObject().put("friends", JSONArray().put("bob$id")).put("friendsAt", System.currentTimeMillis() + 60_000)); val at = accounts.get(null, "profiles/$h")!!.fields.getLong("friendsAt")
         press(A); ui.waitUntil(10_000) { follows(h).contains("ann$id") }; assertEquals("""["bob$id","ann$id"]""", follows(h)); assertTrue(accounts.get(null, "profiles/$h")!!.fields.getLong("friendsAt") > at); waitText("You follow Ann"); ui.onNodeWithText("Follow").assertDoesNotExist(); press(KeyEventStart); waitText("Unfollow"); press(B)
         tab(); social.open(true); waitText("Bob $id"); ui.waitUntil(10_000) { !social.state.value.busy }; assertEquals(listOf("Ann $id", "Bob $id"), social.state.value.friends!!.map { it.title }); ui.waitForIdle(); shot("113-friends")
         ui.runOnUiThread { a.nav.spot("tab$FRIENDS").intValue = 1 }; ui.waitForIdle(); press(X); assertTrue(a.nav.ask is Choose); shot("114-friend-menu"); press(down, A); ui.waitUntil(10_000) { follows(h) == """["bob$id"]""" }
         // Without internet the tab still shows who they are; signed out it shows nobody.
-        val kept = Social(a.app, a.app.account, Firebase("demo-accounts", "fake"), listOf(SinkApp("sink", "Sink", Firebase("demo-nowhere", "")))); kept.open(); assertEquals(listOf("Bob $id"), kept.state.value.friends!!.map { it.title })
+        val kept = Social(a.app, a.app.account, Firebase("demo-accounts", "fake"), Firebase("demo-nowhere", ""), Firebase("demo-nowhere", "")); kept.open(); assertEquals(listOf("Bob $id"), kept.state.value.friends!!.map { it.title })
         a.app.account.signOut(); ui.waitUntil(5_000) { a.app.account.state.value.me == null }; ui.waitForIdle(); waitText("Sign in with Sink"); assertNull(social.state.value.friends)
     }
 
@@ -77,8 +81,7 @@ class SocialTest : UiTest() {
         has("demo-accounts", "profiles/$h", JSONObject().put("friends", JSONArray().put(ann).put(bob).put(cat)).put("friendsAt", 5L))
         for (p in listOf(bob, cat)) {
             has("demo-accounts", "playing/$p", JSONObject().put("user", p).put("app", "simu").put("title", "Final Fantasy VII").put("detail", "PlayStation").put("at", now - 60_000).put("on", true))
-            has("demo-accounts", "posts/$p-n", JSONObject().put("user", p).put("text", "from $p").put("at", now - 60_000).put("app", "web"))
-            has("demo-sink", "users/$p", JSONObject().put("user", p).put("listening", JSONObject().put("playing", true).put("now", JSONObject().put("title", "Song").put("artist", "Someone").put("at", now - 60_000))))
+            has("demo-accounts", "posts/$p-n", JSONObject().put("user", p).put("text", "from $p").put("at", now - 60_000).put("app", "simu"))
         }
         fun names() = social.state.value.friends?.map { it.handle }.orEmpty().toSet()
         fun load(vararg who: String) { social.open(true); ui.waitUntil(20_000) { social.state.value.run { !busy && error == null && friends != null } && names() == who.toSet() } }
@@ -88,8 +91,8 @@ class SocialTest : UiTest() {
         staffDid(ann, "posts" to JSONArray().put("p1")); staffDid(bob, "banned" to true, "reason" to "spam")
         has("demo-accounts", "blocks/$h", JSONObject().put("user", h).put("items", JSONArray().put(cat)))
         load(ann)
-        assertEquals(emptySet<String>(), social.state.value.run { playing.keys + listening.keys }); assertEquals(listOf("p2"), social.feed(ann).map { it.id.substringAfter('-') }); assertEquals(setOf("$ann-p2"), social.latest().map { it.id }.toSet())
-        for (p in listOf(bob, cat)) { assertNull(social.person(p)); assertTrue(social.feed(p).isEmpty()); assertNull(social.playing(p)); assertNull(social.listening(p)); assertTrue(social.search("@$p").isEmpty()) }
+        assertEquals(emptySet<String>(), social.state.value.playing.keys); assertEquals(listOf("p2"), social.feed(ann).map { it.id.substringAfter('-') }); assertEquals(setOf("$ann-p2"), social.latest().map { it.id }.toSet())
+        for (p in listOf(bob, cat)) { assertNull(social.person(p)); assertTrue(social.feed(p).isEmpty()); assertNull(social.playing(p)); assertTrue(social.search("@$p").isEmpty()) }
         // Still followed: only hidden, and nothing was written.
         assertEquals("""["$ann","$bob","$cat"]""", follows(h))
         // Nobody else is told of the ban; staff are.
@@ -100,7 +103,7 @@ class SocialTest : UiTest() {
         val file = File(a.noBackupFilesDir, "blocks.json"); assertTrue(cat in file.readText()); assertFalse(cat in File(a.noBackupFilesDir, "moderated.json").readText())
 
         // Without internet: as it was known last.
-        val off = Social(a.app, a.app.account, Firebase("demo-accounts", "fake"), listOf(SinkApp("sink", "Sink", Firebase("demo-nowhere", "")))); File(a.noBackupFilesDir, "friends.json").writeText(JSONObject().put("owner", h).put("friends", JSONArray(listOf(ann, bob, cat).map { Person(it).toJson() })).toString())
+        val off = Social(a.app, a.app.account, Firebase("demo-accounts", "fake"), Firebase("demo-nowhere", ""), Firebase("demo-nowhere", "")); File(a.noBackupFilesDir, "friends.json").writeText(JSONObject().put("owner", h).put("friends", JSONArray(listOf(ann, bob, cat).map { Person(it).toJson() })).toString())
         off.open(); assertEquals(listOf(ann), off.state.value.friends!!.map { it.handle })
 
         // The ban is lifted, the block taken back: both are there again.
@@ -144,30 +147,23 @@ class SocialTest : UiTest() {
         runBlocking { a.app.playing.sync().join() }; assertNull(doc()); assertEquals("", store.settings[NowPlaying.SENT]); store.settings["session"] = ""
     }
 
-    @Test fun whatFriendsListenToInSinkAndPodSink() {
-        val h = "ear$id"; store.settings[NowPlaying.KEY] = "0"; store.settings[Posts.KEY] = "0"; signIn(h); has("demo-accounts", "profiles/$h", JSONObject().put("friends", JSONArray().put("ann$id").put("bob$id")).put("friendsAt", 5L)); val now = System.currentTimeMillis()
-        fun song(t: String, min: Int, album: String = "Discovery", podcast: Boolean = false) = JSONObject().put("title", t).put("artist", if (podcast) "The Show" else "Daft Punk").put("album", album).put("podcast", podcast).put("at", now - min * 60_000L)
-        val hour = now - now % 3600_000L; fun at(t: String, hours: Int, min: Int, album: String = "Discovery", podcast: Boolean = false) = song(t, 0, album, podcast).put("at", hour - hours * 3600_000L + min * 60_000L)
-        fun user(p: String, who: String, playing: Boolean, n: JSONObject, vararg recent: JSONObject) = has(p, "users/$who$id", JSONObject().put("user", who + id).put("listening", JSONObject().put("playing", playing).put("now", n).put("recent", JSONArray(recent.toList()))))
-        user("demo-sink", "bob", true, song("Digital Love", 2), at("Digital Love", 2, 50), at("Aerodynamic", 2, 46), at("Voyager", 2, 42), at("Thriller", 4, 5, "Thriller").put("liked", true)); user("demo-pod", "bob", true, song("Episode 12", 30, "", true), at("Episode 12", 2, 30, "", true))
-        user("demo-pod", "ann", true, song("Too long ago", 50, "", true))
-        social.open(true); ui.waitUntil(10_000) { social.state.value.run { !busy && listening.isNotEmpty() } }
-        assertEquals("the newer of both, and nobody whose phone went silent", mapOf("bob$id" to "Digital Love"), social.state.value.listening.mapValues { it.value.title }); assertEquals(listOf("bob$id", "ann$id"), social.state.value.friends!!.map { it.handle })
-        tab(); ui.runOnUiThread { a.nav.spot("tab$FRIENDS").intValue = 1 }; waitText("Listening to Digital Love by Daft Punk"); waitText("in Sink"); shot("120-friend-listens")
-        has("demo-accounts", "playing/bob$id", JSONObject().put("user", "bob$id").put("app", "simu").put("title", "Final Fantasy VII").put("detail", "PlayStation").put("at", now).put("on", true)); social.open(true); waitText("Playing Final Fantasy VII"); waitText("PlayStation · Listening to Digital Love"); shot("121-plays-and-listens")
-        press(A); waitText("Listened to 3 songs from Discovery and 1 podcast episode"); shot("122-person-listens"); see("Listened to Thriller"); waitText("Listened to Thriller")
-        assertEquals(setOf("not hers", "Listened to 3 songs from Discovery and 1 podcast episode", "Listened to Thriller"), social.feed("bob$id").map { it.text }.toSet())
-        // The feed of everyone: the same posts under the same keys, from what was read for the friends, so nothing more is read. Covers: as many as there are albums.
-        val apple = (1..11).map { "https://is1-ssl.mzstatic.com/$it.jpg" }
-        coil.Coil.setImageLoader(coil.ImageLoader.Builder(a).components { add(coil.intercept.Interceptor { c -> coil.request.SuccessResult(android.graphics.drawable.ColorDrawable(android.graphics.Color.HSVToColor(floatArrayOf(c.request.data.toString().hashCode().mod(360).toFloat(), .5f, .7f))), c.request, coil.decode.DataSource.MEMORY) }) }.build())
-        try {
-            has("demo-sink", "users/ann$id", JSONObject().put("user", "ann$id").put("listening", JSONObject().put("playing", false).put("recent", JSONArray((1..11).map { at("Song $it", 1, it, "Album $it").put("art", apple[it - 1]) })).put("more", JSONArray((1..4).map { at("Early $it", 3, it, "Record $it").apply { if (it != 2) put("art", apple[it]) } }))))
-            social.open(true); ui.waitUntil(10_000) { !social.state.value.busy }; val all = social.latest().filter { it.heard != null }
-            assertEquals(listOf("listen:ann$id-${hour - 3600_000}" to "Listened to 11 songs from 11 albums", "listen:bob$id-${hour - 2 * 3600_000}" to "Listened to 3 songs from Discovery and 1 podcast episode", "listen:ann$id-${hour - 3 * 3600_000}" to "Listened to 4 songs from 4 albums", "listen:bob$id-${hour - 4 * 3600_000}" to "Listened to Thriller"), all.map { it.id to it.text })
-            ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(FeedPage) }; waitText("Listened to 11 songs from 11 albums"); waitText("+3"); ui.waitForIdle(); shot("161-feed-listens"); fun pick(t: String) { val n = social.latest().indexOfFirst { it.text == t }; ui.runOnUiThread { a.nav.spot("feed").intValue = n }; waitText(t); ui.waitForIdle() }; pick("Listened to 11 songs from 11 albums"); shot("162-feed-listens-2")
-            press(A); waitText("Song 11"); waitText("Daft Punk · Album 11"); shot("163-listens"); press(X); waitText("Their page"); press(B, B); waitText("Latest"); pick("Listened to 4 songs from 4 albums"); press(A); waitText("Early 4"); shot("164-listens-4")
-        } finally { coil.Coil.reset() }
-        assertNull(listensNow(JSONObject().put("playing", false).put("now", song("x", 1)), "sink", now)); assertNull(listensNow(null, "sink", now))
+    /** Latest, a friend's tile and page, and alerts: only what was made in Simu. Comments and likes on that count wherever they were written. */
+    @Test fun onlyWhatWasMadeInSimu() {
+        val h = "only$id"; val ann = "ann$id"; val bob = "bob$id"; store.settings[NowPlaying.KEY] = "0"; store.settings[Posts.KEY] = "0"; signIn(h); has("demo-accounts", "profiles/$h", JSONObject().put("friends", JSONArray().put(ann).put(bob)).put("friendsAt", 5L)); val now = System.currentTimeMillis()
+        fun plays(app: String) = has("demo-accounts", "playing/$bob", JSONObject().put("user", bob).put("app", app).put("title", "Final Fantasy VII").put("detail", "PlayStation").put("at", now).put("on", true))
+        for (app in listOf("tracker", "web")) { plays(app); social.open(true); ui.waitUntil(10_000) { social.state.value.run { !busy && friends?.size == 2 } }; assertTrue(app, social.state.value.playing.isEmpty()); assertNull(social.playing(bob)) }
+        tab(); ui.runOnUiThread { a.nav.spot("tab$FRIENDS").intValue = 2 }; waitText("Bob $id"); ui.onAllNodesWithText("Listening", substring = true).assertCountEquals(0); shot("120-friend")
+        plays("simu"); assertEquals("Final Fantasy VII", social.playing(bob)?.title)
+        assertEquals(listOf("Played with @$bob", "My best picture"), social.latest().map { it.text })
+        ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(PersonPage(bob)) }; waitText("Nothing posted in Simu yet"); waitText("Playing Final Fantasy VII"); shot("122-person")
+        // Back from an opened post: still at the same one.
+        val pic = "https://sinkme.app/img/$ann/abcdefgh12345678.jpg"; has("demo-accounts", "posts/$ann-p2", JSONObject().put("text", "My best picture\n$pic"))
+        ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(FeedPage) }; waitText("My best picture"); ui.onAllNodesWithText("elsewhere", substring = true).assertCountEquals(0); press(down); shot("161-latest"); assertEquals(1, a.nav.spot("feed").intValue); press(A); assertTrue(a.nav.pages.last() is PostPage); press(B); waitText("Played with @$bob"); ui.waitUntil(10_000) { a.nav.spot("feed").intValue == 1 }
+        // Alerts name a thread. A reply is found through the comment it hangs on.
+        fun comment(n: String, on: String) = has("demo-accounts", "comments/$bob-$n", JSONObject().put("user", bob).put("on", on).put("text", "Nice").put("at", now).put("app", "web"))
+        comment("c1", "post:$ann-shot-1"); comment("c2", "cm:$bob-c1"); comment("c3", "post:$ann-web-1"); comment("c4", "cm:$bob-c3"); comment("c5", "listen:$ann-1")
+        for (on in listOf("post:$ann-play-20270102-aa-bb", "post:$ann-review-x", "cm:$bob-c1", "cm:$bob-c2")) assertTrue(on, social.ofSimu(on))
+        for (on in listOf("", "post:$ann-web-1", "post:$ann-1767168900123", "listen:$ann-1", "cm:$bob-c3", "cm:$bob-c4", "cm:$bob-c5", "cm:$bob-none")) assertFalse(on, social.ofSimu(on))
     }
 
     @Test fun whatIsPlayedAndEarnedGoesToTheFeed() {
@@ -184,9 +180,9 @@ class SocialTest : UiTest() {
         told(won(1, "Morph")); runBlocking { a.app.posts.sync().join() }; assertEquals(1, mine().size)
         a.app.wins.outside(System.currentTimeMillis() - 3600_000, System.currentTimeMillis()); told(won(1, "Morph"), won(2, "Bombs"), won(9, "Long ago", "2020-01-01 10:00:00")); told(won(1, "Morph")); store.onAwards(listOf(Award("games-1", "Press start", "Play your first game", 25, 1, 1)))
         until("Played Chrono Trigger (Super Nintendo) for 1 h 20 min", "Earned 2 achievements in Super Metroid: Morph, Bombs", "Unlocked the trophy “Press start” in Simu")
-        // Everyone's latest, with the friends' posts from Sink.
+        // Everyone's latest, with what friends posted in Simu.
         has("demo-accounts", "profiles/$h", JSONObject().put("friends", JSONArray().put("ann$id")).put("friendsAt", 5L)); social.open(true); ui.waitUntil(10_000) { social.state.value.run { !busy && friends?.size == 1 } }
-        assertEquals(setOf(h, "ann$id"), social.latest().map { it.user }.toSet()); assertTrue("deleted ones stay away", social.latest().none { it.text == "deleted elsewhere" }); tab(); waitText("Latest"); ui.runOnUiThread { a.nav.spot("tab$FRIENDS").intValue = 0 }; shot("124-latest-tile"); press(A); waitText("Earned 2 achievements"); waitText("from Pod-Sink"); shot("125-latest")
+        assertEquals(setOf(h, "ann$id"), social.latest().map { it.user }.toSet()); assertTrue("deleted ones stay away", social.latest().none { it.text == "deleted elsewhere" }); tab(); waitText("Latest"); ui.runOnUiThread { a.nav.spot("tab$FRIENDS").intValue = 0 }; shot("124-latest-tile"); press(A); waitText("Earned 2 achievements"); waitText("My best picture"); ui.onAllNodesWithText("elsewhere", substring = true).assertCountEquals(0); shot("125-latest")
         // The person deletes one: it goes, the other apps are told, and it doesn't come back.
         ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(PersonPage(h)) }; waitText("Played Chrono Trigger"); shot("126-own-feed"); ui.onNodeWithText("Played Chrono Trigger", substring = true).performClick(); waitText("Delete this post"); shot("127-own-post"); press(down, A)
         until("Earned 2 achievements in Super Metroid: Morph, Bombs", "Unlocked the trophy “Press start” in Simu"); ui.waitUntil(10_000) { own.get(null, "users/$h")!!.fields.optJSONArray("deletedPosts")?.length() == 1 }
@@ -220,14 +216,14 @@ class SocialTest : UiTest() {
         has("demo-accounts", "deleted/$h", JSONObject().put("user", h).put("posts", JSONArray().put("trophy-web").put("web-1"))); has("demo-accounts", "posts/$h-web-2", JSONObject().put("user", h).put("text", "from the website").put("at", 10L).put("app", "web"))
         val before = all(own, h).mapValues { it.value.updated to it.value.fields.toString() }; val user = own.get(null, "users/$h")!!.updated
         // Before the move the feed shows each of them once, from both places.
-        assertEquals(listOf("Unlocked the trophy “Settled in” in Simu", "Played The 3rd Birthday (PlayStation Portable) for 3 h 14 min", "from the website", "so proud of this one", "Unlocked the trophy “Cut off” in Simu"), social.feed(h).map { it.text }); assertEquals(listOf("simu", "simu", "sink", "simu", "simu"), social.feed(h).map { it.from })
+        assertEquals(listOf("Unlocked the trophy “Settled in” in Simu", "Played The 3rd Birthday (PlayStation Portable) for 3 h 14 min", "so proud of this one", "Unlocked the trophy “Cut off” in Simu"), social.feed(h).map { it.text })
         sync()
         val now = all(accounts, h); assertEquals(setOf("play-20261231-aa-bb", "trophy-hours-10", "trophy-cut", "trophy-edited", "web-2"), now.keys)
         for (n in listOf("play-20261231-aa-bb", "trophy-hours-10", "trophy-cut")) { val o = all(own, h)[n]!!.fields; for (f in Posts.FIELDS) assertEquals("$n $f", o.get(f), now[n]!!.fields.get(f)); assertEquals("simu", now[n]!!.fields.getString("app")) }
         assertEquals("so proud of this one", now["trophy-edited"]!!.fields.getString("text")); assertEquals(edited, now["trophy-edited"]!!.updated)
         assertEquals(setOf("trophy-gone", "trophy-web", "web-1"), accounts.get(null, "deleted/$h")!!.fields.getJSONArray("posts").strings().toSet())
         assertEquals("the old place is as it was", before, all(own, h).mapValues { it.value.updated to it.value.fields.toString() }); assertEquals(user, own.get(null, "users/$h")!!.updated)
-        assertTrue("nobody else's", words("bob$id").isEmpty()); assertEquals(5, social.feed(h).size); assertEquals("until they move them, others' are read from the old place", listOf("not hers", "Unlocked the trophy “Not mine” in Simu"), social.feed("bob$id").map { it.text })
+        assertTrue("nobody else's", words("bob$id").isEmpty()); assertEquals(4, social.feed(h).size); assertEquals("until they move them, others' are read from the old place", listOf("Unlocked the trophy “Not mine” in Simu"), social.feed("bob$id").map { it.text })
         // Again: nothing changes. An older Simu on another device goes on playing: the longer time is right.
         val first = now.mapValues { it.value.updated }; sync(); assertEquals(first, all(accounts, h).mapValues { it.value.updated }); assertFalse(a.app.posts.refused.value); assertFalse(a.app.posts.late.value)
         put("demo-own", h, "play-20261231-aa-bb", "play", "The 3rd Birthday", "PlayStation Portable", "Played The 3rd Birthday (PlayStation Portable) for 4 h", 1767168999000); assertTrue("Played The 3rd Birthday (PlayStation Portable) for 4 h" in social.feed(h).map { it.text }); sync(); assertEquals("Played The 3rd Birthday (PlayStation Portable) for 4 h", words(h)["play-20261231-aa-bb"])
@@ -359,12 +355,11 @@ class SocialTest : UiTest() {
     }
 
     @Test fun offlineIsSaidOnce() {
-        val s = Social(a.app, a.app.account, Firebase("demo-accounts", "fake"), listOf(SinkApp("sink", "Sink", Firebase("demo-x", ""))))
+        val s = Social(a.app, a.app.account, Firebase("demo-accounts", "fake"), Firebase("demo-x", ""), Firebase("demo-x", ""))
         s.open(); assertNull("signed out: nothing to load", s.state.value.friends); assertFalse(s.state.value.busy)
     }
 
-    @Test fun wordsOfAPost() {
-        assertEquals("Hi Name and The Show\nquote it", plainPost("# Hi ![Name] and [The Show](https://x.org/a)\n> `quote` it")); assertEquals("my__name 2 * 3 [", plainPost("my__name 2 * 3 ["))
+    @Test fun howLongAgo() {
         assertEquals("just now", ago(5, 6)); assertEquals("3 h ago", ago(0, 3 * 3600_000L + 5))
     }
 

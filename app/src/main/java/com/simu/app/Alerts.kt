@@ -34,7 +34,7 @@ enum class Alert(val want: String, val title: String) {
 }
 
 /** One alert as it arrives. url: where the browser shows it. */
-data class AlertMessage(val id: String, val kind: Alert, val by: String, val title: String, val text: String, val url: String) {
+data class AlertMessage(val id: String, val kind: Alert, val by: String, val title: String, val text: String, val url: String, /** The thread it is about; empty for a follow. */ val on: String = "") {
     companion object {
         private val HANDLE = Regex("[a-z0-9_]{1,40}")
         /** Null: not for this person, or nothing this version understands. */
@@ -43,7 +43,7 @@ data class AlertMessage(val id: String, val kind: Alert, val by: String, val tit
             val kind = Alert.entries.firstOrNull { it.want == s("kind") } ?: return null
             val by = s("by")
             if (s("v") != "1" || me.isEmpty() || s("to") != me || by == me || !HANDLE.matches(by) || s("id").length !in 3..400 || s("what").isBlank()) return null
-            return AlertMessage(s("id"), kind, by, s("name").take(60).ifBlank { "@$by" } + " " + s("what").take(80), s("text").take(300), s("url").takeIf { it.startsWith("https://sinkme.app/") } ?: "https://sinkme.app/")
+            return AlertMessage(s("id"), kind, by, s("name").take(60).ifBlank { "@$by" } + " " + s("what").take(80), s("text").take(300), s("url").takeIf { it.startsWith("https://sinkme.app/") } ?: "https://sinkme.app/", s("on").take(400))
         }
         fun person(s: String?) = s?.takeIf(HANDLE::matches)
     }
@@ -164,10 +164,10 @@ class Alerts(private val ctx: Context, private val store: Store, private val acc
         else if (code == 429 || code >= 500) notBefore = now() + 10 * 60_000
     }
 
-    /** An alert for this device. Shown once, and never about someone who is hidden here. */
+    /** An alert for this device. Shown once, never about someone who is hidden here, and only about what was made in Simu. Following is about people, so that stays. */
     fun arrived(data: Map<String, String>): AlertMessage? {
         val m = AlertMessage.of(data, me) ?: return null
-        if (!wants(m.kind) || social.hides(m.by)) return null
+        if (!wants(m.kind) || social.hides(m.by) || m.kind != Alert.FOLLOWS && !social.ofSimu(m.on)) return null
         synchronized(box) { val seen = box["seen"].split('\n'); if (m.id in seen) return null; box["seen"] = (seen + m.id).filter { it.isNotEmpty() }.takeLast(300).joinToString("\n") }
         show(m)
         return m
