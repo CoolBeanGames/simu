@@ -73,7 +73,7 @@ private fun askToPost(a: MainActivity) {
     ))
 }
 
-fun about(p: Person) = "@${p.handle}" + if (p.level > 0) " · Level ${p.level}" else ""
+fun about(p: Person) = "@${p.handle}"
 
 fun findPeople(a: MainActivity) { a.nav.ask = Type("Find people", "The start of their name or user name in Sink.") { if (it.isNotBlank()) a.nav.open(PeoplePage(it.trim())) } }
 

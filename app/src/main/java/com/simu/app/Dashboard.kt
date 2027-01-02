@@ -247,8 +247,8 @@ fun search(nav: Nav) { nav.ask = Type("Search your games") { if (it.isNotBlank()
     val id = me.me
     return buildList {
         if (id?.complete == true) add(Tile(id.name.ifEmpty { id.handle }, "@${id.handle} · Level ${p.level}", Color(0xFF3F7F0E), Icons.Default.Person, remember(id.photo) { photo(id.photo) }, more = id.bio) { a.nav.open(ListPage("account")) })
-        else add(Tile("Sign in with Sink", "One account and level for every Sink app", Color(0xFF3F7F0E), Icons.Default.AccountCircle) { a.nav.open(ListPage("account")) })
-        add(Tile("Level ${p.level}", "${number(p.total)} XP · ${number(levelStart(p.level + 1) - p.total)} to level ${p.level + 1}", Color(0xFF1F72C4), Icons.Default.Star, more = if (p.elsewhere > 0) "${number(p.xp)} from Simu, ${number(p.elsewhere)} from your other Sink apps" else "") { a.nav.open(ListPage("level")) })
+        else add(Tile("Sign in with Sink", "One account for every Sink app", Color(0xFF3F7F0E), Icons.Default.AccountCircle) { a.nav.open(ListPage("account")) })
+        add(Tile("Level ${p.level}", "${number(p.total)} XP · ${number(levelStart(p.level + 1) - p.total)} to level ${p.level + 1}", Color(0xFF1F72C4), Icons.Default.Star, more = if (p.elsewhere > 0) "${number(p.xp)} from Simu, ${number(p.elsewhere)} from Game Tracker" else "") { a.nav.open(ListPage("level")) })
         // RetroAchievements, diamond trophies, the latest ones and Simu's awards are all behind this one.
         val awards = "${p.earned} of ${plural(p.awards.size, "award")}"
         add(Tile("Achievements", if (app.ra.signedIn) listOfNotNull(plural(ra.games.sumOf { it.have }, "achievement"), ra.games.count { it.complete }.takeIf { it > 0 }?.let { plural(it, "diamond") }, awards).joinToString(" · ") else awards, Color(0xFF8A6A14), Icons.Default.EmojiEvents,

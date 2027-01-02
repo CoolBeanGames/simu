@@ -42,8 +42,7 @@ class AccountStore(ctx: Context, private val store: Store, accounts: Firebase, o
     private val lock = Mutex()
     /** Not part of Android's backups: the key must stay on the device. */
     private val file = AtomicFile(File(ctx.noBackupFilesDir, "account.json"))
-    private val trophies = ctx.assets.open("sink-trophies.json").bufferedReader().use { JSONObject(it.readText()) }.let { o -> o.keys().asSequence().associateWith(o::getInt) }
-    private val cloud = SinkAccount(accounts, own, trophies, ::keep)
+    private val cloud = SinkAccount(accounts, own, ::keep)
     private val _state = MutableStateFlow(AccountState(runCatching { Identity.fromJson(file.readFully().decodeToString()) }.getOrNull()))
     val state: StateFlow<AccountState> = _state
 

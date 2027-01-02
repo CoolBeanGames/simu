@@ -19,7 +19,7 @@ class AccountTest {
     private val own = Firebase("demo-own", "fake", emulator = true)
     private val id = UUID.randomUUID().toString().take(8)
     private var saved: Identity? = null
-    private fun device() = SinkAccount(accounts, own, mapOf("explorer" to 50, "genre:2" to 150)) { saved = Identity.fromJson(it.toJson()) }
+    private fun device() = SinkAccount(accounts, own) { saved = Identity.fromJson(it.toJson()) }
 
     /** What Google would hand over, in the emulator's format. */
     private fun google(who: String) = """{"sub":"$who$id","email":"$who$id@example.com","email_verified":true}"""
@@ -59,14 +59,17 @@ class AccountTest {
             me.google, "progress/bob$id",
             JSONObject().put("apps", JSONObject().put(name, JSONObject().put("xp", xp).put("unlocked", JSONObject(won.associateWith { 1L })))), listOf("apps.$name"),
         )
-        app("sink", 500, "explorer", "genre:2:rock", "from_the_future"); app("pod", 40, "explorer")
+        app("sink", 500, "explorer", "genre:2:rock", "from_the_future"); app("pod", 40, "explorer"); app("gametracker", 90, "explorer")
         accounts.merge(me.google, "profiles/bob$id", JSONObject().put("bio", "hi").put("friendsAt", 9L), listOf("bio", "friendsAt"), times = listOf("ts"))
         val now = a.share(me, 700)
-        assertEquals(500 + 40 + 50 + 150, now.elsewhere); assertEquals("hi", now.bio)
+        assertEquals("games only", 90, now.elsewhere); assertEquals("hi", now.bio)
         val apps = accounts.get(me.google, "progress/bob$id")!!.fields.getJSONObject("apps")
         assertEquals(500, apps.getJSONObject("sink").getInt("xp")); assertEquals(3, apps.getJSONObject("sink").getJSONObject("unlocked").length())
         assertEquals(700, apps.getJSONObject(SinkAccount.APP_ID).getInt("xp")); assertTrue(apps.getJSONObject(SinkAccount.APP_ID).getLong("at") > 0)
         a.share(me, 0)
+        // What is left after the music is taken out of the accounts, and what an older Simu kept on the device.
+        accounts.delete(root, "progress/bob$id"); accounts.has("progress/bob$id", JSONObject().put("apps", JSONObject().put("gametracker", JSONObject()))); assertEquals(0, a.share(me, 700).elsewhere)
+        accounts.delete(root, "progress/bob$id"); assertEquals(0, a.share(me, 0).elsewhere); assertEquals(0, Identity.fromJson(me.toJson().dropLast(1) + ""","elsewhere":640}""").elsewhere); assertEquals(90, Identity.fromJson(now.toJson()).elsewhere)
         assertEquals(0, accounts.get(me.google, "progress/bob$id")!!.fields.getJSONObject("apps").getJSONObject(SinkAccount.APP_ID).getInt("xp"))
         assertEquals("following is untouched", 9L, accounts.get(me.google, "profiles/bob$id")!!.fields.getLong("friendsAt"))
     }
@@ -110,7 +113,7 @@ class AccountTest {
     private fun Firebase.count() = get(root, "signup/state")!!.fields.getInt("n")
 
     @Test fun whenItIsFullNothingIsWritten() {
-        val few = place(2); fun app() = SinkAccount(few, own, emptyMap()) { saved = it }
+        val few = place(2); fun app() = SinkAccount(few, own) { saved = it }
         val a = app(); val ida = a.signIn(google("ida")); assertTrue(a.room(ida)); a.create(ida, "ida$id"); assertEquals(1, few.count()); assertEquals("ida$id", few.get(root, "seats/${ida.google.uid}")!!.fields.getString("user"))
         // A name that is taken costs no place, and neither does one that sounds official.
         val b = app(); val jon = b.signIn(google("jon")); assertThrows(NameTaken::class.java) { b.create(jon, "ida$id") }; assertThrows(NameTaken::class.java) { b.create(jon, "sink_support") }; assertEquals(1, few.count()); assertNull(few.get(root, "accounts/${jon.google.uid}"))
@@ -123,17 +126,17 @@ class AccountTest {
     }
 
     @Test fun theLastPlaceGoesToOne() {
-        val one = place(1); val people = listOf("lea", "max").map { w -> SinkAccount(one, own, emptyMap()) {}.let { it to it.signIn(google(w)) } }
+        val one = place(1); val people = listOf("lea", "max").map { w -> SinkAccount(one, own) {}.let { it to it.signIn(google(w)) } }
         val ends = java.util.concurrent.ConcurrentLinkedQueue<String>()
         people.mapIndexed { n, (app, me) -> kotlin.concurrent.thread { ends += try { app.create(me, "last$n$id"); "in" } catch (e: Exception) { e.javaClass.simpleName } } }.forEach { it.join() }
         assertEquals(listOf("Full", "in"), ends.sorted()); assertEquals(1, one.count())
     }
 
     @Test fun noAnswerIsNeverFull() {
-        val a = device(); val me = a.signIn(google("ned")); val dead = SinkAccount(Firebase("demo-accounts", "fake", emulator = true, port = 9), own, emptyMap()) {}
+        val a = device(); val me = a.signIn(google("ned")); val dead = SinkAccount(Firebase("demo-accounts", "fake", emulator = true, port = 9), own) {}
         assertThrows(java.io.IOException::class.java) { dead.room(me) }
         // Before the number is set on the website everybody new hears that it's full.
-        val none = Firebase("demo-none$id", "fake", emulator = true); assertFalse(SinkAccount(none, own, emptyMap()) {}.room(me))
+        val none = Firebase("demo-none$id", "fake", emulator = true); assertFalse(SinkAccount(none, own) {}.room(me))
     }
 
     @Test fun simultaneousSavesLoseNothing() {

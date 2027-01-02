@@ -20,7 +20,7 @@ data class Identity(
     val name: String = "",
     val photo: String = "",
     val bio: String = "",
-    /** XP from the person's other Sink apps. */
+    /** XP from Game Tracker, the other app about games. */
     val elsewhere: Int = 0,
 ) {
     val complete get() = handle.isNotEmpty() && own != null
@@ -28,14 +28,16 @@ data class Identity(
     fun toJson(): String {
         fun s(x: Session) = JSONObject().put("uid", x.uid).put("refresh", x.refresh).put("email", x.email)
         return JSONObject().put("google", s(google)).put("handle", handle).put("key", key).also { o -> own?.let { o.put("own", s(it)) } }
-            .put("name", name).put("photo", photo).put("bio", bio).put("elsewhere", elsewhere).toString()
+            .put("name", name).put("photo", photo).put("bio", bio).put(OTHER_XP, elsewhere).toString()
     }
 
     companion object {
+        /** Until 0.37.0 "elsewhere" held XP from listening too, so that one is ignored until the next sync. */
+        private const val OTHER_XP = "games"
         fun fromJson(text: String): Identity {
             fun s(o: JSONObject) = Session(o.getString("uid"), o.getString("refresh"), email = o.optString("email"))
             val o = JSONObject(text)
-            return Identity(s(o.getJSONObject("google")), o.getString("handle"), o.getString("key"), o.optJSONObject("own")?.let(::s), o.optString("name"), o.optString("photo"), o.optString("bio"), o.optInt("elsewhere"))
+            return Identity(s(o.getJSONObject("google")), o.getString("handle"), o.getString("key"), o.optJSONObject("own")?.let(::s), o.optString("name"), o.optString("photo"), o.optString("bio"), o.optInt(OTHER_XP))
         }
     }
 }
@@ -59,7 +61,7 @@ class SignedOut : java.io.IOException("signed out")
  * one user name with a secret key; each project lets a sign-in act as the name once it has shown the key.
  * Calls block. save is given every new state before the next step depends on it, so a crash can't lose a key.
  */
-class SinkAccount(private val accounts: Firebase, private val own: Firebase, private val trophies: Map<String, Int>, private val save: (Identity) -> Unit) {
+class SinkAccount(private val accounts: Firebase, private val own: Firebase, private val save: (Identity) -> Unit) {
     private fun keep(i: Identity) = i.also(save)
 
     /** Without a handle in the result, the person is new and has to choose one: [create]. */
@@ -158,8 +160,8 @@ class SinkAccount(private val accounts: Firebase, private val own: Firebase, pri
     }
 
     /**
-     * Shares this app's XP, and reads the name, picture and the other apps' XP. Only call after [syncStats]: a new
-     * phone would otherwise report 0. Awards are not Sink trophies (no other app could know what they are worth),
+     * Shares this app's XP, and reads the name, picture and Game Tracker's XP. Only call after [syncStats]: a new
+     * phone would otherwise report 0. No other app could know what awards are worth,
      * so their XP is part of xp and unlocked stays empty.
      */
     fun share(me: Identity, xp: Int): Identity {
@@ -169,21 +171,18 @@ class SinkAccount(private val accounts: Firebase, private val own: Firebase, pri
             JSONObject().put("apps", JSONObject().put(APP_ID, JSONObject().put("xp", xp).put("unlocked", JSONObject()))),
             listOf("apps.$APP_ID.xp", "apps.$APP_ID.unlocked"), times = listOf("apps.$APP_ID.at"),
         )
-        val others = apps.keys().asSequence().filter { it != APP_ID }.map { apps.getJSONObject(it) }.toList()
-        val won = others.flatMap { o -> o.optJSONObject("unlocked")?.keys()?.asSequence()?.toList().orEmpty() }.toSet()
         val p = accounts.get(me.google, "profiles/${me.handle}")?.fields
         return keep(me.copy(
-            elsewhere = others.sumOf { it.optInt("xp") } + won.sumOf(::trophyXp),
+            elsewhere = GAMING.sumOf { apps.optJSONObject(it)?.optInt("xp") ?: 0 },
             name = p?.optString("name") ?: me.name, photo = p?.optString("photo") ?: me.photo, bio = p?.optString("bio") ?: me.bio,
         ))
     }
 
-    /** "genre:2:rock" is made for the person; its worth depends on "genre:2". Unknown ones count 0, as in the other apps. */
-    private fun trophyXp(id: String) = trophies[id] ?: trophies[id.split(':').take(2).joinToString(":")] ?: 0
-
     companion object {
         /** This app's entry in the shared level. Never change it. */
         const val APP_ID = "simu"
+        /** The other apps whose XP counts toward the level: those about games. Game Tracker counts Simu the same way. */
+        private val GAMING = listOf("gametracker")
         val HANDLE = Regex("[a-z0-9_]{1,40}")
     }
 }

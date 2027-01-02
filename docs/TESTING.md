@@ -1,6 +1,6 @@
-# Testing 0.11.0 to 0.37.0
+# Testing 0.11.0 to 0.38.0
 
-Simu updates itself: Settings, About and updates, Check for updates. It should say 0.37.0.
+Simu updates itself: Settings, About and updates, Check for updates. It should say 0.38.0.
 
 The database rules are published already. Don't publish `accounts.rules` from an older Simu: it would switch off posting for every Sink app.
 
@@ -28,6 +28,12 @@ The database rules are published already. Don't publish `accounts.rules` from an
 - The first start downloads the core and its files (about 12 MB).
 - Your phone is on the low side for GameCube. If a game is slow: RetroArch's menu, Core options, Graphics, Internal Resolution 1x, and Shader Compilation "Async (Skip Rendering)".
 - A Wii disc gives a message instead of starting.
+
+## The level counts games only (0.38.0)
+Tested with a local copy of the database. Never tried on a phone or with the real one.
+- Profile, Level: XP from playing, awards, RetroAchievements and, if you have any, Game Tracker. Your level may be lower than before, because listening no longer counts. Nothing you played or earned is gone.
+- Game Tracker 1.8.0 or newer should show the same level once both apps have synced.
+- Friends and people's pages: no level beside the names any more.
 
 ## Signing up and the waitlist (0.37.0)
 Tested with a local copy of the database and its published rules, with made-up people. Never tried on a phone or with the real database.

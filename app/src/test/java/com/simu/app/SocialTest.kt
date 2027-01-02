@@ -61,7 +61,7 @@ class SocialTest : UiTest() {
         waitText("Ann $id"); shot("111-people")
         assertEquals(listOf("ann$id"), social.search("ANN $id").map { it.handle } ); assertEquals(listOf("bob$id"), social.search("@bob$id").map { it.handle }); assertTrue(social.search("ann").none { it.handle == "gone$id" }); assertTrue(social.search("  ").isEmpty())
         // The page and its feed: what was made in Simu, from both places, newest first, without the deleted one.
-        ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(PersonPage("ann$id")) }; waitText("Played with @bob$id"); waitText("My best picture"); ui.onAllNodesWithText("from ", substring = true).assertCountEquals(0); waitText("Music all day"); waitText("Level 12"); shot("112-person")
+        ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(PersonPage("ann$id")) }; waitText("Played with @bob$id"); waitText("My best picture"); ui.onAllNodesWithText("from ", substring = true).assertCountEquals(0); waitText("Music all day"); ui.onAllNodesWithText("Level", substring = true).assertCountEquals(0); shot("112-person")
         assertEquals(listOf("Played with @bob$id", "My best picture"), social.feed("ann$id").map { it.text }); assertTrue(social.feed("bob$id").isEmpty())
         // Follow: in the shared list, and someone followed meanwhile in another app stays.
         has("demo-accounts", "profiles/$h", JSONObject().put("friends", JSONArray().put("bob$id")).put("friendsAt", System.currentTimeMillis() + 60_000)); val at = accounts.get(null, "profiles/$h")!!.fields.getLong("friendsAt")
@@ -242,6 +242,15 @@ class SocialTest : UiTest() {
     /** What is online of someone, in both projects. */
     private fun online(h: String) = listOf(accounts to "profiles/$h", accounts to "progress/$h", accounts to "playing/$h", accounts to "deleted/$h", own to "users/$h").associate { (p, x) -> p.project + x to p.get(Session("", "", "owner"), x)?.updated } +
         ("stats" to own.get(Session("", "", "owner"), "private/$h/files/stats")?.updated) + all(accounts, h).mapValues { it.value.updated } + all(own, h).mapValues { "own " + it.value.updated }
+
+    /** Only games count, and what isn't there isn't shown as a 0. */
+    @Test fun theLevelCountsGamesOnly() {
+        val h = "lv$id"; store.settings[NowPlaying.KEY] = "0"; store.settings[Posts.KEY] = "0"; signIn(h); fun page() { ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(ListPage("level")) }; waitText("Next level") }
+        fun other(app: String, xp: Int) = accounts.merge(Session("", "", "owner"), "progress/$h", JSONObject().put("apps", JSONObject().put(app, JSONObject().put("xp", xp).put("unlocked", JSONObject().put("explorer", 1)))), listOf("apps.$app"))
+        fun sync() { runBlocking { account.sync() }; assertNull(account.state.value.error); assertEquals(setOf("simu", "sink"), accounts.get(Session("", "", "owner"), "progress/$h")!!.fields.getJSONObject("apps").keys().asSequence().toSet() - "gametracker") }
+        other("sink", 9000); sync(); assertEquals(0, store.elsewhere.value); page(); ui.onAllNodesWithText("Game Tracker", substring = true).assertCountEquals(0); ui.onAllNodesWithText("Other Sink apps").assertCountEquals(0); shot("128-level")
+        other("gametracker", 250); sync(); assertEquals(250, store.elsewhere.value); page(); waitText("Game Tracker"); waitText("250 XP"); shot("129-level-tracker")
+    }
 
     /** A Google account whose address isn't verified gets the same answer as everybody new when it's full, and disturbs no other test. */
     @Test fun whenItIsFullThereIsAWaitlist() {

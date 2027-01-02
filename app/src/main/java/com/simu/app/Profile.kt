@@ -5,7 +5,7 @@ data class Award(val id: String, val title: String, val what: String, val xp: In
     val earned get() = have >= need
 }
 
-/** XP and level, always worked out from the history and never stored. elsewhere: XP from the person's other Sink apps; the level counts both. */
+/** XP and level, always worked out from the history and never stored. elsewhere: XP from Game Tracker; the level counts both, and games only. */
 data class Profile(val xp: Int, val games: Int, val seconds: Long, val awards: List<Award>, val raXp: Int, val elsewhere: Int = 0) {
     val total = xp + elsewhere
     val level = levelAt(total)
@@ -14,13 +14,13 @@ data class Profile(val xp: Int, val games: Int, val seconds: Long, val awards: L
     val part = (total - levelStart(level)).toFloat() / (levelStart(level + 1) - levelStart(level))
 }
 
-/** Total XP at which a level starts, the same in every Sink app: 0, 100, 300, 600, 1000, ... */
+/** Total XP at which a level starts, the same in Game Tracker: 0, 100, 300, 600, 1000, ... */
 fun levelStart(level: Int) = 50 * level * (level - 1)
 fun levelAt(xp: Int): Int { var l = 1; while (levelStart(l + 1) <= xp) l++; return l }
 
 const val MINUTES_PER_XP = 3
 
-/** On purpose next to nothing: people arrive with thousands of these, while a Sink trophy gives 50 to 1000. */
+/** On purpose next to nothing: people arrive with thousands of these, while an award gives 50 to 1000. */
 const val XP_PER_RA = 1
 const val XP_PER_RA_MASTERY = 10
 
