@@ -60,7 +60,7 @@ class SavesTest : UiTest() {
     @Test fun twoFilesInTurnsAndNothingIsCalledDoneBeforeItIs() {
         val d = Device("one").own(); val s = d.save("first 1"); assertTrue(d.box.run()); assertTrue(d.box.at > 0); assertEquals(setOf("content://cloud/oneA"), Cloud.files.keys)
         d.box.run(); assertEquals("nothing changed", 1, Cloud.written)
-        d.save("second 2"); assertTrue(d.box.run().toString() + d.box.state.value + org.robolectric.shadows.ShadowLog.getLogs().filter { it.tag.startsWith("Save") }.joinToString { "${it.msg} ${it.throwable?.stackTraceToString()?.take(600)}" }, d.box.state.value.problem == null); assertEquals("the other one", 2, Cloud.files.size); val good = Cloud.files["content://cloud/oneB"]!!; val at = d.box.at
+        d.save("second 2"); assertTrue(d.box.run()); assertEquals("the other one", 2, Cloud.files.size); val good = Cloud.files["content://cloud/oneB"]!!; val at = d.box.at
         // Everything that can go wrong: the newest good file stays as it is, and the page says so.
         for (x in listOf("cut", "dies", "full", "offline", "gone")) {
             Cloud.trouble["content://cloud/oneA"] = x; d.save("after $x 3"); assertFalse(x, d.box.run()); assertNotNull(x, d.box.state.value.problem); assertEquals(x, at, d.box.at); assertSame(x, good, Cloud.files["content://cloud/oneB"])
@@ -128,16 +128,18 @@ class SavesTest : UiTest() {
         f.delete(); File(shared, "Simu").deleteRecursively(); assertEquals(1, a.app.cardBackup.bring(ByteArrayInputStream(zip))); assertTrue(f.exists())
     }
 
+    private fun gone(went: () -> Boolean) { runCatching { ui.waitUntil(5_000) { ui.waitForIdle(); went() } }.onFailure { shot("b0-stuck"); fail("still asking: " + (a.nav.ask as? Choose)?.let { it.title + ": " + it.text }) } }
+
     @Test fun thePagesAndTheQuestionBeforeAGame() {
         load(); val d = Device("Tablet").own(); d.save("old 1", "Snes9x/Chrono Trigger (USA).srm"); d.box.run()
         ui.runOnUiThread { a.nav.open(ListPage("backup")) }; runCatching { waitText("Written by itself after every game") }.onFailure { shot("b0-failed"); throw it }; shot("b1-backup-off")
         store.settings["backup.saves.links"] = uri("TabletA").toString() + "\n" + uri("TabletB"); b.saves.look(true); store.settings["backup.saves.1.file"] = uri("A").toString(); store.settings["backup.saves.2.file"] = uri("B").toString()
         val f = File(a.app.emulators.retro.saves(), "Snes9x/Chrono Trigger (USA).srm"); val g = store.library.value.bySystem["snes"]!!.first { it.stem == "Chrono Trigger (USA)" }
         ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(ListPage("saves")) }; waitText("Bring back everything"); shot("b2-saves"); ui.runOnUiThread { a.nav.open(ListPage("save:saves/Snes9x/Chrono Trigger (USA).srm")) }; waitText("1 KB"); press(A); waitText("There is none on this device"); ui.runOnUiThread { a.nav.ask = null }; shot("b3-versions")
-        var went = false; ui.runOnUiThread { newerSaves(a, g) { went = true } }; waitText("A newer save from"); shot("b4-newer"); press(A); ui.waitUntil(5_000) { went }; assertEquals("old 1", f.readText())
+        var went = false; ui.runOnUiThread { newerSaves(a, g) { went = true } }; waitText("A save from"); shot("b4-newer"); press(A); gone { went }; assertEquals("old 1", f.readText())
         // Played on both: the person chooses, and the next game starts without a word.
-        f.writeText("here 2"); d.save("there 2", "Snes9x/Chrono Trigger (USA).srm"); d.box.run(); b.saves.look(true); went = false; ui.runOnUiThread { newerSaves(a, g) { went = true } }; waitText("Played on two devices"); shot("b5-both"); press(down, A); ui.waitUntil(5_000) { went }; assertEquals("here 2", f.readText())
-        went = false; ui.runOnUiThread { newerSaves(a, g) { went = true } }; ui.waitUntil(5_000) { went }; assertNull(a.nav.ask)
+        f.writeText("here 2"); d.save("there 2", "Snes9x/Chrono Trigger (USA).srm"); d.box.run(); b.saves.look(true); went = false; ui.runOnUiThread { newerSaves(a, g) { went = true } }; waitText("Played on two devices"); shot("b5-both"); press(down, A); gone { went }; assertEquals("here 2", f.readText())
+        went = false; ui.runOnUiThread { newerSaves(a, g) { went = true } }; gone { went }; assertNull(a.nav.ask)
         b.run(); ui.runOnUiThread { a.nav.pages.clear(); a.nav.open(ListPage("backup")) }; waitText("Written and checked"); shot("b6-backup-on")
     }
 }

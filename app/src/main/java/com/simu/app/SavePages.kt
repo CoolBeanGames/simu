@@ -180,8 +180,8 @@ private fun ask(a: MainActivity, g: Game, x: SaveBackup, left: List<SaveBackup.O
     val here = x.history.lines()[o.line.key]
     fun next() = ask(a, g, x, left.drop(1), then)
     val both = o.how == Ahead.BOTH
-    a.nav.ask = Choose(if (both) "Played on two devices" else "A newer save from ${o.from.device}", (if (o.line.title != g.stem) "${o.line.title}\n" else "") + "${o.from.device}: ${moment(o.line.now.at)}\nThis device: ${here?.let { moment(it.now.at) } ?: "no save"}\n" + (if (both) "Both went on since they were last the same. Which one do you want to play? " else "") + "The other one is kept as an older version.", Icons.Default.SaveAs, listOf(
+    a.nav.ask = Choose(if (both) "Played on two devices" else if (here == null) "A save from ${o.from.device}" else "A newer save from ${o.from.device}", (if (o.line.title != g.stem) "${o.line.title}\n" else "") + "${o.from.device}: ${moment(o.line.now.at)}\nThis device: ${here?.let { moment(it.now.at) } ?: "no save"}\n" + (if (both) "Both went on since they were last the same. Which one do you want to play? " else "") + if (here != null) "The other one is kept as an older version." else "", Icons.Default.SaveAs, listOf(
         Item("Play the one from ${o.from.device}") { a.app.store.scope.launch { val why = x.restore(o.from, o.line, o.line.now); a.ui { if (why == null) next() else a.nav.ask = Choose("That didn't work", "$why\nThe save on this device is as it was.", Icons.Default.Warning, listOf(Item("Play anyway") { next() }, Item("Don't play now") {})) } } },
-        Item("Play the one that is here") { a.app.store.scope.launch { x.decline(o.line); a.ui(::next) } },
+        Item(if (here == null) "Play without it" else "Play the one that is here") { a.app.store.scope.launch { x.decline(o.line); a.ui(::next) } },
         Item("Don't play now") {}))
 }

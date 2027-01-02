@@ -121,7 +121,7 @@ class SaveBackup(private val ctx: Context, private val s: Settings, val kind: St
     private val slots get() = (1..2).filter { s[k(it, "file")].isNotEmpty() }
     val count get() = slots.size
     val on get() = count > 0
-    val at get() = (1..2).maxOf { s[k(it, "at")].toLongOrNull() ?: 0 }
+    val at get() = (1..2).maxOf { s[k(it, "at")].toLongOrNull() ?: 0L }
     val name get() = s[k(1, "name")].ifEmpty { s[k(2, "name")] }
     val drive get() = slots.any { s[k(it, "file")].startsWith("content://com.google.android.apps.docs") }
     private val there = File(home, "backups-$kind")
@@ -162,9 +162,9 @@ class SaveBackup(private val ctx: Context, private val s: Settings, val kind: St
             zip(tmp, lines, now)
             // The older one, or the one that isn't whole. When it can't be written, the other.
             var why: Exception? = null
-            for (n in slots.sortedWith(compareBy({ s[k(it, "bad")].isEmpty() }, { s[k(it, "at")].toLongOrNull() ?: 0 }))) {
+            for (n in slots.sortedWith(compareBy({ s[k(it, "bad")].isEmpty() }, { s[k(it, "at")].toLongOrNull() ?: 0L }))) {
                 // A single good file isn't risked because its partner is out of reach.
-                if (why != null && s[k(n, "bad")].isEmpty() && (s[k(n, "at")].toLongOrNull() ?: 0) > 0) break
+                if (why != null && s[k(n, "bad")].isEmpty() && (s[k(n, "at")].toLongOrNull() ?: 0L) > 0) break
                 try { write(n, tmp); s[k(n, "at")] = "$now"; s[k(n, "what")] = what; s[k(n, "bad")] = ""; why = null; break } catch (e: Exception) { Log.w("SaveBackup", e); why = e }
             }
             why?.let { throw it }
@@ -217,7 +217,7 @@ class SaveBackup(private val ctx: Context, private val s: Settings, val kind: St
     /** Reads what other devices wrote, and keeps it here: so a newer save can be offered at once and without internet. */
     fun look(all: Boolean = false, pause: Long = 5 * 60_000): Unit = synchronized(lock) {
         val now = System.currentTimeMillis()
-        if (!all && now - (s["backup.$kind.looked"].toLongOrNull() ?: 0) in 0 until pause) return
+        if (!all && now - (s["backup.$kind.looked"].toLongOrNull() ?: 0L) in 0 until pause) return
         for (l in links()) try {
             val head = place(Uri.parse(l)).read().use(::head) ?: continue
             val who = head.getString("id"); if (who == id() || !ID_OK.matches(who)) continue
@@ -225,6 +225,7 @@ class SaveBackup(private val ctx: Context, private val s: Settings, val kind: St
             val dir = File(there, who)
             if ((others.value.firstOrNull { it.id == who }?.at ?: 0) >= head.getLong("at")) continue
             take(Uri.parse(l), head, dir)
+            others.value = read()       // its second file may be the older one
         } catch (e: Exception) { Log.w("SaveBackup", "another device's file: ${e.javaClass.simpleName}") }
         s["backup.$kind.looked"] = "$now"
         others.value = read()
