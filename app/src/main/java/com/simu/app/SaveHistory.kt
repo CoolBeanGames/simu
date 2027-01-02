@@ -46,13 +46,30 @@ enum class Ahead { NO, THERE, MISSING, BOTH }
  */
 class SaveHistory(private val dir: File, private val newest: Int, private val find: () -> List<Save>, private val place: (String) -> File?, private val full: (File) -> Boolean = ::something) {
     private val list = File(dir, "index.json")
+    private val copy = File(dir, "index.copy.json")
     private val objects = File(dir, "files")
     /** What a save looked like when it was last read: size and time of its files. Saves reading everything every time. */
     private val seen = File(dir, "seen.json")
     @Volatile private var all: Map<String, Line>? = null
 
-    /** A list that can't be read is set aside, and the packed files stay. */
-    @Synchronized fun lines(): Map<String, Line> = all ?: (if (!list.exists()) emptyMap() else runCatching { Line.map(JSONObject(list.readText())) }.getOrElse { Log.w("Saves", it); list.copyTo(File(dir, "index.bad.json"), overwrite = true); emptyMap() }).also { all = it }
+    @Synchronized fun lines(): Map<String, Line> = all ?: load().also { all = it }
+    /** When the list can't be read its copy counts. When neither can, the packed files go aside, so that the next list doesn't clear them away. */
+    private fun load(): Map<String, Line> {
+        fun of(f: File) = runCatching { Line.map(JSONObject(f.readText())) }.getOrNull()
+        val first = of(list)
+        val got = first ?: of(copy)
+        if (first == null && (list.exists() || copy.exists())) {
+            Log.w("Saves", "the list of versions couldn't be read, its copy ${if (got == null) "neither" else "could"}")
+            seen.delete()
+            if (list.exists()) list.copyTo(File(dir, "index.bad.json"), overwrite = true)
+        }
+        if (got == null) { if (objects.list().orEmpty().isNotEmpty()) { seen.delete(); objects.renameTo(File(dir, "files-${System.currentTimeMillis()}")) }; return emptyMap() }
+        // Someone may have cleared files away: a version without them is none, and would stop every backup.
+        val there = objects.list().orEmpty().toHashSet()
+        val whole = got.mapValues { (_, l) -> l.copy(versions = l.versions.filter { v -> v.files.all { "${it.sum}.gz" in there } }) }
+        if (whole.any { (k, l) -> l.versions.size != got.getValue(k).versions.size }) seen.delete()
+        return whole.filterValues { it.versions.isNotEmpty() }
+    }
     fun packed(sum: String) = File(objects, "$sum.gz")
 
     /** Looks for what changed. Answers how many saves have a new version. hurry: leaves files alone that were written a moment ago; a game may be at it. */
@@ -111,7 +128,8 @@ class SaveHistory(private val dir: File, private val newest: Int, private val fi
     }
     /** Packed files that belong to no version any more go, after the list without them is safe. */
     private fun write(now: Map<String, Line>) {
-        write(list, JSONObject().also { o -> now.values.forEach { o.put(it.key, it.toJson()) } })
+        val o = JSONObject().also { o -> now.values.forEach { o.put(it.key, it.toJson()) } }
+        write(list, o); write(copy, o)
         all = now
         val used = now.values.flatMap { l -> l.versions.flatMap { v -> v.files.map { it.sum + ".gz" } } }.toHashSet()
         objects.listFiles().orEmpty().filter { it.name !in used && !it.name.startsWith(".") }.forEach { it.delete() }

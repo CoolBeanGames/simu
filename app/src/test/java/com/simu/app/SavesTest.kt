@@ -102,6 +102,21 @@ class SavesTest : UiTest() {
         val from = p.box.others.value.single(); assertNotNull(p.box.restore(from, from.lines.values.single(), good)); assertEquals("mine 1", p.text()); assertTrue(p.saves.walkTopDown().none { it.name.startsWith(".simu") })
     }
 
+    /** The list of versions, or the packed files, are damaged or cleared away on the device. */
+    @Test fun aDamagedListLosesNoVersion() {
+        val d = Device("one").own(); for (n in 1..3) d.save("day $n"); d.box.run(); d.save("day 4"); d.box.run()
+        val h = File(d.dir, "history"); fun again() = SaveHistory(h, 8, d::find, { File(d.saves, it.removePrefix("saves/")) })
+        val n = d.history.lines().values.single().versions.size; assertEquals(2, n)
+        File(h, "index.json").writeText("{ not a list"); d.save("day 5"); var x = again(); x.keep()
+        assertEquals("the copy counts", n + 1, x.lines().values.single().versions.size)
+        // The packed file of the newest one is gone: it's packed again, and a backup can be written.
+        x.packed(x.lines().values.single().now.sum).delete(); x = again(); x.keep()
+        assertEquals("day 5", x.lines().values.single().now.let { v -> java.util.zip.GZIPInputStream(x.packed(v.sum).inputStream()).reader().readText() }); assertEquals(n + 1, x.lines().values.single().versions.size)
+        // Neither list can be read: the packed files stay beside the new ones.
+        File(h, "index.json").writeText(""); File(h, "index.copy.json").writeText(""); x = again(); x.keep()
+        assertEquals(1, x.lines().values.single().versions.size); assertEquals(n + 1, h.listFiles()!!.single { it.name.startsWith("files-") }.list()!!.size); assertEquals("day 5", d.text())
+    }
+
     /** What Simu finds on a real layout of folders, and what it leaves alone. */
     @Test fun everySaveThatCanBeReached() {
         load(); val saves = a.app.emulators.retro.saves(); fun put(p: String, t: String = "some save") = File(saves, p).apply { parentFile!!.mkdirs(); writeText(t); setLastModified(clock) }
